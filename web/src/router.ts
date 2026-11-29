@@ -1,0 +1,30 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+
+export const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: '/', name: 'home', component: () => import('./views/Home.vue') },
+    { path: '/explore', name: 'explore', component: () => import('./views/Explore.vue') },
+    { path: '/search', name: 'search', component: () => import('./views/Search.vue') },
+    { path: '/browse', name: 'browse', component: () => import('./views/Browse.vue') },
+    { path: '/album/:id', name: 'album', component: () => import('./views/Album.vue'), props: true },
+    { path: '/album/:id/view', name: 'viewer', component: () => import('./views/Viewer.vue'), props: true, meta: { immersive: true } },
+    { path: '/person/:id', name: 'person', component: () => import('./views/Person.vue'), props: true },
+    { path: '/people', name: 'people', component: () => import('./views/People.vue') },
+    { path: '/favorites', name: 'favorites', component: () => import('./views/Favorites.vue') },
+    { path: '/history', name: 'history', component: () => import('./views/History.vue') },
+    { path: '/sources', name: 'sources', component: () => import('./views/Sources.vue') },
+    { path: '/review', name: 'review', component: () => import('./views/Review.vue') },
+    { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
+    { path: '/install', name: 'install', component: () => import('./views/Install.vue') },
+    { path: '/discovery', name: 'discovery', component: () => import('./views/Discovery.vue') },
+    { path: '/photobooks', name: 'photobooks', component: () => import('./views/Photobooks.vue') },
+    { path: '/photobook/:id', name: 'photobook', component: () => import('./views/Photobook.vue'), props: true, meta: { immersive: true } },
+    { path: '/photo-review', name: 'photo-review', component: () => import('./views/PhotoReview.vue') },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+  scrollBehavior(_to, _from, saved) {
+    if (saved) return new Promise(r => setTimeout(() => r(saved), 60))
+    return { top: 0 }
+  },
+})

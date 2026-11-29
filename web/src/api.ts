@@ -1,0 +1,362 @@
+// 雲端版 API：把網頁原本的 /api/* 呼叫轉成 Supabase 資料庫函式、資料表與雲端引擎呼叫
+import { reactive } from 'vue'
+import { sb } from './sb'
+import { getDictionary, multilingualQueries, searchGroups, setUserDictionary, expandTerm } from './query'
+
+export const authState = reactive({ needLogin: false, ready: false, email: '', isOwner: false, hasOwner: true })
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
+}
+
+function isPrivate(): boolean {
+  try { return sessionStorage.getItem('wp-private') === '1' } catch { return false }
+}
+
+const unwrap = <T>(r: { data: T; error: any }): T => {
+  if (r.error) {
+    if (r.error.code === 'PGRST301' || /JWT/i.test(r.error.message || '')) authState.needLogin = true
+    throw new ApiError(400, r.error.message || '操作失敗')
+  }
+  return r.data
+}
+const rpc = async (fn: string, args: any = {}) => unwrap(await sb.rpc(fn, args))
+
+export async function engine(action: string, body: any = {}) {
+  const { data, error } = await sb.functions.invoke('wp-engine', { body: { action, ...body } })
+  if (error) {
+    let msg = error.message
+    try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
+    throw new ApiError(400, msg)
+  }
+  if (data?.error) throw new ApiError(400, data.error)
+  return data
+}
+
+const ADAPTERS = [
+  { key: 'wikimedia_commons', name: 'Wikimedia Commons', kind: 'api', description: '自由授權（CC／公有領域）攝影作品，以分類作為相簿，可完整站內瀏覽。', legal_notes: '官方公開 API；逐張標示作者與授權。', default_display_allowed: true, default_base_url: 'https://commons.wikimedia.org/w/api.php', config_fields: [{ key: 'categories', label: '指定分類（每行一個）', type: 'textarea' }, { key: 'min_files', label: '分類最少檔案數', type: 'number', placeholder: '4' }] },
+  { key: 'internet_archive', name: 'Internet Archive（圖片館藏）', kind: 'api', description: 'archive.org 公開圖片館藏；具 CC／公有領域授權者可站內瀏覽。', legal_notes: '官方公開 API。', default_display_allowed: true, default_base_url: 'https://archive.org/advancedsearch.php', config_fields: [] },
+  { key: 'openverse', name: 'Openverse（CC 授權圖片）', kind: 'api', description: '整合多平台的 CC 授權照片。目前官方 API 需要免費申請的 OAuth Token。', legal_notes: '官方 API；需標示作者。', default_display_allowed: true, default_base_url: 'https://api.openverse.org/v1/images/', config_fields: [{ key: 'token', label: 'OAuth Access Token（必填）', type: 'password' }, { key: 'min_photos', label: '每組最少照片數', type: 'number', placeholder: '3' }] },
+  { key: 'rss', name: 'RSS / Atom 訂閱', kind: 'rss', description: '讀取網站公開提供的 RSS／Atom，依關鍵字篩選寫真相關文章，導向原站瀏覽。', legal_notes: '只讀取 RSS 提供的標題、摘要、連結與縮圖。', default_display_allowed: false, default_base_url: '', config_fields: [{ key: 'filter', label: '只收錄符合關鍵字的項目', type: 'checkbox' }, { key: 'enrich', label: '逐篇讀取原文頁面補足封面、照片數與免費狀態', type: 'checkbox' }] },
+  { key: 'sitemap', name: 'Sitemap 網站地圖', kind: 'sitemap', description: '讀取 sitemap.xml，依網址規則找出相簿頁並建立索引。', legal_notes: '逐頁讀取前檢查 robots.txt。', default_display_allowed: false, default_base_url: '', config_fields: [{ key: 'include', label: '相簿網址規則（正規表示式）', type: 'text', placeholder: '/gallery/' }, { key: 'exclude', label: '排除網址規則', type: 'text' }, { key: 'max_pages', label: '每次最多讀取頁數', type: 'number', placeholder: '20' }] },
+  { key: 'html_index', name: '公開相簿索引頁', kind: 'html', description: '讀取允許擷取的相簿列表頁，以 CSS 選擇器找出相簿連結。', legal_notes: '', default_display_allowed: false, default_base_url: '', config_fields: [{ key: 'selector', label: '相簿連結 CSS 選擇器', type: 'text', placeholder: 'a.gallery' }, { key: 'include', label: '連結網址規則', type: 'text' }, { key: 'pages', label: '額外列表頁網址（每行一個）', type: 'textarea' }, { key: 'max_pages', label: '每次最多讀取相簿數', type: 'number', placeholder: '15' }] },
+]
+
+const SETTING_DEFAULTS: Record<string, any> = { auto_update: true, auto_linkcheck: true, personalization: true, private_mode: false, theme: 'blackgold',
+  view_mode: 'masonry', default_interval: 12, slideshow_sec: 4, auto_photobooks: true, discovery: { searxng_url: '' }, ai: { enabled: false, provider: 'openai', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini' } }
+
+async function settingsObject() {
+  const rows = unwrap(await sb.from('wp_settings').select('key,value')) as any[]
+  const out: Record<string, any> = { ...SETTING_DEFAULTS }
+  for (const r of rows) out[r.key] = r.value
+  return out
+}
+
+function meta(counts: any) {
+  const d = getDictionary()
+  return {
+    categories: Object.entries<any>(d.categories).map(([key, v]) => ({ key, zh: v.zh, sensitive: !!v.sensitive, home: !!v.home })),
+    countries: Object.entries<any>(d.countries).map(([key, v]) => ({ key, zh: v.zh, group: v.group || 'other' })),
+    groups: Object.entries<any>(d.groups).map(([key, zh]) => ({ key, zh })),
+    free_status: { full_free: '完整免費', free_preview: '免費試閱', free_registration: '免費但需要註冊', partial_paid: '部分付費', paid: '完全付費', unconfirmed: '尚未確認' },
+    source_status: { ok: '正常', pending: '等待驗證', temp_fail: '暫時失效', login_required: '需要登入', no_auto: '不允許自動蒐集', no_display: '不允許站內展示', disabled: '已停用' },
+    counts,
+  }
+}
+
+const EXTERNAL = [['Google', 'https://www.google.com/search?q='], ['Bing', 'https://www.bing.com/search?q='], ['DuckDuckGo', 'https://duckduckgo.com/?q='],
+  ['Yahoo! JAPAN', 'https://search.yahoo.co.jp/search?p='], ['Naver', 'https://search.naver.com/search.naver?query='], ['Yandex', 'https://yandex.com/search/?text=']]
+
+async function searchAlbums(q: any) {
+  const { parsed, groups } = q.q ? await searchGroups(String(q.q)) : { parsed: null as any, groups: [] as string[][] }
+  const cats = [...arr(q.category), ...(parsed?.categories || [])]
+  const ctry = [...arr(q.country), ...(parsed?.countries || [])]
+  let sort = q.sort || 'relevance', free = q.free || ''
+  if (parsed?.modifiers.includes('newest') && sort === 'relevance') sort = 'newest'
+  if ((parsed?.modifiers.includes('free_only') || parsed?.modifiers.includes('no_register')) && !free) free = 'full_free'
+  const r: any = await rpc('wp_search', { p: {
+    groups, categories: [...new Set(cats)], countries: [...new Set(ctry)], free, sort, page: Number(q.page || 1), page_size: Number(q.page_size || 30),
+    person_id: q.person_id || null, source_id: q.source_id || null, include_pending: !!q.include_pending, unviewed: !!q.unviewed,
+    adult_only: parsed?.modifiers.includes('adult') || false, seed: q.seed, kwlike: parsed?.keywords?.[0] || '', fuzzy_text: parsed?.keywords?.join(' ') || '' } })
+  r.parsed = parsed
+  r.effective = { categories: cats, countries: ctry, free, sort }
+  return r
+}
+const arr = (v: any): string[] => (v === undefined || v === null || v === '' ? [] : Array.isArray(v) ? v.map(String) : [String(v)])
+
+type Handler = (m: RegExpMatchArray, q: any, body: any) => Promise<any>
+const routes: [string, RegExp, Handler][] = []
+const on = (method: string, pattern: string, h: Handler) => routes.push([method, new RegExp('^' + pattern.replace(/:(\w+)/g, '([^/]+)') + '$'), h])
+
+// ---------- 一般
+on('GET', '/meta', async () => meta(await rpc('wp_meta_counts')))
+on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '2.0.0-cloud', cloud: true }))
+on('PUT', '/settings', async (_m, _q, b) => {
+  const rows = Object.entries(b).filter(([k]) => k in SETTING_DEFAULTS || ['discovery', 'ai'].includes(k)).map(([key, value]) => ({ key, value }))
+  if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ interval_hours: Number(b.default_interval), next_run_at: null }).neq('adapter', 'manual'))
+  if (rows.length) unwrap(await sb.from('wp_settings').upsert(rows))
+  return { ...(await settingsObject()), email: authState.email }
+})
+on('GET', '/home', async () => rpc('wp_home'))
+on('GET', '/albums', async (_m, q) => searchAlbums(q))
+on('GET', '/search', async (_m, q) => {
+  const r = await searchAlbums(q)
+  r.people = q.q && Number(q.page || 1) === 1 ? await rpc('wp_people_list', { q: (r.parsed?.keywords || []).join(' ') || q.q }) : []
+  return r
+})
+on('POST', '/search/live', async (_m, _q, b) => {
+  const live = await engine('live_search', { queries: (await multilingualQueries(b.q)).slice(0, 3) })
+  const r = await searchAlbums({ q: b.q })
+  r.live = live
+  return r
+})
+on('GET', '/discover', async (_m, q) => {
+  const queries = await multilingualQueries(q.q)
+  const res = await engine('discover_web', { queries })
+  const ext = queries.slice(0, 4).flatMap((x) => EXTERNAL.map(([engineName, base]) => ({ engine: engineName, query: x, url: base + encodeURIComponent(x) })))
+  const urls = res.results.map((r: any) => r.url)
+  const known = urls.length ? (unwrap(await sb.from('wp_album_links').select('url').in('url', urls)) as any[]).map((x) => x.url) : []
+  return { ...res, queries, external_links: ext, results: res.results.map((r: any) => ({ ...r, categories: [], verified: false, already_indexed: known.includes(r.url) })),
+    limitation: res.providers.length ? null : '尚未設定可程式存取的搜尋服務（SearXNG 或 Brave Search API）。系統不會爬取搜尋引擎結果頁；請使用下方外部搜尋連結，找到相簿後貼上網址手動匯入。' }
+})
+on('GET', '/explore/random', async (_m, q) => ({ items: await rpc('wp_random', { mode: q.mode || 'global', ctry: q.country || '', cat: q.category || '', lim: Number(q.limit || 24) }) }))
+on('GET', '/recommend', async (_m, q) => ({ items: await rpc('wp_recommend', { lim: Number(q.limit || 24) }) }))
+on('GET', '/dictionary/expand', async (_m, q) => ({ term: { terms: await expandTerm(q.q) }, queries: await multilingualQueries(q.q) }))
+on('GET', '/dictionary', async () => {
+  const r: any = unwrap(await sb.from('wp_settings').select('value').eq('key', 'dictionary_user').maybeSingle())
+  const user = r?.value || { categories: {}, countries: {}, concepts: {} }
+  setUserDictionary(user)
+  return { merged: getDictionary(), user }
+})
+on('PUT', '/dictionary', async (_m, _q, b) => {
+  unwrap(await sb.from('wp_settings').upsert({ key: 'dictionary_user', value: b }))
+  setUserDictionary(b)
+  return { ok: true, merged: getDictionary() }
+})
+
+// ---------- 相簿
+on('GET', '/albums/:id', async (m) => { const r = await rpc('wp_album_detail', { aid: Number(m[1]) }); if (!r) throw new ApiError(404, '找不到此寫真集'); return r })
+on('GET', '/albums/:id/related', async (m) => ({ items: await rpc('wp_related', { aid: Number(m[1]) }) }))
+on('GET', '/albums/:id/photos', async (m) => {
+  const a: any = unwrap(await sb.from('wp_albums').select('id,url,display_allowed,license,license_url,photo_count').eq('id', Number(m[1])).single())
+  if (!a.display_allowed) return { display_allowed: false, photos: [], url: a.url, message: '此相簿沒有站內展示授權，請前往原始網站瀏覽。' }
+  let photos = unwrap(await sb.from('wp_album_photos').select('*').eq('album_id', a.id).order('idx')) as any[]
+  if (!photos.length || (photos.length < Math.min(a.photo_count || 0, 300) && photos.length < 50)) photos = (await engine('album_photos', { album_id: a.id })).photos
+  return { display_allowed: true, photos, license: a.license, license_url: a.license_url }
+})
+on('POST', '/albums/:id/history', async (m, _q, b) => isPrivate() ? { saved: false, private: true } : rpc('wp_save_history', { aid: Number(m[1]), idx: Number(b.index || 0), is_open: !!b.open }))
+on('PATCH', '/albums/:id', async (m, _q, b) => rpc('wp_edit_album', { aid: Number(m[1]), p: b }))
+on('DELETE', '/albums/:id', async (m) => { unwrap(await sb.from('wp_albums').delete().eq('id', Number(m[1]))); return { deleted: true } })
+on('POST', '/albums/:id/check-link', async (m) => { await engine('check_links', { album_ids: [Number(m[1])] }); return unwrap(await sb.from('wp_albums').select('link_status,last_verified_at').eq('id', Number(m[1])).single()) })
+on('GET', '/review', async (_m, q) => rpc('wp_review_queue', { pg: Number(q.page || 1) }))
+
+// ---------- 人物
+on('GET', '/people', async (_m, q) => ({ items: await rpc('wp_people_list', { q: q.q || '', country: q.country || '', review: q.review === true || q.review === 'true', pg: Number(q.page || 1), sort: q.sort || 'albums' }) }))
+on('GET', '/people/:id', async (m) => { const r = await rpc('wp_person_detail', { pid: Number(m[1]) }); if (!r) throw new ApiError(404, '找不到此人物'); return r })
+on('PATCH', '/people/:id', async (m, _q, b) => rpc('wp_edit_person', { pid: Number(m[1]), p: b }))
+on('POST', '/people/:id/merge', async (m, _q, b) => rpc('wp_merge_people', { pid: Number(m[1]), other: Number(b.other_id) }))
+on('POST', '/people/:id/split', async (m, _q, b) => rpc('wp_split_person', { pid: Number(m[1]), album_ids: b.album_ids, new_name: b.name || '', nat: b.nationality || '' }))
+on('GET', '/people/:id/photos', async (m, q) => rpc('wp_person_photos', { pid: Number(m[1]), sort: q.sort || 'newest', pg: Number(q.page || 1) }))
+on('POST', '/people/:id/discover-photos', async (m) => engine('person_photos_discover', { person_id: Number(m[1]) }))
+
+// ---------- 虛擬寫真集
+on('GET', '/photobooks', async (_m, q) => ({ items: await rpc('wp_photobooks', { pid: q.person_id ? Number(q.person_id) : null, lim: 200 }) }))
+on('POST', '/photobooks/build', async (_m, _q, b) => rpc('wp_build_photobooks', { p: b }))
+on('GET', '/photobooks/:id', async (m) => { const r = await rpc('wp_photobook_open', { vid: Number(m[1]) }); if (!r) throw new ApiError(404, '找不到此寫真集'); return r })
+on('PATCH', '/photobooks/:id', async (m, _q, b) => rpc('wp_photobook_update', { vid: Number(m[1]), p: b }))
+on('POST', '/photobooks/:id/reorder', async (m, _q, b) => { await rpc('wp_photobook_reorder', { vid: Number(m[1]), ids: b.ids }); return { ok: true } })
+on('POST', '/photobooks/:id/progress', async (m, _q, b) => { if (!isPrivate()) await rpc('wp_photobook_progress', { vid: Number(m[1]), pid: Number(b.photo_id), pos: Number(b.position) }); return { ok: true } })
+on('POST', '/photobooks/:id/refresh', async (m) => rpc('wp_refresh_photobooks', { only_id: Number(m[1]) }))
+on('DELETE', '/photobooks/:id/items/:pid', async (m) => { unwrap(await sb.from('wp_virtual_album_items').delete().eq('album_id', Number(m[1])).eq('photo_id', Number(m[2]))); return { ok: true } })
+on('DELETE', '/photobooks/:id', async (m) => { unwrap(await sb.from('wp_virtual_albums').delete().eq('id', Number(m[1]))); return { ok: true } })
+on('GET', '/photo-review', async () => ({ items: await rpc('wp_photo_review_list') }))
+on('POST', '/photo-review/:id', async (m, _q, b) => rpc('wp_photo_review_resolve', { qid: Number(m[1]), action: b.action, pid: b.person_id ?? null }))
+on('POST', '/photos/import', async (_m, _q, b) => engine('import_photo', b))
+
+// ---------- 探索
+on('GET', '/discovery', async () => rpc('wp_discovery_status'))
+on('POST', '/discovery/start', async (_m, _q, b) => { const r = await rpc('wp_discovery_start', { p: b }); engine('tick').catch(() => {}); return r })
+on('POST', '/discovery/:id/:action', async (m) => { const r = await rpc('wp_discovery_control', { jid: Number(m[1]), action: m[2] }); if (m[2] !== 'pause' && m[2] !== 'stop') engine('tick').catch(() => {}); return r })
+on('PATCH', '/discovery/countries/:c', async (m, _q, b) => { unwrap(await sb.from('wp_discovery_countries').update(b).eq('country', m[1])); return { ok: true } })
+
+// ---------- 收藏、資料夾、追蹤、紀錄
+on('GET', '/favorites', async (_m, q) => rpc('wp_favorites_list', { t: q.type || 'album', folder: q.folder_id === undefined || q.folder_id === '' ? null : Number(q.folder_id), tag: q.tag || '', q: q.q || '' }))
+on('POST', '/favorites', async (_m, _q, b) => rpc('wp_add_favorite', { t: b.type, tid: Number(b.id), folder: b.folder_id ?? null, tags: b.tags || [], note: b.note || '' }))
+on('DELETE', '/favorites/:type/:id', async (m) => { unwrap(await sb.from('wp_favorites').delete().eq('target_type', m[1]).eq('target_id', Number(m[2]))); return { favorited: false } })
+on('GET', '/favorites/export', async () => rpc('wp_export_user_data'))
+on('POST', '/favorites/import', async (_m, _q, b) => rpc('wp_import_user_data', { d: b }))
+on('POST', '/favorites/batch-move', async (_m, _q, b) => { unwrap(await sb.from('wp_favorites').update({ folder_id: b.folder_id || null }).in('id', b.ids)); return { moved: b.ids.length } })
+on('POST', '/favorites/batch-tag', async (_m, _q, b) => {
+  const rows = unwrap(await sb.from('wp_favorites').select('id,tags').in('id', b.ids)) as any[]
+  for (const r of rows) unwrap(await sb.from('wp_favorites').update({ tags: [...new Set([...(r.tags || []), ...(b.add || [])])].filter((t) => !(b.remove || []).includes(t)) }).eq('id', r.id))
+  return { ok: true }
+})
+on('PATCH', '/favorites/:id', async (m, _q, b) => { unwrap(await sb.from('wp_favorites').update(b).eq('id', Number(m[1]))); return { ok: true } })
+on('GET', '/folders', async () => rpc('wp_folders_list'))
+on('POST', '/folders', async (_m, _q, b) => {
+  const name = String(b.name || '').trim().slice(0, 60)
+  if (!name) throw new ApiError(400, '請輸入資料夾名稱')
+  return unwrap(await sb.from('wp_folders').insert({ name, sort: Date.now() % 1e9 }).select('id').single())
+})
+on('POST', '/folders/reorder', async (_m, _q, b) => { for (const [i, id] of b.ids.entries()) unwrap(await sb.from('wp_folders').update({ sort: i }).eq('id', id)); return { ok: true } })
+on('PATCH', '/folders/:id', async (m, _q, b) => { unwrap(await sb.from('wp_folders').update(b).eq('id', Number(m[1]))); return { ok: true } })
+on('DELETE', '/folders/:id', async (m) => { unwrap(await sb.from('wp_favorites').update({ folder_id: null }).eq('folder_id', Number(m[1]))); unwrap(await sb.from('wp_folders').delete().eq('id', Number(m[1]))); return { ok: true } })
+on('POST', '/follows/:id', async (m) => { unwrap(await sb.from('wp_follows').upsert({ person_id: Number(m[1]) })); return { following: true } })
+on('DELETE', '/follows/:id', async (m) => { unwrap(await sb.from('wp_follows').delete().eq('person_id', Number(m[1]))); return { following: false } })
+on('GET', '/history', async (_m, q) => ({ items: await rpc('wp_history_list', { lim: Number(q.limit || 60) }) }))
+on('DELETE', '/history', async () => { unwrap(await sb.from('wp_history').delete().gte('album_id', 0)); return { cleared: true } })
+on('POST', '/privacy/clear', async (_m, _q, b) => {
+  if (b.history || b.recommend) { unwrap(await sb.from('wp_history').delete().gte('album_id', 0)); unwrap(await sb.from('wp_photo_views').delete().gte('photo_id', 0)) }
+  return { ok: true }
+})
+
+// ---------- 來源
+on('GET', '/adapters', async () => ({ items: ADAPTERS }))
+const adapterName = (k: string) => ADAPTERS.find((a) => a.key === k)?.name || (k === 'manual' ? '手動匯入' : k)
+const sourceOut = (s: any) => ({ ...s, adapter_name: adapterName(s.adapter), config: Object.fromEntries(Object.entries(s.config || {}).map(([k, v]) => [k, /token|key/.test(k) && v ? '••••••••' : v])) })
+on('GET', '/sources', async () => ({ items: (unwrap(await sb.from('wp_sources').select('*').order('enabled', { ascending: false }).order('id')) as any[]).map(sourceOut) }))
+on('GET', '/sources-export', async () => {
+  const rows = unwrap(await sb.from('wp_sources').select('name,adapter,base_url,config,keywords,enabled,interval_hours,auto_collect_allowed,display_allowed,cover_hotlink,adult_verified_source,terms_note').neq('adapter', 'manual')) as any[]
+  return { app: 'WorldPhotobook', kind: 'sources', version: 2, sources: rows.map((r) => ({ ...r, config: Object.fromEntries(Object.entries(r.config || {}).map(([k, v]) => [k, /token|key/.test(k) ? '' : v])) })) }
+})
+on('POST', '/sources-import', async (_m, _q, b) => {
+  if (b.app !== 'WorldPhotobook' || b.kind !== 'sources') throw new ApiError(400, '不是世界寫真館來源設定匯出檔')
+  const rows = (b.sources || []).filter((s: any) => ADAPTERS.some((a) => a.key === s.adapter)).map((s: any) => ({ ...s, enabled: false, status: 'pending' }))
+  if (rows.length) unwrap(await sb.from('wp_sources').insert(rows))
+  return { imported: rows.length }
+})
+on('GET', '/sources/:id', async (m) => {
+  const id = Number(m[1])
+  const s = unwrap(await sb.from('wp_sources').select('*').eq('id', id).single())
+  const logs = unwrap(await sb.from('wp_source_logs').select('at,level,message').eq('source_id', id).order('id', { ascending: false }).limit(100))
+  const runs = unwrap(await sb.from('wp_job_runs').select('*').eq('source_id', id).order('id', { ascending: false }).limit(20))
+  return { ...sourceOut(s), logs, runs }
+})
+function validSource(b: any, partial: boolean) {
+  const out: any = {}
+  if (!partial || 'adapter' in b) { if (!ADAPTERS.some((a) => a.key === b.adapter)) throw new ApiError(400, '請選擇正確的來源類型'); out.adapter = b.adapter }
+  if (!partial || 'name' in b) { if (!String(b.name || '').trim()) throw new ApiError(400, '請輸入來源名稱'); out.name = String(b.name).trim().slice(0, 100) }
+  if (!partial || 'base_url' in b) {
+    const u = String(b.base_url || '').trim() || ADAPTERS.find((a) => a.key === b.adapter)?.default_base_url || ''
+    if (u) { let p: URL; try { p = new URL(u) } catch { throw new ApiError(400, '網址格式不正確') }
+      if (!['http:', 'https:'].includes(p.protocol)) throw new ApiError(400, '只允許 http／https 網址')
+      if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(p.hostname)) throw new ApiError(400, '不允許內部網址') }
+    out.base_url = u
+  }
+  for (const k of ['enabled', 'auto_collect_allowed', 'display_allowed', 'cover_hotlink', 'adult_verified_source']) if (k in b) out[k] = !!b[k]
+  if ('interval_hours' in b) { if (![0, 1, 6, 12, 24, 168].includes(Number(b.interval_hours))) throw new ApiError(400, '更新頻率不正確'); out.interval_hours = Number(b.interval_hours); out.next_run_at = null }
+  if ('keywords' in b) out.keywords = (b.keywords || []).map(String).filter(Boolean).slice(0, 40)
+  if ('status' in b) out.status = b.status
+  if ('terms_note' in b) out.terms_note = String(b.terms_note || '').slice(0, 1000)
+  return out
+}
+on('POST', '/sources', async (_m, _q, b) => {
+  const row = { ...validSource(b, false), config: b.config || {}, status: 'pending' }
+  return sourceOut(unwrap(await sb.from('wp_sources').insert(row).select('*').single()))
+})
+on('PATCH', '/sources/:id', async (m, _q, b) => {
+  const id = Number(m[1])
+  const cur: any = unwrap(await sb.from('wp_sources').select('*').eq('id', id).single())
+  const patch = validSource(b, true)
+  if (b.config) patch.config = Object.fromEntries(Object.entries(b.config).map(([k, v]: any) => [k, typeof v === 'string' && v.startsWith('••••') ? cur.config?.[k] || '' : v]))
+  if (patch.enabled === false) patch.status = 'disabled'
+  else if (patch.enabled === true && cur.status === 'disabled') patch.status = 'pending'
+  unwrap(await sb.from('wp_sources').update(patch).eq('id', id))
+  return { ok: true }
+})
+on('DELETE', '/sources/:id', async (m) => {
+  const s: any = unwrap(await sb.from('wp_sources').select('adapter').eq('id', Number(m[1])).single())
+  if (s.adapter === 'manual') throw new ApiError(400, '手動匯入來源不可刪除')
+  unwrap(await sb.from('wp_sources').delete().eq('id', Number(m[1])))
+  return { deleted: true }
+})
+on('POST', '/sources/:id/test', async (m) => engine('test_source', { id: Number(m[1]) }))
+on('POST', '/sources/:id/run', async (m) => engine('run_source', { id: Number(m[1]) }))
+on('POST', '/sources/run-all', async () => { unwrap(await sb.from('wp_sources').update({ next_run_at: new Date(0).toISOString() }).eq('enabled', true)); engine('tick').catch(() => {}); return { started: true } })
+on('POST', '/sources/detect', async (_m, _q, b) => engine('detect_feeds', { url: b.url }))
+on('POST', '/import-url', async (_m, _q, b) => engine('import_url', b))
+on('POST', '/link-check', async (_m, _q, b) => engine('check_links', { limit: b.limit || 10 }))
+on('GET', '/jobs', async () => ({ runs: unwrap(await sb.from('wp_job_runs').select('*').order('id', { ascending: false }).limit(50)) }))
+
+// ---------- AI 與機密
+on('GET', '/ai', async () => { const s = await settingsObject(); const k = await engine('secret_status'); return { ...s.ai, api_key: k.keys.includes('ai_key') ? '••••••••' : '', has_key: k.keys.includes('ai_key') } })
+on('PUT', '/ai', async (_m, _q, b) => {
+  const { api_key, has_key, ...cfg } = b
+  unwrap(await sb.from('wp_settings').upsert({ key: 'ai', value: cfg }))
+  if (api_key && !String(api_key).includes('•')) await engine('set_secret', { key: 'ai_key', value: api_key })
+  return { ...cfg, api_key: api_key ? '••••••••' : '' }
+})
+on('POST', '/ai/test', async () => engine('ai_test'))
+on('POST', '/ai/translate/:id', async (m) => engine('ai_translate', { album_id: Number(m[1]) }))
+on('POST', '/secret', async (_m, _q, b) => engine('set_secret', b))
+on('GET', '/secrets', async () => engine('secret_status'))
+
+// ---------- 完整備份與還原（下載 JSON 檔）
+export const BACKUP_TABLES = ['wp_settings', 'wp_sources', 'wp_people', 'wp_albums', 'wp_album_categories', 'wp_album_links', 'wp_album_photos', 'wp_photo_licenses',
+  'wp_photos', 'wp_photo_sources', 'wp_album_rules', 'wp_virtual_albums', 'wp_virtual_album_items', 'wp_folders', 'wp_favorites', 'wp_follows', 'wp_history',
+  'wp_reading_progress', 'wp_photo_views', 'wp_photo_review_queue', 'wp_discovery_countries']
+const KEYS: Record<string, string> = { wp_settings: 'key', wp_album_categories: 'album_id,category', wp_follows: 'person_id', wp_history: 'album_id', wp_virtual_album_items: 'album_id,photo_id',
+  wp_reading_progress: 'target_type,target_id', wp_photo_views: 'photo_id', wp_discovery_countries: 'country' }
+on('GET', '/backup', async () => {
+  const out: any = { app: 'WorldPhotobook', kind: 'full-backup', version: 2, exported_at: new Date().toISOString(), tables: {} }
+  for (const t of BACKUP_TABLES) {
+    const rows: any[] = []
+    for (let from = 0; ; from += 1000) {
+      const chunk = unwrap(await sb.from(t).select('*').range(from, from + 999)) as any[]
+      rows.push(...chunk)
+      if (chunk.length < 1000) break
+    }
+    out.tables[t] = rows
+  }
+  return out
+})
+on('POST', '/restore', async (_m, _q, b) => {
+  if (b.app !== 'WorldPhotobook' || b.kind !== 'full-backup') throw new ApiError(400, '不是世界寫真館完整備份檔')
+  let n = 0
+  for (const t of BACKUP_TABLES) {
+    const rows = b.tables?.[t] || []
+    for (let i = 0; i < rows.length; i += 500) {
+      unwrap(await sb.from(t).upsert(rows.slice(i, i + 500), { onConflict: KEYS[t] || 'id' }))
+      n += Math.min(500, rows.length - i)
+    }
+  }
+  return { restored: n }
+})
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: any; query?: Record<string, any> } = {}): Promise<T> {
+  const method = opts.method || (opts.body !== undefined ? 'POST' : 'GET')
+  const p = path.split('?')[0]
+  for (const [m, re, h] of routes) {
+    if (m !== method) continue
+    const mm = p.match(re)
+    if (mm) return h(mm, opts.query || {}, opts.body || {})
+  }
+  throw new ApiError(404, `找不到操作：${method} ${p}`)
+}
+
+export const get = <T = any>(p: string, query?: Record<string, any>) => api<T>(p, { query })
+export const post = <T = any>(p: string, body: any = {}) => api<T>(p, { method: 'POST', body })
+export const patch = <T = any>(p: string, body: any) => api<T>(p, { method: 'PATCH', body })
+export const put = <T = any>(p: string, body: any) => api<T>(p, { method: 'PUT', body })
+export const del = <T = any>(p: string) => api<T>(p, { method: 'DELETE' })
+
+export interface AlbumCard {
+  id: number; title: string; title_zh?: string; person_id?: number; person_name?: string; country?: string
+  categories: string[]; cover_url?: string; photo_count?: number; free_status: string; published_at?: string
+  collected_at?: string; display_allowed?: boolean | number; link_status?: string; source_name?: string; fav?: boolean
+  last_index?: number | null; review_status?: string; age_status?: string; missing?: boolean
+}
+
+export async function refreshAuth() {
+  const { data } = await sb.auth.getSession()
+  const s = data.session
+  authState.email = s?.user?.email || ''
+  if (!s) { authState.needLogin = true; authState.ready = true; return false }
+  const st: any = (await sb.rpc('wp_owner_status')).data || {}
+  authState.hasOwner = !!st.has_owner
+  authState.isOwner = !!st.is_owner
+  authState.needLogin = !st.is_owner
+  authState.ready = true
+  return !!st.is_owner
+}

@@ -1,0 +1,39 @@
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { VitePWA } from 'vite-plugin-pwa'
+
+export default defineConfig({
+  base: './',
+  plugins: [
+    vue(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icons/*.png', 'icons/*.svg'],
+      manifest: {
+        name: '世界寫真館 World Photobook',
+        short_name: '世界寫真館',
+        description: '私人全球寫真搜尋與瀏覽平台',
+        lang: 'zh-Hant-TW',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        orientation: 'any',
+        background_color: '#0b0b0d',
+        theme_color: '#0b0b0d',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ]
+      },
+      workbox: {
+        navigateFallback: 'index.html',
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        runtimeCaching: [
+          { urlPattern: /^https:\/\/upload\.wikimedia\.org\/.*\/\d+px-/, handler: 'CacheFirst', options: { cacheName: 'wp-thumbs', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [0, 200] } } }
+        ]
+      }
+    })
+  ],
+  build: { chunkSizeWarningLimit: 800 }
+})
