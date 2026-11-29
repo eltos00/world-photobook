@@ -17,18 +17,35 @@
     <transition-group name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </transition-group>
-    <div v-if="authState.needLogin && authState.ready" class="login">
-      <form class="login-card panel" @submit.prevent="submit">
+    <div v-if="(authState.needLogin && authState.ready) || recovering" class="login">
+      <form class="login-card panel" @submit.prevent="recovering ? setNewPassword() : submit()">
         <img :src="'icons/logo.svg'" width="64" height="64" alt="" />
         <h1 class="serif">世界寫真館</h1>
-        <template v-if="!authState.email">
+        <template v-if="recovering">
+          <p class="muted">請設定新密碼{{ authState.email ? `（${authState.email}）` : '' }}</p>
+          <input v-model="pw" class="input" type="password" autocomplete="new-password" placeholder="新密碼（至少 8 字元）" required minlength="8" />
+          <input v-model="pw2" class="input" type="password" autocomplete="new-password" placeholder="再輸入一次新密碼" required minlength="8" />
+          <p v-if="loginErr" class="err">{{ loginErr }}</p>
+          <button class="btn primary" style="width:100%" :disabled="busy">{{ busy ? '處理中…' : '儲存新密碼並登入' }}</button>
+        </template>
+        <template v-else-if="!authState.email && mode === 'forgot'">
+          <p class="muted">輸入註冊時的電子郵件，我們會寄出重設密碼的連結。</p>
+          <input v-model="email" class="input" type="email" autocomplete="email" placeholder="電子郵件" required />
+          <p v-if="loginErr" class="err">{{ loginErr }}</p>
+          <p v-if="info" class="ok">{{ info }}</p>
+          <button class="btn primary" style="width:100%" :disabled="busy || cooldown > 0">{{ busy ? '寄送中…' : cooldown > 0 ? `請稍候 ${cooldown} 秒再寄` : '寄送重設密碼信' }}</button>
+          <button type="button" class="btn ghost small" @click="switchMode('login')">返回登入</button>
+        </template>
+        <template v-else-if="!authState.email">
           <p class="muted">{{ mode === 'login' ? '請登入你的私人帳號' : '建立帳號（第一個帳號會成為唯一擁有者）' }}</p>
           <input v-model="email" class="input" type="email" autocomplete="email" placeholder="電子郵件" required />
-          <input v-model="pw" class="input" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" placeholder="密碼（至少 8 字元）" required minlength="8" />
+          <input v-model="pw" class="input" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+            :placeholder="mode === 'login' ? '密碼' : '密碼（至少 8 字元）'" required :minlength="mode === 'login' ? 6 : 8" />
           <p v-if="loginErr" class="err">{{ loginErr }}</p>
           <p v-if="info" class="ok">{{ info }}</p>
           <button class="btn primary" style="width:100%" :disabled="busy">{{ busy ? '處理中…' : mode === 'login' ? '登入' : '建立帳號' }}</button>
-          <button type="button" class="btn ghost small" @click="mode = mode === 'login' ? 'signup' : 'login'; loginErr = ''">{{ mode === 'login' ? '第一次使用？建立帳號' : '已有帳號？登入' }}</button>
+          <button v-if="mode === 'login'" type="button" class="btn ghost small" @click="switchMode('forgot')">忘記密碼？</button>
+          <button type="button" class="btn ghost small" @click="switchMode(mode === 'login' ? 'signup' : 'login')">{{ mode === 'login' ? '第一次使用？建立帳號' : '已有帳號？登入' }}</button>
         </template>
         <template v-else-if="!authState.hasOwner">
           <p>目前登入：<b>{{ authState.email }}</b></p>
@@ -55,6 +72,7 @@ import Icon from './components/Icon.vue'
 import { useApp } from './stores/app'
 import { authState, get, refreshAuth } from './api'
 import { sb } from './sb'
+import { authHash } from './authhash'
 
 const app = useApp()
 const route = useRoute()
@@ -70,14 +88,59 @@ const isOn = (to: string) => (to === '/' ? route.path === '/' : route.path.start
 const keyFor = (r: RouteLocationNormalizedLoaded) => (r.name === 'browse' || r.name === 'search' ? String(r.name) : r.fullPath)
 
 const pw = ref('')
+const pw2 = ref('')
 const email = ref('')
-const mode = ref<'login' | 'signup'>('login')
+const mode = ref<'login' | 'signup' | 'forgot'>('login')
 const loginErr = ref('')
 const info = ref('')
 const busy = ref(false)
+const recovering = ref(false)
+const cooldown = ref(0)
+function switchMode(m: 'login' | 'signup' | 'forgot') { mode.value = m; loginErr.value = ''; info.value = '' }
+function authMessage(m: string) {
+  if (/Invalid login/i.test(m)) return '電子郵件或密碼錯誤'
+  if (/not confirmed/i.test(m)) return '電子郵件尚未確認，請先到信箱點選確認連結'
+  if (/rate limit|too many|security purposes/i.test(m)) return '寄信次數太頻繁，請過一段時間再試'
+  if (/should be different/i.test(m)) return '新密碼不能與舊密碼相同'
+  if (/weak|at least/i.test(m)) return '密碼強度不足，請改用更長或更複雜的密碼'
+  if (/expired|invalid/i.test(m)) return '連結已失效，請重新寄送重設密碼信'
+  return m
+}
+async function sendReset() {
+  const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: window.location.origin + window.location.pathname })
+  if (error) throw error
+  info.value = '若此信箱已註冊，重設密碼信已寄出。請到信箱（含垃圾郵件）點選連結，會回到這裡設定新密碼。'
+  cooldown.value = 60
+  const t = setInterval(() => { if (--cooldown.value <= 0) clearInterval(t) }, 1000)
+}
+async function setNewPassword() {
+  loginErr.value = ''
+  if (pw.value !== pw2.value) { loginErr.value = '兩次輸入的密碼不一致'; return }
+  busy.value = true
+  try {
+    const { error } = await sb.auth.updateUser({ password: pw.value })
+    if (error) throw error
+    recovering.value = false; pw.value = ''; pw2.value = ''
+    app.toast('已更新密碼，已登入')
+    if (await refreshAuth()) await boot()
+  } catch (e: any) { loginErr.value = authMessage(e.message) } finally { busy.value = false }
+}
+// 從信件連結回來：建立登入狀態；若為重設密碼連結則顯示設定新密碼畫面
+async function handleAuthLink() {
+  if (!authHash) return
+  const err = authHash.get('error_description')
+  if (err) { loginErr.value = authMessage(err); mode.value = 'forgot'; return }
+  const access_token = authHash.get('access_token'), refresh_token = authHash.get('refresh_token')
+  if (!access_token || !refresh_token) return
+  const { data, error } = await sb.auth.setSession({ access_token, refresh_token })
+  if (error) { loginErr.value = authMessage(error.message); mode.value = 'forgot'; return }
+  authState.email = data.user?.email || ''
+  if (authHash.get('type') === 'recovery') recovering.value = true
+}
 async function submit() {
   loginErr.value = ''; info.value = ''; busy.value = true
   try {
+    if (mode.value === 'forgot') { await sendReset(); return }
     if (mode.value === 'login') {
       const { error } = await sb.auth.signInWithPassword({ email: email.value, password: pw.value })
       if (error) throw error
@@ -88,7 +151,7 @@ async function submit() {
     }
     if (await refreshAuth()) await boot()
   } catch (e: any) {
-    loginErr.value = /Invalid login/.test(e.message) ? '電子郵件或密碼錯誤' : /not confirmed/i.test(e.message) ? '電子郵件尚未確認，請先到信箱點選確認連結' : e.message
+    loginErr.value = authMessage(e.message)
   } finally { busy.value = false }
 }
 async function claim() {
@@ -102,8 +165,12 @@ async function boot() {
   await Promise.all([app.loadMeta(), app.loadSettings()])
 }
 onMounted(async () => {
+  await handleAuthLink()
   if (await refreshAuth()) await boot()
-  sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { authState.needLogin = true; authState.email = '' } })
+  sb.auth.onAuthStateChange((ev) => {
+    if (ev === 'SIGNED_OUT') { authState.needLogin = true; authState.email = ''; recovering.value = false }
+    if (ev === 'PASSWORD_RECOVERY') recovering.value = true
+  })
 })
 </script>
 
