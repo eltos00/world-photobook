@@ -94,6 +94,7 @@ import { useRoute, useRouter } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { get, searchEngine } from '../api'
 
+defineOptions({ name: 'Photos' })
 const THEMES = [
   { key: '', label: '全部' }, { key: 'lingerie', label: '內衣品牌' }, { key: 'bikini', label: '比基尼' }, { key: 'swimsuit', label: '泳裝' },
   { key: 'fashion', label: '時尚攝影' }, { key: 'gravure', label: '寫真偶像' }, { key: 'race_queen', label: '賽車模特' }, { key: 'beach', label: '海灘度假' },

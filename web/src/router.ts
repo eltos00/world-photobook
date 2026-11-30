@@ -1,5 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
+const scrollMemo = new Map<string, { left: number; top: number }>()
+
 export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
@@ -28,8 +30,12 @@ export const router = createRouter({
     { path: '/photo-review', name: 'photo-review', component: () => import('./views/PhotoReview.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
-  scrollBehavior(_to, _from, saved) {
-    if (saved) return new Promise(r => setTimeout(() => r(saved), 60))
+  // 回到保留畫面的頁面時（例如搜尋結果），恢復到上次離開的捲動位置
+  scrollBehavior(to, _from, saved) {
+    const pos = saved || scrollMemo.get(to.fullPath)
+    if (pos) return new Promise(r => setTimeout(() => r(pos), 60))
     return { top: 0 }
   },
 })
+
+router.beforeEach((_to, from) => { if (from.fullPath) scrollMemo.set(from.fullPath, { left: 0, top: window.scrollY }) })

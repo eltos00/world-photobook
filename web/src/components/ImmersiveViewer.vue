@@ -21,6 +21,7 @@
         <div class="muted tiny">{{ subtitle || `${idx + 1} / ${photos.length}` }}</div>
       </div>
       <span class="spacer" />
+      <button v-for="a in actions || []" :key="a.key" class="chip" @click="emit('action', a.key, idx)">{{ a.label }}</button>
       <button v-if="srAvail" class="chip" :class="{ on: aiOn && !!aiRes[idx], dim: !!srWhy }" :title="srWhy || 'AI 高清化（在你的裝置上處理，不上傳）'" @click="srClick">
         {{ srBusy ? '處理中' : aiRes[idx] ? (aiOn ? 'AI 高清' : '原圖') : 'AI 高清' }}
       </button>
@@ -64,8 +65,8 @@ import Icon from './Icon.vue'
 import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, pickScale, upscale } from '../sr'
 
-const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean }>()
-const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void }>()
+const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[] }>()
+const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number): void }>()
 
 const GAP = 24
 const MAX = 30

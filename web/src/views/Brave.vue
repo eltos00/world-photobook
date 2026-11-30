@@ -64,6 +64,25 @@
       </div>
     </div>
 
+    <section v-if="rel || relBusy" class="panel relsec">
+      <div class="row relhead">
+        <b class="serif">相關圖片推薦</b>
+        <span class="muted small">{{ relBusy ? `搜尋「${relQ}」中…` : `與「${relQ}」相關・${rel?.items?.length || 0} 張` }}</span>
+        <span class="spacer" />
+        <button class="btn small" @click="rel = null">收起</button>
+      </div>
+      <div v-if="relErr" class="warn small">{{ relErr }}</div>
+      <div v-if="relKeys.length" class="chips">
+        <button v-for="k in relKeys" :key="k" class="chip" :disabled="relBusy" @click="relatedSearch(k)">{{ k }}</button>
+      </div>
+      <div v-if="rel?.items?.length" class="masonry">
+        <button v-for="(p, i) in rel.items" :key="p.id" class="tile" @click="openList(rel.items, i, `相關：${relQ}`)">
+          <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
+          <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}</span>
+        </button>
+      </div>
+    </section>
+
     <div class="masonry">
       <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
         <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
@@ -126,7 +145,8 @@
       </details>
     </details>
 
-    <ImmersiveViewer v-if="viewerOpen" :photos="shown" :start="viewerStart" :title="group ? groupTitle : res?.mode_label" @close="viewerOpen = false" />
+    <ImmersiveViewer v-if="viewerOpen" :photos="viewerList" :start="viewerStart" :title="viewerTitle" :actions="[{ key: 'related', label: '相關圖片' }]"
+      @action="onViewerAction" @close="viewerOpen = false" />
   </div>
 </template>
 
@@ -137,6 +157,7 @@ import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
+defineOptions({ name: 'Brave' })
 const app = useApp()
 const route = useRoute()
 const MODES: Record<string, string> = { brave: 'Brave 搜尋（推薦）', union: '聯合搜尋', free: '免費搜尋', hq: '高畫質搜尋', flickr: 'Flickr 搜尋' }
@@ -161,12 +182,13 @@ const regions = ref<Record<string, any>>({})
 const engineList = ref<any[]>([])
 const mode = ref(localStorage.getItem('wp-ms-mode2') || 'brave')
 const pick = ref<string[]>([])
-const theme = ref('swimwear')
+const LS = (k: string, d: string) => localStorage.getItem('wp-ms-' + k) ?? d
+const theme = ref(LS('theme', 'swimwear'))
 const custom = ref(String(route.query.q || ''))
-const region = ref('global')
-const target = ref(200)
+const region = ref(LS('region', 'global'))
+const target = ref(Number(LS('target', '200')))
 const maxCalls = ref(Number(localStorage.getItem('wp-ms-max') || 20))
-const minEdge = ref(0)
+const minEdge = ref(Number(LS('minedge', '0')))
 const recentYears = ref(5)
 const seedInput = ref('')
 const excludeSeen = ref(localStorage.getItem('wp-ms-seen') !== '0')
@@ -226,10 +248,20 @@ const shown = computed(() => {
 
 function setMode(m: string) {
   mode.value = m; localStorage.setItem('wp-ms-mode2', m)
-  pick.value = MODE_ENGINES[m].filter((k) => engineList.value.find((e) => e.key === k && e.ready && e.enabled))
+  const usable = (k: string) => !!engineList.value.find((e) => e.key === k && e.ready && e.enabled)
+  let saved: string[] | null = null
+  try { saved = JSON.parse(localStorage.getItem('wp-ms-pick:' + m) || 'null') } catch { saved = null }
+  const fromSaved = (saved || []).filter(usable)
+  pick.value = fromSaved.length ? fromSaved : MODE_ENGINES[m].filter(usable)
   if (m === 'hq' && minEdge.value < 2048) minEdge.value = 2048
 }
 watch(maxCalls, (v) => localStorage.setItem('wp-ms-max', String(v)))
+// 勾選與篩選全部記在這台裝置上，下次打開不用重新勾
+watch(theme, (v) => { if (v !== 'custom' || !route.query.q) localStorage.setItem('wp-ms-theme', v) })
+watch(region, (v) => localStorage.setItem('wp-ms-region', v))
+watch(target, (v) => localStorage.setItem('wp-ms-target', String(v)))
+watch(minEdge, (v) => localStorage.setItem('wp-ms-minedge', String(v)))
+watch(pick, (v) => { if (engineList.value.length) localStorage.setItem('wp-ms-pick:' + mode.value, JSON.stringify(v)) }, { deep: true })
 
 async function load() {
   const [b, s] = await Promise.all([searchEngine('brave_status'), searchEngine('engine_stats')])
@@ -237,7 +269,7 @@ async function load() {
   capM.value = b.usage.monthly_cap; capD.value = b.usage.daily_cap
   engineList.value = s.engines.filter((e: any) => e.key !== 'searxng')
   if (s.prefs) recentYears.value = s.prefs.recent_years
-  if (!pick.value.length) setMode(mode.value)
+  setMode(mode.value)
 }
 // 近期優先：存到雲端，所有搜尋（含來源自動更新）共用
 async function clearSeen() {
@@ -267,14 +299,60 @@ async function search() {
     if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
   } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
 }
-function open(i: number) { viewerStart.value = i; viewerOpen.value = true }
+const viewerList = ref<any[]>([])
+const viewerTitle = ref('')
+function open(i: number) { openList(shown.value, i, group.value ? groupTitle.value : res.value?.mode_label || '') }
+function openList(list: any[], i: number, title: string) { viewerList.value = list; viewerTitle.value = title; viewerStart.value = i; viewerOpen.value = true }
+
+// 相關圖片：以這張照片的標題（去掉網站名稱）再做 1 次 Brave 圖片搜尋，不額外抓取原站
+const rel = ref<any>(null)
+const relQ = ref('')
+const relBusy = ref(false)
+const relErr = ref('')
+const relKeys = ref<string[]>([])
+function cleanTitle(tt: string) {
+  return String(tt || '').replace(/<[^>]+>/g, '').split(/\s[|｜–—-]\s|｜|\|/)[0].replace(/[【】「」『』\[\]()（）!！?？]/g, ' ')
+    .replace(/\b(jpg|jpeg|png|webp|image|photo|stock|download|free)\b/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+}
+function keysFrom(p: any) {
+  const ks = [cleanTitle(p.title), p.album_title, p.brand].map((x) => cleanTitle(String(x || ''))).filter((x) => x && x.length >= 2)
+  const words = cleanTitle(p.title).split(' ').filter((w) => w.length >= 2).slice(0, 4)
+  if (words.length >= 2) ks.push(words.slice(0, 2).join(' '))
+  return [...new Set(ks)].slice(0, 5)
+}
+function onViewerAction(key: string, i: number) {
+  if (key !== 'related') return
+  const p = viewerList.value[i]
+  if (!p) return
+  relKeys.value = keysFrom(p)
+  const q = relKeys.value[0]
+  if (!q) { app.toast('這張照片沒有可用的標題，無法推薦相關圖片'); return }
+  viewerOpen.value = false
+  relatedSearch(q)
+}
+async function relatedSearch(q: string) {
+  relQ.value = q; relBusy.value = true; relErr.value = ''
+  setTimeout(() => document.querySelector('.relsec')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  try {
+    const r = await searchEngine('multi_search', { mode: 'brave', theme: 'custom', q, region: region.value, target: 100, max_calls: 1, min_edge: minEdge.value,
+      engines: ['brave_images'], seed: '', exclude_seen: false })
+    const seen = new Set((res.value?.items || []).map((x: any) => x.thumb_url))
+    rel.value = { ...r, items: (r.items || []).filter((x: any) => !seen.has(x.thumb_url)) }
+    if (!rel.value.items.length) relErr.value = '沒有找到相關圖片，可點下方其他關鍵字再試。'
+  } catch (e: any) { relErr.value = e.message } finally { relBusy.value = false; load() }
+}
 onMounted(() => { if (custom.value) theme.value = 'custom'; load().catch((e) => { err.value = e.message }) })
 </script>
 
 <style scoped>
 .msearch { padding-bottom: 100px; }
 .small { font-size: 13px; } .tiny { font-size: 11px; }
-section.panel, details.panel { display: grid; gap: 10px; margin: 14px 0; }
+section.panel, details.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 14px 0; }
+.msearch { max-width: 100%; overflow-x: hidden; }
+.msearch > * { min-width: 0; }
+.filters select, .filters .input { max-width: 100%; }
+.relhead { gap: 10px; align-items: center; flex-wrap: wrap; }
+.spacer { flex: 1; }
 summary { cursor: pointer; }
 .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 @media (min-width: 760px) { .grid { grid-template-columns: repeat(4, 1fr); } }

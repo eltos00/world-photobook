@@ -103,6 +103,7 @@ import Icon from '../components/Icon.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { get, patch, post } from '../api'
 import { useApp } from '../stores/app'
+defineOptions({ name: 'Discovery' })
 const app = useApp()
 const data = ref<any>(null)
 const busy = ref(false)

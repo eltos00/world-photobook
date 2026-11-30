@@ -3,13 +3,13 @@
     <TopNav v-if="!route.meta.immersive && authState.isOwner" />
     <main v-if="authState.isOwner" class="main">
       <router-view v-slot="{ Component }">
-        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People']" :max="8">
+        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery']" :max="12">
           <component :is="Component" :key="keyFor(route)" />
         </keep-alive>
       </router-view>
     </main>
     <nav v-if="!route.meta.immersive && authState.isOwner" class="bottom only-mobile">
-      <router-link v-for="t in tabs" :key="t.to" :to="t.to" class="tab" :class="{ on: isOn(t.to) }">
+      <router-link v-for="t in tabs" :key="t.to" :to="lastPath[t.to] || t.to" class="tab" :class="{ on: isOn(t.to) }">
         <Icon :name="t.icon" :size="22" :filled="t.icon === 'heart' && isOn(t.to)" />
         <span>{{ t.label }}</span>
       </router-link>
@@ -90,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
@@ -113,7 +113,13 @@ const tabs = [
 ]
 const isOn = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
 // 列表頁以路徑區分快取；同頁不同查詢參數由頁面自行監聽，不會重新整頁載入
-const keyFor = (r: RouteLocationNormalizedLoaded) => (r.name === 'browse' || r.name === 'search' ? String(r.name) : r.fullPath)
+const keyFor = (r: RouteLocationNormalizedLoaded) => (['browse', 'search', 'brave', 'agent', 'discovery', 'photos'].includes(String(r.name)) ? String(r.name) : r.fullPath)
+// 每個分頁記住最後停留的網址（含搜尋字），切到別頁再按回來時回到原本的搜尋結果
+const lastPath = reactive<Record<string, string>>(JSON.parse(sessionStorage.getItem('wp-last-path') || '{}'))
+watch(() => route.fullPath, (p) => {
+  const t = tabs.find((x) => (x.to === '/' ? route.path === '/' : route.path.startsWith(x.to)))
+  if (t && t.to !== '/') { lastPath[t.to] = p; sessionStorage.setItem('wp-last-path', JSON.stringify(lastPath)) }
+}, { immediate: true })
 
 const pw = ref('')
 const pw2 = ref('')

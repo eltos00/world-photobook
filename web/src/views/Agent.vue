@@ -130,6 +130,7 @@ import { aiState } from '../ai'
 import { agent, cardAlbum, cardRegister, newRun, pauseRun, refreshUsage, resumeRun, runAgent, stopRun, type Card, type Mode, type Run } from '../agent'
 import { useApp } from '../stores/app'
 
+defineOptions({ name: 'Agent' })
 const app = useApp()
 const MODE_LABEL: Record<Mode, string> = { quick: '快速探索（3 次）', deep: '深度探索（10 次）', custom: '自訂探索' }
 const STATUS: Record<string, string> = { done: '完成', stopped: '已停止', error: '發生錯誤', running: '執行中', paused: '已暫停' }
