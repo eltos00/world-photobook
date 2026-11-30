@@ -42,6 +42,7 @@ export interface AnalysisResult {
   version: string            // 模組版本（模型或演算法有變更就要升版，舊快取會失效）
   ok: boolean
   error?: string             // 繁體中文錯誤說明（會顯示在面板）
+  outline?: Blob             // 僅限工作階段使用的透明 PNG 輪廓
   ms: number                 // 運算耗時
   fields: Record<string, Measured> // 欄位名稱見 docs/IMAGE_ANALYSIS_API.md 的「欄位對照表」
 }

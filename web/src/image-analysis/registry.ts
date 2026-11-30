@@ -13,7 +13,7 @@ export const listModules = () => modules.map((m) => ({ id: m.id, version: m.vers
 /** 尺寸類模組的強制檢查：只有本人上傳且同意校準的照片才能估算尺寸 */
 export function measurementAllowed(i: Pick<AnalysisInput, 'origin' | 'calibration'>) {
   const c = i.calibration
-  return i.origin === 'own_upload' && !!c && c.consent === true && c.adultConfirmed === true && c.heightCm > 0
+  return i.origin === 'own_upload' && !!c && c.consent === true && c.adultConfirmed === true && Number.isFinite(c.heightCm) && c.heightCm > 0
 }
 
 const KEY = 'wp-ia-results'
@@ -33,7 +33,7 @@ export async function runAll(input: AnalysisInput, signal: AbortSignal, onResult
   for (const m of modules) {
     if (signal.aborted) return
     if (!m.accepts(input)) continue
-    const hit = cached(input.photoKey, m)
+    const hit = input.origin === 'search' ? cached(input.photoKey, m) : null
     if (hit) { onResult(hit); continue }
     const t0 = performance.now()
     let r: AnalysisResult
@@ -41,7 +41,7 @@ export async function runAll(input: AnalysisInput, signal: AbortSignal, onResult
     // 防呆：估算數值必須附誤差範圍，否則整個欄位作廢（避免把猜測當事實）
     for (const [k, f] of Object.entries(r.fields)) if (f.source === 'ai' && typeof f.value === 'number' && !f.range) r.fields[k] = { ...f, value: null, note: '缺少誤差範圍，已作廢' }
     if (signal.aborted) return
-    if (r.ok) save(input.photoKey, r)
+    if (r.ok && input.origin === 'search' && !r.outline) save(input.photoKey, r)
     onResult(r)
   }
 }

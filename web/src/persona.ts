@@ -205,6 +205,7 @@ export function buildPersona(p: any, v: Vision | null, extra: Record<string, Ext
     F[k] = f(shown, x.source, [x.note, `方法：${x.method}`, x.confidence != null ? `信心 ${Math.round(x.confidence * 100)}%` : ''].filter(Boolean).join('｜'))
   }
   // 疑似未成年：不顯示任何身形資訊
-  if (pg.minor || (num(ud.age) && num(ud.age) < 18)) for (const k of ['height', 'bust', 'waist', 'hip', 'cup']) F[k] = none('疑似未成年，不顯示身形資訊')
-  return { minor: pg.minor, fields: F, names: pg.names }
+  const minor = pg.minor || (num(ud.age) > 0 && num(ud.age) < 18)
+  if (minor) for (const k of ['height', 'bust', 'waist', 'hip', 'cup']) F[k] = none('疑似未成年，不顯示身形資訊')
+  return { minor, fields: F, names: pg.names }
 }
