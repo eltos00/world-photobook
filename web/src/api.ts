@@ -35,6 +35,18 @@ export async function engine(action: string, body: any = {}) {
   return data
 }
 
+// 搜尋引擎服務（wp-search）：多引擎圖片搜尋、引擎管理、搜尋診斷
+export async function searchEngine(action: string, body: any = {}) {
+  const { data, error } = await sb.functions.invoke('wp-search', { body: { action, ...body } })
+  if (error) {
+    let msg = error.message
+    try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
+    throw new ApiError(400, msg)
+  }
+  if (data?.error) throw new ApiError(400, data.error)
+  return data
+}
+
 const ADAPTERS = [
   { key: 'wikimedia_commons', name: 'Wikimedia Commons', kind: 'api', description: '自由授權（CC／公有領域）攝影作品，以分類作為相簿，可完整站內瀏覽。', legal_notes: '官方公開 API；逐張標示作者與授權。', default_display_allowed: true, default_base_url: 'https://commons.wikimedia.org/w/api.php', config_fields: [{ key: 'categories', label: '指定分類（每行一個）', type: 'textarea' }, { key: 'min_files', label: '分類最少檔案數', type: 'number', placeholder: '4' }] },
   { key: 'internet_archive', name: 'Internet Archive（圖片館藏）', kind: 'api', description: 'archive.org 公開圖片館藏；具 CC／公有領域授權者可站內瀏覽。', legal_notes: '官方公開 API。', default_display_allowed: true, default_base_url: 'https://archive.org/advancedsearch.php', config_fields: [] },
@@ -109,6 +121,10 @@ on('PUT', '/settings', async (_m, _q, b) => {
   return { ...(await settingsObject()), email: authState.email }
 })
 on('GET', '/home', async () => rpc('wp_home'))
+// V2.4 照片瀑布流與自動寫真集（不需要人物姓名）
+on('GET', '/photos/feed', async (_m, q) => rpc('wp_photo_feed', { q: q.q || '', theme: q.theme || '', ctry: q.country || '', min_edge: Number(q.res || 0),
+  sort: q.sort || 'relevance', lim: Math.min(120, Number(q.lim || 60)), off: Number(q.off || 0), gkey: q.group || '' }))
+on('GET', '/photos/groups', async (_m, q) => ({ items: await rpc('wp_photo_groups', { theme: q.theme || '', ctry: q.country || '', lim: 80 }) }))
 on('GET', '/albums', async (_m, q) => searchAlbums(q))
 on('GET', '/search', async (_m, q) => {
   const r = await searchAlbums(q)

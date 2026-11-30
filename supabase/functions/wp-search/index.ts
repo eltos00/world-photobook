@@ -2,6 +2,7 @@
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
 import { buildQueries, engineConfigs, engineSearch } from "./engines.ts";
+import { identifyPhotos } from "./identify.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -31,6 +32,16 @@ Deno.serve(async (req) => {
       case "engines_status": return json({ engines: (await engineConfigs()).map(({ cfg, ...e }: any) => ({ ...e,
         avg_long_edge: e.long_edge_n ? Math.round(e.long_edge_sum / e.long_edge_n) : null,
         success_rate: e.calls_total ? Math.round((100 * e.calls_ok) / e.calls_total) : null })) });
+      case "identify": {
+        const total: any = {};
+        const end = Date.now() + 130000;
+        while (Date.now() < end - 30000) {
+          const r: any = await identifyPhotos(150, end);
+          for (const [k, v] of Object.entries(r)) total[k] = (total[k] || 0) + (v as number);
+          if (!r.checked) break;
+        }
+        return json(total);
+      }
       case "engine_toggle": {
         const patch: any = {};
         if (typeof b.enabled === "boolean") patch.enabled = b.enabled;

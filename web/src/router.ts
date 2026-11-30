@@ -5,6 +5,7 @@ export const router = createRouter({
   routes: [
     { path: '/', name: 'home', component: () => import('./views/Home.vue') },
     { path: '/explore', name: 'explore', component: () => import('./views/Explore.vue') },
+    { path: '/photos', name: 'photos', component: () => import('./views/Photos.vue') },
     { path: '/search', name: 'search', component: () => import('./views/Search.vue') },
     { path: '/browse', name: 'browse', component: () => import('./views/Browse.vue') },
     { path: '/album/:id', name: 'album', component: () => import('./views/Album.vue'), props: true },

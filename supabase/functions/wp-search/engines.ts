@@ -50,7 +50,7 @@ const ext = (u: string) => (u.match(/\.(jpe?g|png|webp|gif|tiff?|avif)(?:$|\?)/i
 // ------------------------------------------------------------ 各引擎
 async function commons(q: string, page: number, cfg: any): Promise<EngineResult> {
   const per = 50;
-  const j = await commonsApi({ action: "query", generator: "search", gsrsearch: `${q} filetype:bitmap`, gsrnamespace: "6", gsrlimit: String(per),
+  const j = await commonsApi({ action: "query", generator: "search", gsrsearch: `${q} filetype:bitmap${COMMONS_NEG}`, gsrnamespace: "6", gsrlimit: String(per),
     gsroffset: String(page * per), prop: "imageinfo", iiprop: "url|size|sha1|extmetadata|mime", iiurlwidth: "400",
     iiextmetadatafilter: "LicenseShortName|Artist|DateTimeOriginal|Categories|ImageDescription" });
   const hits: Hit[] = [];
@@ -146,14 +146,34 @@ const RUNNERS: Record<string, (q: string, page: number, cfg: any) => Promise<Eng
 };
 
 // ------------------------------------------------------------ 多語言搜尋矩陣（零輸入：國家 × 攝影類型）
+// 關鍵字原則：主題詞＋「模特／寫真／拍攝」這類人物攝影詞，避免只寫地點或物品而搜到風景、商品照或古董目錄
 const THEME_TERMS: Record<string, Record<string, string[]>> = {
-  swimsuit: { en: ["swimsuit model", "swimwear photoshoot", "bikini model"], ja: ["水着 グラビア", "水着 モデル"], ko: ["수영복 화보", "비키니 화보"], zh: ["泳裝寫真", "比基尼 模特兒"], th: ["ชุดว่ายน้ำ นางแบบ"], pt: ["moda praia", "biquíni modelo"], es: ["traje de baño modelo"] },
-  bikini: { en: ["bikini model", "bikini photoshoot", "bikini brand"], ja: ["ビキニ モデル"], ko: ["비키니 화보"], zh: ["比基尼寫真"], th: ["บิกินี่ นางแบบ"], pt: ["biquíni", "moda praia desfile"], es: ["bikini modelo"] },
-  lingerie: { en: ["lingerie campaign", "lingerie fashion show", "lingerie runway"], ja: ["ランジェリー ショー"], ko: ["란제리 화보"], zh: ["內衣 時裝秀"], pt: ["lingerie desfile"], es: ["lencería desfile"] },
-  fashion: { en: ["fashion model photoshoot", "runway model", "fashion week model"], ja: ["ファッションモデル"], ko: ["패션 화보 모델", "모델 화보"], zh: ["時尚模特兒"], th: ["นางแบบ แฟชั่น"], pt: ["modelo desfile moda"], es: ["modelo pasarela"] },
-  resort: { en: ["beach resort swimsuit", "vacation bikini beach", "travel swimwear"], ja: ["リゾート 水着"], ko: ["휴양지 수영복"], zh: ["度假 泳裝"], th: ["ชุดว่ายน้ำ ชายหาด"], pt: ["praia biquíni"] },
-  portfolio: { en: ["model portfolio photoshoot", "model test shoot"], ja: ["モデル 撮影会"], ko: ["모델 촬영회"], zh: ["模特兒 外拍"] },
+  swimsuit: { en: ["swimsuit model photoshoot", "swimwear model", "bikini model photoshoot", "swimsuit fashion show"],
+    ja: ["水着 グラビアアイドル", "水着撮影会", "グラビア 水着 モデル"], ko: ["수영복 화보 모델", "비키니 모델 화보", "레이싱모델 수영복"],
+    zh: ["泳裝 寫真 模特兒", "比基尼 模特兒 外拍"], th: ["นางแบบ ชุดว่ายน้ำ ถ่ายแบบ"], pt: ["modelo de biquíni ensaio", "desfile moda praia modelo"], es: ["modelo traje de baño sesión"] },
+  bikini: { en: ["bikini model photoshoot", "bikini fashion show model", "bikini brand campaign model"], ja: ["ビキニ グラビア", "ビキニ モデル 撮影"], ko: ["비키니 화보 모델"],
+    zh: ["比基尼 寫真 模特兒"], th: ["นางแบบ บิกินี่"], pt: ["desfile biquíni modelo", "ensaio biquíni modelo", "moda praia desfile"], es: ["modelo bikini sesión"] },
+  lingerie: { en: ["lingerie fashion show model", "lingerie runway model", "lingerie model photoshoot", "lingerie campaign model"],
+    ja: ["ランジェリー モデル", "ランジェリー ショー モデル"], ko: ["란제리 모델 화보", "란제리 패션쇼"], zh: ["內衣 時裝秀 模特兒", "內衣 模特兒 寫真"],
+    th: ["นางแบบ ชุดชั้นใน แฟชั่นโชว์"], pt: ["desfile lingerie modelo"], es: ["desfile lencería modelo"] },
+  glamour: { en: ["glamour model photoshoot", "sexy model photoshoot", "hot model swimsuit photoshoot"], ja: ["セクシー グラビア", "グラビアアイドル 撮影会"],
+    ko: ["섹시 화보 모델", "레이싱모델 화보"], zh: ["性感 寫真 模特兒", "火辣 泳裝 模特兒"], th: ["นางแบบ เซ็กซี่ ถ่ายแบบ"], pt: ["ensaio sensual modelo biquíni"], es: ["modelo sexy sesión"] },
+  fashion: { en: ["fashion model photoshoot", "runway model fashion week", "fashion editorial model"], ja: ["ファッションモデル 撮影", "ランウェイ モデル"],
+    ko: ["패션 화보 모델", "런웨이 모델"], zh: ["時尚模特兒 走秀", "時尚 寫真 模特兒"], th: ["นางแบบ แฟชั่นโชว์"], pt: ["modelo desfile moda"], es: ["modelo pasarela"] },
+  resort: { en: ["bikini model beach photoshoot", "swimsuit model beach", "resort swimwear model"], ja: ["水着 グラビア ビーチ", "リゾート 水着 モデル"],
+    ko: ["비키니 화보 해변", "휴양지 수영복 화보"], zh: ["海灘 泳裝 寫真", "度假 比基尼 模特兒"], th: ["นางแบบ ชุดว่ายน้ำ ชายหาด"], pt: ["ensaio biquíni praia modelo"] },
+  portfolio: { en: ["model portfolio photoshoot", "model test shoot"], ja: ["モデル 撮影会"], ko: ["모델 촬영회"], zh: ["模特兒 外拍", "外拍 寫真"] },
 };
+// 一律排除：裸露、色情、偷拍／偷窺（非自願影像）等內容，以及古董目錄、插畫、典藏掃描等非攝影寫真
+const NSFW_RE = /\b(nude|nudes|nudity|naked|topless|bottomless|erotic|erotica|porn|porno|pornographic|nsfw|xxx|hentai|fetish|bdsm|bondage|stripper|striptease|nudie|boobs|tits|voyeur|voyeurism|peeping|upskirt|downblouse|hidden ?cam(era)?|spycam|creepshot|leaked|onlyfans)\b|ヌード|裸|エロ|盗撮|노출|누드|야동|몰카|偷拍|走光|裸體|裸照|色情|露點|เปลือย/i;
+const ARCHIVE_RE = /\b(gallica|engravings?|illustrations?|drawings?|paintings?|lithograph|postcards?|catalogue|catalog|artworks?|sketch|cartoon|comic|mannequins?|dress forms?)\b|National Library|Library of Congress|Bibliothèque/i;
+const COMMONS_NEG = " -nude -naked -topless -nudity -erotic -erotica -porn -painting -drawing -illustration -engraving -mannequin";
+const PERSON_RE = /(\b(models?|actress|idols?|gravure|bikinis?|swimsuits?|swimwear|lingerie|cheerleaders?|race ?queens?|grid ?girls?|showgirls?|portraits?|wom[ae]n|girls?|pageant|runway|catwalk|photoshoot|cosplay(er)?|miss)\b)|モデル|アイドル|グラビア|水着|ビキニ|女優|レースクイーン|コスプレ|모델|화보|비키니|수영복|배우|치어리더|레이싱|模特|寫真|写真|女星|泳裝|比基尼|內衣|啦啦隊|นางแบบ|biqu[ií]ni|modelo/i;
+const PERSON_THEMES = new Set(["bikini", "swimsuit", "lingerie", "gravure", "cheerleader", "race_queen", "fashion", "fitness", "magazine", "studio", "kr_model"]);
+export function isPersonish(themes: string[], ...text: (string | undefined)[]) {
+  return themes.some((t) => PERSON_THEMES.has(t)) || PERSON_RE.test(text.filter(Boolean).join(" | "));
+}
+
 const COUNTRY_LANGS: Record<string, string[]> = { jp: ["ja", "en"], kr: ["ko", "en"], tw: ["zh", "en"], th: ["th", "en"], br: ["pt", "en"], us: ["en"], gb: ["en"], fr: ["en"], de: ["en"], es: ["es", "en"], mx: ["es", "en"], western: ["en"], global: ["en"] };
 const COUNTRY_WORD: Record<string, Record<string, string>> = {
   jp: { en: "japanese", ja: "", }, kr: { en: "korean", ko: "" }, tw: { en: "taiwanese", zh: "台灣" }, th: { en: "thailand", th: "" }, br: { en: "brazilian", pt: "brasil" },
@@ -208,11 +228,19 @@ function imageKey(url: string) {
 async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; theme: string; query: string; adult_source: boolean }) {
   const d = await dictionary();
   const lic = await licenses();
+  let nsfw = 0, archive = 0;
+  hits = hits.filter((h) => {
+    const text = [h.title, h.description, (h.tags || []).join(" | ")].join(" | ");
+    if (NSFW_RE.test(text)) { nsfw++; return false; }
+    const year = Number((h.published_at || "").slice(0, 4));
+    if (ARCHIVE_RE.test(text) || (year && year < 1980)) { archive++; return false; }
+    return true;
+  });
   const rows = hits.map((h) => {
     const themes = themesOf(d, h.title, h.description, (h.tags || []).join(" | "));
     const ln = h.grade === "A" ? licenseName(h.license || "") : "未授權／僅供原站觀看";
     const display = h.grade === "A" && !!lic[ln]?.display_allowed;
-    const sensitive = themes.some((t) => SENSITIVE.has(t)) || SENSITIVE.has(ctx.theme);
+    const sensitive = themes.some((t) => SENSITIVE.has(t)) || SENSITIVE.has(ctx.theme) || ["glamour", "resort"].includes(ctx.theme);
     return {
       canonical_key: imageKey(h.image_url || h.page_url), image_url: h.image_url || h.page_url, thumb_url: h.thumb_url || "", preview_url: h.preview_url || "",
       page_url: h.page_url, width: h.width ?? null, height: h.height ?? null, ratio: h.width && h.height ? +(h.width / h.height).toFixed(4) : null,
@@ -225,6 +253,8 @@ async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; th
       age_review: sensitive ? (ctx.adult_source ? "ok" : "pending") : "n/a",
     };
   }).filter((r) => r.canonical_key);
+  // 沒有人物線索者由資料庫標為 excluded_scenery；Commons 照片稍後若認出真實人物會自動恢復
+  const scenery = rows.filter((r) => !isPersonish(r.themes, r.title, r.description, r.tags.join(" | ")));
   const uniq = new Map(rows.map((r) => [r.canonical_key, r]));
   const keys = [...uniq.keys()];
   const exist = new Set<string>();
@@ -237,7 +267,7 @@ async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; th
     const { error } = await db().from("wp_photos").upsert(fresh, { onConflict: "canonical_key", ignoreDuplicates: true });
     if (error) throw new Error(error.message);
   }
-  return { fresh: fresh.length, existing: exist.size, rows: [...uniq.values()] };
+  return { fresh: fresh.length, existing: exist.size, rows: [...uniq.values()], scenery: scenery.length, nsfw, archive, relevant: rows.filter((r) => r.themes.length).length, total: rows.length };
 }
 
 // ------------------------------------------------------------ 主流程：依目標數量跨引擎、跨語言搜尋，並寫入診斷紀錄
@@ -248,12 +278,15 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
   const target = Math.min(1000, Math.max(10, Number(p.target) || 100));
   const queries = p.queries?.length ? p.queries.slice(0, 12) : buildQueries(p.country, p.theme, depth);
   const all = await engineConfigs();
-  const engines = all.filter((e) => e.enabled && e.auto_search && (!p.engines?.length || p.engines.includes(e.key)));
+  const sensitiveTheme = ["swimsuit", "bikini", "lingerie", "glamour", "resort"].includes(p.theme);
+  const engines = all.filter((e) => e.enabled && e.auto_search && (!p.engines?.length || p.engines.includes(e.key))
+    && !(sensitiveTheme && e.key === "internet_archive" && !p.engines?.includes("internet_archive")));
   const run = (await db().from("wp_search_runs").insert({ label: p.label || "", params: { ...p, depth, target, queries } }).select("id").single()).data;
   const per: Record<string, any> = {};
   const excluded: Record<string, number> = {};
   const errors: any[] = [];
   const seen = new Map<string, any>();
+  const perQuery: Record<string, any> = {};
   let candidates = 0;
   const bumpEx = (k: string, n = 1) => { excluded[k] = (excluded[k] || 0) + n; };
   for (const e of engines) {
@@ -288,6 +321,13 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
         for (const row of s.rows) seen.set(row.canonical_key, row);
         st.new += s.fresh;
         if (s.existing) bumpEx("資料庫已收錄（跨次去重）", s.existing);
+        if (s.scenery) bumpEx("沒有人物線索（先排除，認出人物後恢復）", s.scenery);
+        if (s.nsfw) bumpEx("裸露、色情或偷拍內容（一律排除）", s.nsfw);
+        if (s.archive) bumpEx("古董目錄、插畫或典藏掃描（非攝影寫真）", s.archive);
+        // 關鍵字品質：這一頁符合主題的比例太低就不再往下翻
+        const pq = (perQuery[q] ||= { calls: 0, hits: 0, relevant: 0 });
+        pq.calls++; pq.hits += s.total; pq.relevant += s.relevant;
+        if (s.total >= 10 && s.relevant / s.total < 0.3) { done.add(k); bumpEx("關鍵字相關度過低，停止翻頁"); }
         progressed = true;
       } catch (err) {
         const fe = err as FetchError;
@@ -306,20 +346,29 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
     per[e.key].avg_long_edge = mine.length ? Math.round(mine.reduce((a, r) => a + edge(r), 0) / mine.length) : null;
     per[e.key].kept = rows.filter((r) => r.engine === e.key).length;
   }
-  const totals = {
+  const totals: any = {
     target, candidates, deduped: rows.length,
     inline: rows.filter((r) => r.grade === "A").length,
     thumb_link: rows.filter((r) => r.grade === "B").length,
     link_only: rows.filter((r) => r.grade === "C").length,
     embeddable: 0,
     theme_matched: rows.filter((r) => r.themes.length).length,
+    no_person_clue: rows.filter((r) => !isPersonish(r.themes, r.title, r.description, r.tags.join(" | "))).length,
     age_review_pending: rows.filter((r) => r.age_review === "pending").length,
     hires_1080: rows.filter((r) => edge(r) >= 1920).length,
     hires_720: rows.filter((r) => edge(r) >= 1280).length,
     size_unknown: rows.filter((r) => !edge(r)).length,
     cost_usd: 0,
   };
+  // 自動認人：Commons 照片依分類對應 Wikidata 已確認成年的人物，放行並歸到人物頁
+  // V2.4：人物姓名為選填，不在搜尋流程中執行人物辨識；成年依據由資料庫依具名人物、標記來源或專業攝影情境判定
+  const { data: after } = await db().from("wp_photos").select("age_review,age_basis,status").eq("search_run_id", run!.id);
+  totals.visible = (after || []).filter((r: any) => ["n/a", "ok"].includes(r.age_review) && !["excluded_scenery", "excluded_nsfw", "duplicate"].includes(r.status)).length;
+  totals.age_review_pending = (after || []).filter((r: any) => r.age_review === "pending").length;
+  totals.released_professional = (after || []).filter((r: any) => r.age_basis === "professional_context").length;
+  totals.rejected_minor_hint = (after || []).filter((r: any) => r.age_basis === "minor_hint").length;
+  totals.scenery_excluded_final = (after || []).filter((r: any) => r.status === "excluded_scenery").length;
   const elapsed = Date.now() - t0;
-  await db().from("wp_search_runs").update({ status: "done", finished_at: new Date().toISOString(), elapsed_ms: elapsed, totals, per_engine: per, queries, excluded, errors: errors.slice(0, 50) }).eq("id", run!.id);
-  return { run_id: run!.id, elapsed_ms: elapsed, totals, per_engine: per, queries, excluded, errors: errors.slice(0, 20) };
+  await db().from("wp_search_runs").update({ status: "done", finished_at: new Date().toISOString(), elapsed_ms: elapsed, totals, per_engine: { ...per, _queries: perQuery }, queries, excluded, errors: errors.slice(0, 50) }).eq("id", run!.id);
+  return { run_id: run!.id, elapsed_ms: elapsed, totals, per_engine: per, per_query: perQuery, queries, excluded, errors: errors.slice(0, 20) };
 }
