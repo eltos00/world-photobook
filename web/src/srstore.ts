@@ -34,10 +34,20 @@ const tx = async (mode: IDBTransactionMode) => (await db()).transaction(STORE, m
 const done = <T>(r: IDBRequest<T>) => new Promise<T>((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
 
 /** 網址正規化：去掉協定、查詢參數與常見尺寸後綴，讓同一張圖的不同網址能對上 */
+// 只有「路徑本身就能分辨照片」的網址才去掉查詢參數；像 Google 縮圖（gstatic.com/images?q=…）、Facebook 圖片這類，
+// 照片身分在查詢參數裡，去掉會讓所有照片變成同一個鍵（導致每張都顯示同一張超高清）
+const PATH_ID = /\.(jpe?g|png|webp|gif|avif|bmp|tiff?)$/i
+const PATH_ID_HOSTS = /^(images\.unsplash\.com|plus\.unsplash\.com|cdn\.pixabay\.com|pixabay\.com)$/
 export function normKey(u: string) {
-  if (!u) return ''
-  return u.toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '')
-    .replace(/[-_](\d{2,4}x\d{2,4}|w\d{2,4}|thumb|small|medium|large)(?=\.\w+$)/, '')
+  if (!u || u.startsWith('blob:') || u.startsWith('data:')) return ''
+  let x: URL
+  try { x = new URL(u) } catch { return '' }
+  const host = x.hostname.toLowerCase().replace(/^www\./, '')
+  const path = x.pathname.replace(/[-_](\d{2,4}x\d{2,4}|w\d{2,4}|thumb|small|medium|large)(?=\.\w+$)/i, '')
+  if (PATH_ID.test(x.pathname) || PATH_ID_HOSTS.test(host)) return (host + path).toLowerCase()
+  // 查詢參數排序後保留（不轉小寫，部分網站的編碼區分大小寫）
+  const q = [...x.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('&')
+  return (host + path).toLowerCase() + (q ? '?' + q : '')
 }
 export const keysOf = (p: any) => [...new Set([p?.image_url, p?.large_url, p?.thumb_url].filter(Boolean).map(normKey).filter(Boolean))]
 
@@ -45,7 +55,19 @@ export const keysOf = (p: any) => [...new Set([p?.image_url, p?.large_url, p?.th
 export const srIndex = reactive({ keys: new Set<string>(), count: 0, ready: false })
 export async function loadIndex() {
   try {
-    const all: SrItem[] = await done((await tx('readonly')).getAll())
+    let all: SrItem[] = await done((await tx('readonly')).getAll())
+    // 修正舊版鍵值：以新的正規化規則重算，並移除會被很多照片共用的錯誤鍵
+    const fixed: SrItem[] = []
+    for (const it of all) {
+      const keys = keysOf(it)
+      if (keys.join('|') !== [it.key, ...it.keys.filter((k) => k !== it.key)].join('|') || it.keys.some((k) => !keys.includes(k))) {
+        if (!keys.length) { try { await done((await tx('readwrite')).delete(it.key)) } catch { /* 略過 */ } continue }
+        const nx = { ...it, key: keys[0], keys }
+        try { const st = await tx('readwrite'); await done(st.delete(it.key)); await done(st.put(nx)) } catch { /* 略過 */ }
+        fixed.push(nx)
+      } else fixed.push(it)
+    }
+    all = fixed
     srIndex.keys = new Set(all.flatMap((x) => [x.key, ...x.keys]))
     srIndex.count = all.length
   } catch { /* 不支援 IndexedDB */ }
