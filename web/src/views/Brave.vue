@@ -103,9 +103,15 @@
         <button class="btn small" @click="rel = null">收起</button>
       </div>
       <div v-if="relErr" class="warn small">{{ relErr }}</div>
+      <form class="row relform" @submit.prevent="relatedSearch(relEdit)">
+        <input ref="relInput" v-model="relEdit" class="input" enterkeyhint="search" placeholder="修改相關圖片的關鍵字後按搜尋" />
+        <button v-if="relEdit" type="button" class="btn small" @click="relEdit = ''; relInput?.focus()">清除</button>
+        <button class="btn small primary" :disabled="relBusy || !relEdit.trim()">搜尋</button>
+      </form>
       <div v-if="relKeys.length" class="chips">
-        <button v-for="k in relKeys" :key="k" class="chip" :disabled="relBusy" @click="relatedSearch(k)">{{ k }}</button>
+        <button v-for="k in relKeys" :key="k" class="chip" :class="{ on: relEdit === k }" :disabled="relBusy" @click="pickRelKey(k)">{{ k }}</button>
       </div>
+      <div class="muted tiny">點提示詞會放進上方輸入框，可直接增刪文字後再搜尋。</div>
       <div v-if="rel?.items?.length" class="masonry">
         <button v-for="(p, i) in rel.items" :key="p.id" class="tile" @click="openList(rel.items, i, `相關：${relQ}`)">
           <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
@@ -395,6 +401,12 @@ const relQ = ref('')
 const relBusy = ref(false)
 const relErr = ref('')
 const relKeys = ref<string[]>([])
+const relEdit = ref('')
+const relInput = ref<HTMLInputElement | null>(null)
+function pickRelKey(k: string) {
+  relEdit.value = k
+  nextTick(() => { const el = relInput.value; if (!el) return; el.focus(); el.setSelectionRange(k.length, k.length) })
+}
 function cleanTitle(tt: string) {
   return String(tt || '').replace(/<[^>]+>/g, '').split(/\s[|｜–—-]\s|｜|\|/)[0].replace(/[【】「」『』\[\]()（）!！?？]/g, ' ')
     .replace(/\b(jpg|jpeg|png|webp|image|photo|stock|download|free)\b/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
@@ -415,12 +427,22 @@ function onViewerAction(key: string, i: number) {
   viewerOpen.value = false
   relatedSearch(q)
 }
-async function relatedSearch(q: string) {
+async function relatedSearch(q0: string) {
+  const q = String(q0 || '').trim().slice(0, 200)
+  if (!q) return
+  relInput.value?.blur()
+  relEdit.value = q
+  if (!relKeys.value.includes(q)) relKeys.value = [q, ...relKeys.value].slice(0, 8)
   relQ.value = q; relBusy.value = true; relErr.value = ''
   setTimeout(() => document.querySelector('.relsec')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
   try {
-    const r = await searchEngine('multi_search', { mode: 'brave', theme: 'custom', q, region: region.value, target: 100, max_calls: 1, min_edge: minEdge.value,
-      engines: ['brave_images'], seed: '', exclude_seen: false })
+    // Brave 可用時用 Brave（1 次請求）；Brave 停用或額度用完時改用 Google 圖片（Serper／SerpApi，1 次請求）
+    const braveOk = !!engineList.value.find((e: any) => e.key === 'brave_images' && e.ready && e.enabled)
+    const googleOk = !!engineList.value.find((e: any) => e.key === 'google_images' && e.ready && e.enabled)
+    let r: any = braveOk ? await searchEngine('multi_search', { mode: 'brave', theme: 'custom', q, region: region.value, target: 100, max_calls: 1, min_edge: minEdge.value,
+      engines: ['brave_images'], seed: '', exclude_seen: false }).catch(() => null) : null
+    if ((!r || !r.items?.length) && googleOk) r = await freeCall('union', { mode: 'union', theme: 'custom', q, region: region.value, target: 100, brave_calls: 0, min_edge: minEdge.value, engines: ['google_images'] })
+    if (!r) throw new Error('目前沒有可用的全網搜尋來源（Brave 已停用或額度用完，且未設定 Google 圖片金鑰）')
     const seen = new Set((res.value?.items || []).map((x: any) => x.thumb_url))
     rel.value = { ...r, items: (r.items || []).filter((x: any) => !seen.has(x.thumb_url)) }
     if (!rel.value.items.length) relErr.value = '沒有找到相關圖片，可點下方其他關鍵字再試。'
@@ -429,12 +451,12 @@ async function relatedSearch(q: string) {
 // 搜尋結果保存在這個瀏覽器分頁（關閉分頁才清除）：切到別頁、看完照片返回、網站自動更新重新整理後，都回到原本的結果與捲動位置
 const SS = 'wp-brave-state'
 function saveState() {
-  try { sessionStorage.setItem(SS, JSON.stringify({ res: res.value, rel: rel.value, relQ: relQ.value, relKeys: relKeys.value, groupBy: groupBy.value, group: group.value, y: window.scrollY })) } catch { /* 空間不足時略過 */ }
+  try { sessionStorage.setItem(SS, JSON.stringify({ res: res.value, rel: rel.value, relQ: relQ.value, relKeys: relKeys.value, relEdit: relEdit.value, groupBy: groupBy.value, group: group.value, y: window.scrollY })) } catch { /* 空間不足時略過 */ }
 }
 try {
   const st0 = JSON.parse(sessionStorage.getItem(SS) || 'null')
   if (st0?.res) {
-    res.value = st0.res; rel.value = st0.rel; relQ.value = st0.relQ || ''; relKeys.value = st0.relKeys || []; groupBy.value = st0.groupBy || 'all'; group.value = st0.group || ''
+    res.value = st0.res; rel.value = st0.rel; relQ.value = st0.relQ || ''; relKeys.value = st0.relKeys || []; relEdit.value = st0.relEdit || st0.relQ || ''; groupBy.value = st0.groupBy || 'all'; group.value = st0.group || ''
     nextTick(() => setTimeout(() => window.scrollTo(0, st0.y || 0), 120))
   }
 } catch { /* 略過 */ }
@@ -470,6 +492,9 @@ section.panel, details.panel { display: grid; grid-template-columns: minmax(0, 1
 button.alb { background: none; text-align: left; cursor: pointer; }
 .alb:hover { border-color: var(--gold, #d4b46a); }
 .ak { font-size: 11px; color: var(--gold, #d4b46a); } .at { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relform { gap: 8px; margin: 8px 0; flex-wrap: nowrap; }
+.relform .input { flex: 1; min-width: 0; }
+.chip.on { border-color: var(--gold, #d4af37); color: var(--gold, #d4af37); }
 .relhead { gap: 10px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 summary { cursor: pointer; }
