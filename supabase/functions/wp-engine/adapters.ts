@@ -24,7 +24,7 @@ const strip = (s: string) => (s || "").replace(/<[^>]+>/g, "").replace(/&amp;/g,
 // ------------------------------------------------------------ Wikimedia Commons
 const COMMONS = "https://commons.wikimedia.org/w/api.php";
 export async function commonsApi(params: Record<string, string>) {
-  const r = await safeFetch(COMMONS, { params: { ...params, format: "json", formatversion: "2", maxlag: "5" }, robots: false, minIntervalMs: 500 });
+  const r = await safeFetch(COMMONS, { params: { ...params, format: "json", formatversion: "2", maxlag: "5" }, robots: false, minIntervalMs: 1000 });
   const j = r.json();
   if (j.error) throw new FetchError("http", `Commons API：${j.error.info || j.error.code}`);
   return j;
@@ -137,7 +137,7 @@ export async function iaPhotos(ident: string, license: string): Promise<PhotoCan
 
 // ------------------------------------------------------------ Openverse
 export async function openverseSearch(q: string, token = "", minPhotos = 3): Promise<AlbumCand[]> {
-  const r = await safeFetch("https://api.openverse.org/v1/images/", { params: { q, page_size: "40", mature: "false" }, robots: false,
+  const r = await safeFetch("https://api.openverse.org/v1/images/", { params: { q, page_size: "20", mature: "false" }, robots: false,
     headers: token ? { Authorization: `Bearer ${token}` } : {} });
   const groups = new Map<string, any[]>();
   for (const x of r.json().results || []) {

@@ -1,7 +1,7 @@
 // 安全網路存取：協定／連接埠／內部位址限制、逐跳驗證重新導向、跨呼叫的主機限速、robots.txt、登入牆與 CAPTCHA 偵測
 import { db } from "./db.ts";
 
-export const UA = "WorldPhotobook/2.0 (private personal index; respects robots.txt; contact: owner via supabase project)";
+export const UA = "WorldPhotobook/2.1 (https://eltos00.github.io/world-photobook/; private personal photo index; respects robots.txt and API limits)";
 export class FetchError extends Error {
   kind: string;
   constructor(kind: string, message: string) { super(message); this.kind = kind; }
@@ -120,7 +120,7 @@ async function fetchOnce(start: URL, opts: any): Promise<Res> {
     clearTimeout(timer);
     if (buf.byteLength > max) throw new FetchError("too_large", "回應內容超過大小上限");
     const s = resp.status;
-    if (s === 401 || s === 407) throw new FetchError("login", `${s} 需要登入`);
+    if (s === 401 || s === 407) throw new FetchError("login", `${s} 未授權：API 拒絕此請求（可能需要金鑰或超過匿名限制）`);
     if (s === 403) throw new FetchError("denied", "403 拒絕存取（不會嘗試繞過）");
     if (s === 429 || s >= 500) throw new FetchError("http", `${s} 伺服器暫時無法回應`);
     if (s >= 400) throw new FetchError("http", `${s} 無法取得內容`);

@@ -22,6 +22,7 @@
         <span v-if="lastRes?.fuzzy" class="badge warn">模糊比對結果</span>
         <span class="spacer" />
         <button class="btn small" @click="showExpand = !showExpand"><Icon name="globe" :size="15" />多語言擴充詞</button>
+        <router-link class="btn small primary" :to="{ path: '/brave', query: { q: String(route.query.q || '') } }">用 Brave 搜尋全網圖片</router-link>
         <button v-if="!lastRes?.name" class="btn small" :disabled="aiBusy" @click="aiSearch"><Icon name="sparkle" :size="15" />{{ aiBusy ? '本機 AI 翻譯中…' : '本機 AI 翻成日／韓／英搜尋' }}</button>
       </div>
       <div v-if="lastRes?.name" class="panel namehit">

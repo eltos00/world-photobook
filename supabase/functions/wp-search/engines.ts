@@ -3,6 +3,7 @@
 import { db } from "./db.ts";
 import { FetchError, safeFetch } from "./net.ts";
 import { dictionary, SENSITIVE, themesOf } from "./text.ts";
+import { braveCall } from "./brave.ts";
 
 async function commonsApi(params: Record<string, string>) {
   const r = await safeFetch("https://commons.wikimedia.org/w/api.php", { params: { ...params, format: "json", formatversion: "2", maxlag: "5" }, robots: false, minIntervalMs: 500 });
@@ -117,12 +118,11 @@ async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> 
   return { hits, calls: 1, exhausted: page + 1 >= (j.photos?.pages || 0) };
 }
 
-async function braveImages(q: string, page: number, cfg: any): Promise<EngineResult> {
-  if (!cfg.key) throw new FetchError("blocked", "尚未設定 Brave Search API 金鑰");
-  if (page > 0) return { hits: [], calls: 0, exhausted: true, note: "Brave 圖片搜尋每個關鍵字只取一頁" };
-  const r = await safeFetch("https://api.search.brave.com/res/v1/images/search", { robots: false, retries: 0, minIntervalMs: 1100,
-    params: { q, count: "100", safesearch: "strict" }, headers: { "X-Subscription-Token": cfg.key, Accept: "application/json" } });
-  const hits: Hit[] = (r.json().results || []).map((x: any) => ({ engine: "brave_images", image_url: x.properties?.url || "", thumb_url: x.thumbnail?.src || "",
+// 透過 brave.ts 呼叫，套用每日／每月上限、錯誤紀錄與有限次數重試
+async function braveImages(q: string, page: number, _cfg: any): Promise<EngineResult> {
+  if (page > 0) return { hits: [], calls: 0, exhausted: true, note: "Brave 圖片搜尋沒有分頁，每個關鍵字只取一次" };
+  const r = await braveCall(q, { country: "ALL", count: 100 });
+  const hits: Hit[] = r.results.map((x: any) => ({ engine: "brave_images", image_url: x.properties?.url || x.url || "", thumb_url: x.thumbnail?.src || "",
     page_url: x.url || "", width: Number(x.properties?.width) || undefined, height: Number(x.properties?.height) || undefined, title: x.title || "",
     author: x.source || "", license: "", fmt: ext(x.properties?.url || ""), grade: "C" as const })).filter((h: Hit) => h.page_url);
   return { hits, calls: 1, exhausted: true };
@@ -279,7 +279,9 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
   const all = await engineConfigs();
   const sensitiveTheme = ["swimsuit", "bikini", "lingerie", "glamour", "resort"].includes(p.theme);
   const engines = all.filter((e) => e.enabled && e.auto_search && (!p.engines?.length || p.engines.includes(e.key))
-    && !(sensitiveTheme && e.key === "internet_archive" && !p.engines?.includes("internet_archive")));
+    && !(sensitiveTheme && e.key === "internet_archive" && !p.engines?.includes("internet_archive"))
+    // Brave 結果不寫入資料庫（保存權限依 Brave 方案而定），只在 Brave 搜尋頁即時顯示
+    && e.key !== "brave_images");
   const run = (await db().from("wp_search_runs").insert({ label: p.label || "", params: { ...p, depth, target, queries } }).select("id").single()).data;
   const per: Record<string, any> = {};
   const excluded: Record<string, number> = {};

@@ -47,6 +47,7 @@
       <span>{{ loading ? '載入中…' : view === 'feed' ? `共 ${total} 張` : `共 ${groups.length} 本自動寫真集` }}</span>
       <router-link v-if="pendingAge" to="/check" class="gold"> · 另有 {{ pendingAge }} 張待你審核（不確定的照片不會自動判定）</router-link>
       <span class="spacer" />
+      <router-link class="btn small primary" :to="{ path: '/brave', query: q ? { q } : {} }">Brave 全網圖片搜尋</router-link>
       <button class="btn small" :disabled="searching" @click="searchMore">{{ searching ? '搜尋中…' : '自動搜尋更多' }}</button>
     </div>
     <div v-if="searchMsg" class="notice small">{{ searchMsg }}</div>

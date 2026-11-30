@@ -2,6 +2,7 @@
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
 import { buildQueries, engineConfigs, engineSearch } from "./engines.ts";
+import { BraveError, braveSearch, braveTest, DEFAULT_TERMS, errors as braveErrors, REGIONS, THEME_LABEL, termsDict, usage } from "./brave.ts";
 import { identifyPhotos } from "./identify.ts";
 
 const CORS = {
@@ -41,6 +42,28 @@ Deno.serve(async (req) => {
           if (!r.checked) break;
         }
         return json(total);
+      }
+      // ---------------- Brave 圖片搜尋（金鑰只在後端使用，回應中不包含金鑰）
+      case "brave_test": {
+        try { return json(await braveTest()); } catch (e) { const be = e as BraveError; return json({ ok: false, kind: be.kind, status: be.status, error: be.message }); }
+      }
+      case "brave_search": {
+        try { return json(await braveSearch(b)); } catch (e) { const be = e as BraveError; return json({ error: be.message, kind: be.kind }, 400); }
+      }
+      case "brave_status": return json({ usage: await usage(), errors: await braveErrors(20), regions: REGIONS, themes: THEME_LABEL, terms: await termsDict(), default_terms: DEFAULT_TERMS });
+      case "brave_config": {
+        const { data: e } = await db().from("wp_engines").select("config").eq("key", "brave_images").single();
+        const cfg = { ...(e?.config || {}) };
+        if (b.monthly_cap !== undefined) cfg.monthly_cap = Math.max(0, Math.min(100000, Number(b.monthly_cap) || 0));
+        if (b.daily_cap !== undefined) cfg.daily_cap = Math.max(0, Math.min(10000, Number(b.daily_cap) || 0));
+        const patch: any = { config: cfg };
+        if (typeof b.enabled === "boolean") patch.enabled = b.enabled;
+        await db().from("wp_engines").update(patch).eq("key", "brave_images");
+        return json({ ok: true, usage: await usage() });
+      }
+      case "brave_terms_save": {
+        await db().from("wp_settings").upsert({ key: "brave_terms", value: b.terms || {} });
+        return json({ ok: true, terms: await termsDict() });
       }
       case "engine_toggle": {
         const patch: any = {};
