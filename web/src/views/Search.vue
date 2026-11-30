@@ -96,25 +96,27 @@
         <AlbumGrid v-if="liveRes" style="margin-top:18px" :items="liveRes.items" :show-modes="false" />
       </div>
 
+      <ImmersiveViewer v-if="viewer" :photos="viewer.photos" :start="viewer.start" :title="viewer.title" @close="viewer = null" />
       <div v-show="tab === 'global'" class="pane">
         <div v-if="discBusy" class="muted">探索中…</div>
         <template v-if="disc">
           <div v-if="disc.limitation" class="panel notice"><Icon name="shield" :size="18" /><span>{{ disc.limitation }}</span></div>
           <div v-if="disc.errors.length" class="panel notice bad">{{ disc.errors.join('；') }}</div>
           <div v-if="disc.results.length" class="results">
-            <div v-for="r in disc.results" :key="r.url" class="result">
-              <div class="rt">{{ r.title }}</div>
-              <div class="muted small url">{{ r.url }}</div>
-              <div class="small">{{ r.snippet }}</div>
-              <div class="row">
-                <span class="badge warn">未驗證</span>
-                <span class="badge">{{ r.provider }}</span>
-                <span v-for="c in r.categories" :key="c" class="badge free">{{ app.catName(c) }}</span>
-                <span class="spacer" />
-                <a class="btn small" :href="r.url" target="_blank" rel="noopener noreferrer">開啟</a>
-                <button class="btn small primary" :disabled="r.already_indexed" @click="openImport(r.url)">{{ r.already_indexed ? '已收錄' : '匯入' }}</button>
+            <div v-if="picLoading" class="muted small">正在讀取各網頁的公開圖片（{{ picDone }}／{{ disc.results.length }}）…</div>
+            <div v-for="r in withPics" :key="r.url" class="result">
+              <a class="rt" :href="r.url" target="_blank" rel="noopener noreferrer">{{ clean(r.title) }}</a>
+              <div class="pics">
+                <button v-for="(im, i) in pics[r.url].slice(0, 9)" :key="im.url" class="pic" @click="openPics(r, i)">
+                  <img :src="im.url" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="dropPic(r.url, im.url)" />
+                  <span v-if="i === 8 && pics[r.url].length > 9" class="more">+{{ pics[r.url].length - 9 }}</span>
+                </button>
               </div>
             </div>
+            <details v-if="!picLoading && noPics.length" class="nopics">
+              <summary class="muted small">另有 {{ noPics.length }} 個網頁讀不到圖片（多半由 JavaScript 載入、robots.txt 不允許或已排除）</summary>
+              <a v-for="r in noPics" :key="r.url" class="small" :href="r.url" target="_blank" rel="noopener noreferrer">{{ clean(r.title) }}</a>
+            </details>
           </div>
           <h3 class="serif" style="margin-top:24px">外部搜尋連結</h3>
           <p class="muted small">以下連結在瀏覽器新分頁開啟，系統不會自動讀取搜尋結果頁。找到公開相簿後可貼上網址匯入。</p>
@@ -140,7 +142,8 @@ import { useRoute, useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
 import Icon from '../components/Icon.vue'
 import ImportDialog from '../components/ImportDialog.vue'
-import { get, post } from '../api'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { agentCall, get, post } from '../api'
 import { usePaged } from '../paged'
 import { useApp } from '../stores/app'
 defineOptions({ name: 'Search' })
@@ -220,7 +223,37 @@ async function live() {
 }
 async function discover() {
   discBusy.value = true
-  try { disc.value = await get('/discover', { q: active.value }) } catch (e: any) { app.toast(e.message, 'error') } finally { discBusy.value = false }
+  try { disc.value = await get('/discover', { q: active.value }); loadPics() } catch (e: any) { app.toast(e.message, 'error') } finally { discBusy.value = false }
+}
+// 每個搜尋結果實際開啟公開網頁（遵守 robots.txt、不登入不繞過）取出頁面上的照片；圖片直接從原站載入，不經過我們的伺服器
+const pics = ref<Record<string, { url: string; w: number | null }[]>>({})
+const picDone = ref(0)
+const picLoading = ref(false)
+const withPics = computed(() => (disc.value?.results || []).filter((r: any) => pics.value[r.url]?.length))
+const noPics = computed(() => (disc.value?.results || []).filter((r: any) => pics.value[r.url] && !pics.value[r.url].length))
+const clean = (t: string) => String(t || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+async function loadPics() {
+  const list = [...(disc.value?.results || [])]
+  const token = disc.value
+  pics.value = {}; picDone.value = 0; picLoading.value = true
+  const work = async () => {
+    while (list.length && disc.value === token) {
+      const r = list.shift()
+      try {
+        const d = await agentCall('tool', { name: 'inspect_album', args: { url: r.url } })
+        const ok = d?.ok && !d.data?.excluded
+        pics.value = { ...pics.value, [r.url]: ok ? (d.data.sample || []).filter((x: any) => !x.w || x.w >= 300) : [] }
+      } catch { pics.value = { ...pics.value, [r.url]: [] } }
+      picDone.value++
+    }
+  }
+  await Promise.all([work(), work(), work()])
+  if (disc.value === token) picLoading.value = false
+}
+function dropPic(page: string, url: string) { pics.value = { ...pics.value, [page]: (pics.value[page] || []).filter((x) => x.url !== url) } }
+const viewer = ref<{ photos: any[]; start: number; title: string } | null>(null)
+function openPics(r: any, i: number) {
+  viewer.value = { start: i, title: clean(r.title), photos: pics.value[r.url].map((x) => ({ image_url: x.url, thumb_url: x.url, page_url: r.url, title: clean(r.title), width: x.w, height: null, display: true })) }
 }
 function openImport(u: string) { if (u?.startsWith('http')) dialogUrl.value = u; else app.toast('請輸入完整網址', 'error') }
 function onImported(r: any) { dialogUrl.value = ''; if (r?.album?.id) router.push(`/album/${r.album.id}`) }
@@ -255,7 +288,13 @@ function onImported(r: any) { dialogUrl.value = ''; if (r?.album?.id) router.pus
 .notice.bad { color: #f0a399; }
 .results { display: grid; gap: 10px; }
 .result { border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 6px; }
-.rt { font-weight: 500; }
+.rt { font-weight: 500; color: var(--text); line-height: 1.4; }
+.pics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; border-radius: 10px; overflow: hidden; }
+.pic { position: relative; padding: 0; border: 0; background: var(--bg3); aspect-ratio: 3 / 4; cursor: zoom-in; overflow: hidden; }
+.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.55); color: var(--gold); font-size: 20px; }
+.nopics { display: grid; gap: 6px; padding: 4px 2px; }
+.nopics a { display: block; padding: 4px 0; color: var(--muted); }
 .url { word-break: break-all; }
 .ext { display: grid; gap: 8px; }
 .extrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
