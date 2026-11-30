@@ -121,7 +121,7 @@ begin
   if not public.wp_is_owner() then raise exception '只有擁有者可以清除資料'; end if;
   if 'personal' = any(scopes) or 'collected' = any(scopes) then
     truncate public.wp_favorites, public.wp_folders, public.wp_follows, public.wp_history, public.wp_reading_progress, public.wp_photo_views restart identity cascade;
-    done := done || 'personal';
+    done := array_append(done, 'personal');
   end if;
   if 'collected' = any(scopes) then
     truncate public.wp_virtual_album_items, public.wp_virtual_albums, public.wp_album_rules, public.wp_photo_review_queue, public.wp_photo_sources,
@@ -131,7 +131,7 @@ begin
     update public.wp_sources set item_count = 0, last_error = '', next_run_at = null;
     delete from public.wp_settings where key = 'albums_reclassified_v2';
     if restart then update public.wp_config set first_run_done = false where id = 1; end if;
-    done := done || 'collected';
+    done := array_append(done, 'collected');
   end if;
   return jsonb_build_object('cleared', done, 'restart', restart);
 end $$;
