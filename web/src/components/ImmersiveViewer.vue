@@ -4,8 +4,8 @@
     <div class="track" :style="{ transform: `translate3d(${trackX}px, ${pullY}px, 0)` }">
       <div v-for="s in slides" :key="s.i" class="slide" :style="{ transform: `translate3d(${s.off * (W + GAP)}px, 0, 0)` }">
         <img v-if="s.src" :ref="(el) => { if (s.off === 0) imgBox.el = el as HTMLImageElement }" class="photo" :class="fill"
-             :src="s.src" :alt="s.p.title || ''" decoding="async" referrerpolicy="no-referrer" draggable="false"
-             :style="s.off === 0 ? imgStyle : undefined" @load="s.off === 0 && onLoad()" @error="s.off === 0 && onError()" />
+             :src="s.src" alt="" decoding="async" referrerpolicy="no-referrer" draggable="false"
+             :style="s.off === 0 ? imgStyle : undefined" @load="s.off === 0 && onLoad()" @error="s.off === 0 ? onError() : (($event.target as HTMLImageElement).style.visibility = 'hidden')" />
         <div v-else class="center">
           <div class="muted" style="margin-bottom:12px">此照片只能到原始網站觀看</div>
           <a class="btn primary ui-click" :href="s.p.page_url" target="_blank" rel="noopener noreferrer">前往原始頁面</a>
@@ -97,6 +97,12 @@ function commonsSized(u: string, w: number) {
   if (!/\/\d+px-/.test(u)) return ''
   return u.replace(/\/\d+px-/, `/${STEPS.find((x) => x >= w) || 3840}px-`)
 }
+// 不允許其他網站直接顯示原圖的來源（Facebook／Instagram／Threads／TikTok 的圖片網址需要登入或有效期簽章）：直接用來源縮圖，不再嘗試原圖
+const NO_HOTLINK = /(^|\.)(fbsbx\.com|fbcdn\.net|facebook\.com|fb\.com|cdninstagram\.com|instagram\.com|threads\.net|tiktokcdn\.com|tiktok\.com|tiktokcdn-us\.com)$/i
+// 這次瀏覽中原圖載入失敗過的網站：同網站的其他照片直接用縮圖，避免每張都卡在「載入中」
+const badHosts = reactive(new Set<string>())
+const hostOfUrl = (u: string) => { try { return new URL(u).hostname.toLowerCase() } catch { return '' } }
+const hotlinkOk = (u: string) => { const h = hostOfUrl(u); return !!h && !NO_HOTLINK.test(h) && !badHosts.has(h) }
 function tiers(p: any, high = false): { url: string; label: string; kind: string }[] {
   const out: { url: string; label: string; kind: string }[] = []
   if (p.display) {
@@ -111,8 +117,8 @@ function tiers(p: any, high = false): { url: string; label: string; kind: string
     if (p.preview_url) out.push({ url: p.preview_url, label: '預覽圖', kind: 'preview' })
   }
   // 未授權照片：直接從原網站載入原圖（不經過我們的伺服器、不下載保存）；原站擋住或失效時自動退回來源縮圖
-  else if (p.image_url && p.age_review !== 'pending' && p.age_review !== 'rejected') out.push({ url: p.image_url, label: '原站原圖', kind: 'full' })
-  if (p.thumb_url) out.push({ url: p.thumb_url, label: p.display ? '縮圖（非原圖）' : '來源縮圖（原圖載入失敗）', kind: 'thumb' })
+  else if (p.image_url && hotlinkOk(p.image_url) && p.age_review !== 'pending' && p.age_review !== 'rejected') out.push({ url: p.image_url, label: '原站原圖', kind: 'full' })
+  if (p.thumb_url) out.push({ url: p.thumb_url, label: p.display ? '縮圖（非原圖）' : p.image_url && !hotlinkOk(p.image_url) ? '來源縮圖（原站不開放外部顯示原圖）' : '來源縮圖（原圖載入失敗）', kind: 'thumb' })
   return out.filter((t, i, a) => t.url && a.findIndex((x) => x.url === t.url) === i)
 }
 const list = computed(() => tiers(cur.value, hi.value))
@@ -245,7 +251,22 @@ function onLoad() {
   preload()
   tryUpgrade()
 }
-function onError() { if (tier.value < list.value.length) tier.value++ }
+function onError() {
+  const t = list.value[tier.value]
+  // 未授權照片的原圖失敗：記住這個網站，同網站其他照片直接用縮圖
+  if (t?.kind === 'full' && !cur.value.display) {
+    const h = hostOfUrl(t.url)
+    if (h) { badHosts.add(h); if (!list.value.some((x) => x.url === t.url)) { tier.value = 0; return } } // 原圖已從清單移除，第 0 層就是縮圖
+  }
+  if (tier.value < list.value.length) tier.value++
+}
+// 原站原圖 8 秒還沒載入（常見於擋外連但不回錯誤的網站）：改用來源縮圖
+let slowT = 0
+watch(src, () => {
+  clearTimeout(slowT)
+  const t = list.value[tier.value]
+  if (t?.kind === 'full' && !cur.value.display && tier.value < list.value.length - 1) slowT = window.setTimeout(() => { if (!loaded.value && list.value[tier.value]?.url === t.url) onError() }, 8000)
+}, { immediate: true })
 // 換頁時若圖片已在快取中（前後頁預載過），load 事件不會再觸發，需自行檢查，否則「載入中」會一直顯示
 watch(src, () => nextTick(() => { const im = imgBox.el; if (im && im.complete && im.naturalWidth) onLoad() }))
 watch(idx, (i) => { loadSaved(i); loadSaved(i + 1) }, { immediate: true })
