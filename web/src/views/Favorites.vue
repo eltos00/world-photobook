@@ -5,6 +5,7 @@
     <div class="tabs">
       <button v-for="t in types" :key="t.key" :class="{ on: type === t.key }" @click="type = t.key; load()">{{ t.label }}</button>
       <router-link to="/history" class="tablink">最近瀏覽</router-link>
+      <router-link to="/ai-album" class="tablink">AI 超高清相簿<template v-if="srIndex.count"> {{ srIndex.count }}</template></router-link>
     </div>
 
     <div class="layout" :class="{ albums: type === 'album' }">
@@ -78,6 +79,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { srIndex } from '../srstore'
 import { onActivated, onMounted, ref } from 'vue'
 import AlbumGrid from '../components/AlbumGrid.vue'
 import Cover from '../components/Cover.vue'

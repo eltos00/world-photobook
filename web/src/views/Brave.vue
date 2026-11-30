@@ -102,7 +102,7 @@
     <div class="masonry">
       <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
         <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
-        <span class="badge" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
+        <span class="badge" :class="hasSr(p) ? 'sr' : p.display ? 'a' : 'c'">{{ hasSr(p) ? 'AI 超高清' : p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
         <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}<template v-if="p.date"> · {{ p.date.slice(0, 4) }}</template></span>
         <span class="src">{{ engineName(p.engine) }}<template v-if="p.engines.length > 1"> +{{ p.engines.length - 1 }}</template></span>
       </button>
@@ -170,6 +170,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { hasSr } from '../srstore'
 import { searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
@@ -450,7 +451,7 @@ summary { cursor: pointer; }
 .tile { position: relative; display: block; width: 100%; margin: 0 0 8px; padding: 0; border: 0; background: #1a1a1d; border-radius: 10px; overflow: hidden; break-inside: avoid; cursor: zoom-in; }
 .tile img { display: block; width: 100%; height: auto; }
 .badge, .res, .src { position: absolute; font-size: 11px; padding: 2px 6px; border-radius: 6px; background: #000a; color: #eee; }
-.badge { top: 6px; left: 6px; } .badge.a { color: #9be59b; } .badge.c { color: #e5c99b; }
+.badge { top: 6px; left: 6px; } .badge.sr { color: #9bd3e5; } .badge.a { color: #9be59b; } .badge.c { color: #e5c99b; }
 .res { bottom: 6px; right: 6px; } .src { bottom: 6px; left: 6px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tbl { width: 100%; border-collapse: collapse; display: block; overflow-x: auto; }
 .tbl th, .tbl td { padding: 6px 8px; border-bottom: 1px solid var(--line, #222); text-align: left; white-space: nowrap; }

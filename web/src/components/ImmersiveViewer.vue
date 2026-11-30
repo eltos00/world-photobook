@@ -65,6 +65,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import Icon from './Icon.vue'
 import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, upscale } from '../sr'
+import { findSr, saveSr } from '../srstore'
 
 const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[] }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number): void }>()
@@ -118,12 +119,22 @@ const list = computed(() => tiers(cur.value, hi.value))
 const baseSrc = computed(() => list.value[Math.min(tier.value, list.value.length)]?.url || '')
 // ── 高清化：(1) 原站大圖自動升級 (2) 本機 AI 超解析度（只處理來源允許顯示的照片）
 const upg = reactive<Record<number, { url: string; w: number; h: number }>>({})
-const aiRes = reactive<Record<number, { url: string; w: number; h: number; scale: number }>>({})
+const aiRes = reactive<Record<number, { url: string; w: number; h: number; scale: number; saved?: boolean }>>({})
+// 修復過的照片（任何一次搜尋）都存在這支手機上：打開同一張就直接顯示，不必重新運算
+const looked = new Set<number>()
+async function loadSaved(i: number) {
+  if (looked.has(i) || aiRes[i]) return
+  looked.add(i)
+  const p = props.photos[i]
+  if (!p || String(p.image_url || '').startsWith('blob:')) return
+  const hit = await findSr(p)
+  if (hit && !aiRes[i]) aiRes[i] = { url: URL.createObjectURL(hit.blob), w: hit.w, h: hit.h, scale: 4, saved: true }
+}
 const aiOn = ref(true)
 const srBusy = ref(false), srMsg = ref(''), srPct = ref(-1), srDetail = ref('')
 const tried = new Set<number>()
 const src = computed(() => (aiOn.value && aiRes[idx.value]?.url) || (tier.value === 0 && upg[idx.value]?.url) || baseSrc.value)
-const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? `AI 超高清（非原圖）` : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
+const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? (aiRes[idx.value].saved ? 'AI 超高清・已保存（非原圖）' : 'AI 超高清（非原圖）') : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
 const qualityClass = computed(() => aiOn.value && aiRes[idx.value] ? 'ai' : tier.value === 0 && upg[idx.value] ? 'full' : list.value[tier.value]?.kind || 'none')
 const shownDim = computed(() => nat.w ? `${nat.w}×${nat.h}` : '')
 // AI 只處理畫面上正在顯示的那張圖（未授權照片就是來源縮圖），在本機放大，不另外抓原圖
@@ -173,8 +184,11 @@ async function srClick() {
       srMsg.value = '原站不允許讀取，改用來源縮圖做 AI 超高清…'
       r = await run(th)
     }
-    aiRes[i] = { ...r, scale: 4 }; aiOn.value = true
-    srMsg.value = i === idx.value ? '' : `第 ${i + 1} 張已完成 AI 超高清`
+    aiRes[i] = { url: r.url, w: r.w, h: r.h, scale: 4, saved: true }; aiOn.value = true
+    saveSr(props.photos[i], r.blob, r.w, r.h)
+    srMsg.value = i === idx.value ? '已完成，並收錄到「AI 超高清相簿」（收藏 → AI 超高清相簿）' : `第 ${i + 1} 張已完成 AI 超高清，已收錄到相簿`
+    srPct.value = -1
+    setTimeout(() => { if (!srBusy.value && srMsg.value.startsWith('已完成')) srMsg.value = '' }, 3500)
   } catch (e: any) {
     srPct.value = -1
     if (e.kind === 'model') { srMsg.value = 'AI 處理失敗，這張照片目前無法超高清化。'; srDetail.value = e.message }
@@ -198,6 +212,7 @@ function onLoad() {
 function onError() { if (tier.value < list.value.length) tier.value++ }
 // 換頁時若圖片已在快取中（前後頁預載過），load 事件不會再觸發，需自行檢查，否則「載入中」會一直顯示
 watch(src, () => nextTick(() => { const im = imgBox.el; if (im && im.complete && im.naturalWidth) onLoad() }))
+watch(idx, (i) => { loadSaved(i); loadSaved(i + 1) }, { immediate: true })
 watch(idx, () => { tier.value = 0; hi.value = false; loaded.value = false; z.s = 1; z.x = 0; z.y = 0; nat.w = 0; emit('index', idx.value) })
 // 放大超過 1.4 倍時，若來源允許則換成原圖，細節不會只是放大的模糊預覽
 watch(() => z.s > 1.4, (big) => { if (big && cur.value.display && !hi.value && src.value !== cur.value.image_url) { hi.value = true; tier.value = 0 } })

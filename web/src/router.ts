@@ -23,6 +23,7 @@ export const router = createRouter({
     { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
     { path: '/install', name: 'install', component: () => import('./views/Install.vue') },
     { path: '/ai', name: 'ai', component: () => import('./views/Ai.vue') },
+    { path: '/ai-album', name: 'ai-album', component: () => import('./views/SrAlbum.vue') },
     { path: '/agent', name: 'agent', component: () => import('./views/Agent.vue') },
     { path: '/discovery', name: 'discovery', component: () => import('./views/Discovery.vue') },
     { path: '/photobooks', name: 'photobooks', component: () => import('./views/Photobooks.vue') },
