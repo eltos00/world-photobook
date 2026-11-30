@@ -2,10 +2,10 @@
 // 本機 AI（可選）只負責「理解需求 → 產生受限制的 JSON 計畫」；實際搜尋、網站檢查、畫質確認都由後端工具執行，
 // 結果全部來自工具回傳的真實資料，模型不能自行產生網站或成果。
 import { reactive } from 'vue'
-import { agentCall, flickrSearch } from './api'
+import { agentCall, freeCall } from './api'
 import { aiChat, aiState } from './ai'
 
-export type Task = 'find' | 'discover' | 'images' | 'repair' | 'check' | 'organize' | 'library' | 'flickr'
+export type Task = 'find' | 'discover' | 'images' | 'repair' | 'check' | 'organize' | 'library' | 'stock'
 export type Mode = 'quick' | 'deep' | 'custom'
 export const MODE_CALLS: Record<Mode, number> = { quick: 3, deep: 10, custom: 5 }
 export const FREE_LABEL: Record<string, string> = { A: '完整免費公開瀏覽', B: '部分免費公開瀏覽', C: '免費試閱', D: '需要免費註冊或登入', E: '需要付費', F: '來源失效或尚未確認' }
@@ -34,7 +34,7 @@ const REGION_RE: [RegExp, string][] = [[/日本|日系|japan|japanese|東京/i, 
 const THEME_RE: [RegExp, string][] = [[/泳裝|泳衣|swim/i, 'swimwear'], [/比基尼|bikini/i, 'bikini'], [/內衣|lingerie|ランジェリー/i, 'lingerie'], [/時尚|fashion|服裝/i, 'fashion'],
   [/lookbook|型錄/i, 'lookbook'], [/雜誌|magazine/i, 'magazine'], [/活動|攝影會|走秀|展覽|show|event/i, 'event'], [/寫真|写真|gravure|グラビア/i, 'gravure']]
 export function parseRules(q: string): Plan {
-  const task: Task = /flickr|弗利克/i.test(q) ? 'flickr' : /修復|修理|repair/i.test(q) ? 'repair' : /(檢查|查看).{0,8}(失效|來源|網站)|失效.{0,6}來源/.test(q) ? 'check'
+  const task: Task = /unsplash|pixabay|openverse|commons|維基|internet archive|典藏|圖庫|收藏集|免費圖片|免費照片|高畫質圖片/i.test(q) ? 'stock' : /修復|修理|repair/i.test(q) ? 'repair' : /(檢查|查看).{0,8}(失效|來源|網站)|失效.{0,6}來源/.test(q) ? 'check'
     : /整理.{0,10}(照片|搜尋到|圖片)|照片.{0,4}整理/.test(q) ? 'organize' : /發掘|新網站|未收錄|尚未收錄|沒收錄|新的.{0,6}(網站|來源)|新來源/.test(q) ? 'discover'
     : /資料庫|已收錄|我的收藏|庫裡/.test(q) ? 'library'
     : /(圖片|照片)/.test(q) && !/(相簿|寫真集|網站|lookbook|作品集|專輯)/i.test(q) ? 'images' : 'find'
@@ -43,14 +43,14 @@ export function parseRules(q: string): Plan {
   if (!themes.length) themes = ['gravure', 'fashion']
   return { task, regions: regions.length ? regions : task === 'discover' ? ['jp', 'kr', 'global'] : ['global'], themes, hq: /高畫質|高解析|4k|2k|大圖/i.test(q), nologin: /不需要登入|免登入|不用登入|無須登入|免費/.test(q), extra: [], parsedBy: 'rules', q }
 }
-const TASKS: Task[] = ['find', 'discover', 'images', 'repair', 'check', 'organize', 'library', 'flickr']
+const TASKS: Task[] = ['find', 'discover', 'images', 'repair', 'check', 'organize', 'library', 'stock']
 const REGIONS = ['jp', 'kr', 'tw', 'th', 'br', 'west', 'global']
 const THEMES = ['swimwear', 'bikini', 'lingerie', 'fashion', 'lookbook', 'magazine', 'event', 'gravure']
 async function parseWithAi(q: string, base: Plan): Promise<Plan> {
   if (aiState.status !== 'ready') return base
   try {
     const t = await aiChat([{ role: 'system', content: `你是寫真搜尋規劃器。只輸出一個 JSON 物件，不要其他文字。格式：
-{"task":"find|discover|images|repair|check|organize|library|flickr","regions":["jp|kr|tw|th|br|west|global"],"themes":["swimwear|bikini|lingerie|fashion|lookbook|magazine|event|gravure"],"hq":true/false,"nologin":true/false,"keywords":["最多3個英文或當地語言的攝影主題搜尋詞"]}
+{"task":"find|discover|images|repair|check|organize|library|stock","regions":["jp|kr|tw|th|br|west|global"],"themes":["swimwear|bikini|lingerie|fashion|lookbook|magazine|event|gravure"],"hq":true/false,"nologin":true/false,"keywords":["最多3個英文或當地語言的攝影主題搜尋詞"]}
 規則：不要輸出人名、網站名稱或網址；不要虛構任何搜尋結果。` }, { role: 'user', content: q }], 220)
     const j = JSON.parse(t.match(/\{[\s\S]*\}/)?.[0] || '{}')
     const pick = (arr: any, allow: string[]) => (Array.isArray(arr) ? arr.map(String).filter((x) => allow.includes(x)) : [])
@@ -133,12 +133,12 @@ async function waitIfPaused(run: Run) {
   if (control.stop) throw new Error('__stopped__')
   if (control.pause) { run.status = 'paused'; await new Promise<void>((r) => { control.resume = r }); run.status = 'running'; if (control.stop) throw new Error('__stopped__') }
 }
-async function tool(run: Run, name: string, args: any, summarize: (d: any) => string) {
+async function tool(run: Run, name: string, args: any, summarize: (d: any) => string, via: 'agent' | 'free' = 'agent') {
   await waitIfPaused(run)
   const t0 = Date.now()
   const short = JSON.stringify(args, (k, v) => (k === 'images' || k === 'items' || k === 'photo_ids' ? `[${v.length}]` : typeof v === 'string' && v.length > 80 ? v.slice(0, 80) + '…' : v))
   let r: any
-  try { r = await agentCall('tool', { name, args }) } catch (e: any) { r = { ok: false, error: e.message } }
+  try { r = await (via === 'free' ? freeCall : agentCall)('tool', { name, args }) } catch (e: any) { r = { ok: false, error: e.message } }
   const api = r?.data?.api_calls || 0
   run.stats.api += api
   run.log.unshift({ tool: name, args: short, ok: !!r?.ok, ms: r?.ms ?? Date.now() - t0, summary: r?.ok ? summarize(r.data) : `失敗：${r?.error || '未知錯誤'}` })
@@ -154,9 +154,9 @@ function step(run: Run, key: string, state: Step['state'], detail = '') {
 const STEPS: Record<string, [string, string][]> = {
   find: [['analyze', '分析需求及攝影類型'], ['keywords', '產生多國語言搜尋關鍵字'], ['search', '搜尋相關網站及公開相簿'], ['free', '確認是否可免費完整瀏覽'],
     ['album', '分析公開相簿結構'], ['quality', '確認圖片數量及畫質'], ['exclude', '排除重複及無效來源'], ['organize', '整理寫真集與推薦網站']],
-  flickr: [['analyze', '分析需求及攝影類型'], ['keywords', '產生多國語言 site:flickr.com 關鍵字'], ['search', '搜尋 Flickr 公開照片'], ['album', '探索 Flickr 公開相簿'],
-    ['exclude', '排除重複、偷拍、過小縮圖及不適當內容'], ['organize', '依攝影者整理成虛擬寫真集']],
-  images: [['analyze', '分析需求及攝影類型'], ['keywords', '產生多國語言搜尋關鍵字'], ['search', '搜尋公開圖片'], ['exclude', '排除重複及不適當內容'], ['organize', '依來源網站整理']],
+  stock: [['analyze', '分析需求及攝影類型'], ['source', 'AI 判斷適合的免費圖庫'], ['keywords', '產生多國語言搜尋關鍵字'], ['search', '搜尋免費圖庫'],
+    ['exclude', '排除重複、插畫、未成年及不適當內容'], ['organize', '依攝影師整理成虛擬寫真集']],
+  images: [['analyze', '分析需求及攝影類型'], ['keywords', '產生多國語言搜尋關鍵字'], ['search', '免費圖庫優先搜尋，不足再由 Brave 補充'], ['exclude', '排除重複及不適當內容'], ['organize', '依來源網站整理']],
   repair: [['analyze', '分析需求'], ['library', '查詢目前來源狀態'], ['repair', '自動偵測 RSS／Sitemap 並修復'], ['verify', '確認修復結果'], ['organize', '整理修復報告']],
   check: [['analyze', '分析需求'], ['library', '查詢目前來源狀態'], ['organize', '列出失效來源與修復建議']],
   organize: [['analyze', '分析需求'], ['library', '讀取已搜尋到的照片'], ['dedupe', '照片去重'], ['group', '依來源網站／主題分組'], ['organize', '整理成可建立的寫真集']],
@@ -190,13 +190,13 @@ export async function runAgent(run: Run) {
     plan = await parseWithAi(run.prompt, plan)
     if (plan.task !== first) { run.steps = mk(plan.task); step(run, 'analyze', 'running') }
     run.plan = plan
-    const TASK_ZH: Record<Task, string> = { find: '尋找公開攝影相簿', flickr: 'Flickr 公開攝影探索', discover: '發掘未收錄的新網站', images: '搜尋公開圖片', repair: '修復失效來源', check: '檢查來源狀態', organize: '整理已搜尋照片', library: '查詢資料庫' }
+    const TASK_ZH: Record<Task, string> = { find: '尋找公開攝影相簿', stock: '免費圖庫搜尋', discover: '發掘未收錄的新網站', images: '搜尋公開圖片', repair: '修復失效來源', check: '檢查來源狀態', organize: '整理已搜尋照片', library: '查詢資料庫' }
     step(run, 'analyze', 'done', `${TASK_ZH[plan.task]}｜地區：${plan.regions.join('、')}｜主題：${plan.themes.join('、')}${plan.hq ? '｜高畫質優先' : ''}${plan.nologin ? '｜只要免登入' : ''}（${plan.parsedBy === 'ai' ? '本機 AI 解析' : '規則解析'}）`)
     if (plan.task === 'repair' || plan.task === 'check') await taskRepair(run, plan.task === 'repair')
     else if (plan.task === 'organize') await taskOrganize(run)
     else if (plan.task === 'library') await taskLibrary(run)
     else if (plan.task === 'images') await taskImages(run, plan)
-    else if (plan.task === 'flickr') await taskFlickr(run, plan)
+    else if (plan.task === 'stock') await taskStock(run, plan)
     else await taskFind(run, plan)
     run.status = 'done'
   } catch (e: any) {
@@ -323,61 +323,72 @@ async function taskFind(run: Run, plan: Plan) {
 
 // ── 搜尋公開圖片 ──
 async function taskImages(run: Run, plan: Plan) {
-  step(run, 'keywords', 'running')
-  const qs = buildQueries(plan)
-  run.queries = qs.map((x) => x.q)
-  step(run, 'keywords', 'done', `${qs.length} 組，最多使用 ${run.maxCalls} 組`)
+  step(run, 'keywords', 'done', '依主題與地區產生多國語言關鍵字（Unsplash／Pixabay 以英文標籤為主）')
   step(run, 'search', 'running')
-  const items = new Map<string, any>()
-  let used = 0
-  for (const q of qs) {
-    if (used >= run.maxCalls) break
-    try {
-      const d = await tool(run, 'search_images', { q: q.q, country: q.country, lang: q.lang, count: 100 }, (d) => `${d.items.length} 張`)
-      for (const it of d.items) if (!items.has(it.image_url || it.page_url)) items.set(it.image_url || it.page_url, it)
-    } catch (e: any) { if (/上限|金鑰|停用/.test(e.message)) throw e }
-    used++
-    run.stats.photos = items.size
-  }
-  step(run, 'search', 'done', `${used} 次搜尋，${items.size} 張`)
-  step(run, 'exclude', 'done', '已排除裸露、外流、未成年、動漫與重複圖片')
-  const byHost = new Map<string, any[]>()
-  for (const it of items.values()) { if (!byHost.has(it.host)) byHost.set(it.host, []); byHost.get(it.host)!.push(it) }
-  run.stats.sites = byHost.size
-  run.cards = [...items.values()].slice(0, 200).map((it) => ({ id: it.image_url || it.page_url, kind: 'image', title: it.title, sub: it.host, url: it.page_url, host: it.host, thumb: it.thumb,
-    edge: Math.max(it.width || 0, it.height || 0), quality: it.width ? `${it.width}×${it.height}` : '' }))
-  run.summary = `從 ${byHost.size} 個網站找到 ${items.size} 張公開圖片（站內只顯示來源縮圖，原圖請到原站）；使用 Brave API ${run.stats.api} 次。`
+  const theme = STOCK_THEME[plan.themes[0]] || 'fashion'
+  const d = await tool(run, 'union_search', { theme, region: STOCK_REGION[plan.regions[0]] || 'global', q: plan.extra[0] || '', target: 200, brave_calls: Math.min(2, run.maxCalls), min_edge: plan.hq ? 2048 : 0 },
+    (d) => `${d.totals.shown} 張（Brave 補充 ${d.totals.brave_calls} 次）`, 'free')
+  run.stats.photos = d.totals.shown; run.stats.sites = d.totals.photographers
+  step(run, 'search', 'done', Object.entries(d.per_engine).map(([k, s]: any) => `${ENG_ZH[k] || k} ${s.valid || 0}`).join('、'))
+  step(run, 'exclude', 'done', `已排除裸露 ${d.totals.hidden_nsfw}、未成年線索 ${d.totals.hidden_minor_hint}、插畫／動漫 ${d.totals.hidden_art}，並去除重複`)
+  run.cards = d.items.map(itemCard)
+  run.summary = `找到 ${d.totals.shown} 張（長邊 ≥2048 共 ${d.totals.hires_2048} 張，可站內瀏覽 ${d.totals.inline} 張），免費圖庫優先，Brave 補充 ${d.totals.brave_calls} 次。`
   step(run, 'organize', 'done', `${run.cards.length} 張`)
 }
 
-// ── Flickr 探索：Brave site:flickr.com（不需要 Flickr Pro；不改寫 Flickr 圖片尺寸）──
-const FL_THEME: Record<string, string> = { swimwear: 'swimwear', bikini: 'bikini', lingerie: 'lingerie', fashion: 'fashion', lookbook: 'fashion', magazine: 'magazine', event: 'fashion', gravure: 'portfolio' }
-const FL_REGION: Record<string, string> = { jp: 'jp', kr: 'kr', tw: 'tw', th: 'th', br: 'br', west: 'us', global: 'global' }
-async function taskFlickr(run: Run, plan: Plan) {
-  const theme = FL_THEME[plan.themes[0]] || 'swimwear'
-  const region = FL_REGION[plan.regions[0]] || 'global'
-  step(run, 'keywords', 'done', `主題 ${theme}・地區 ${region}・最多 ${run.maxCalls} 次 Brave 請求（約 2/3 圖片、1/3 相簿）`)
+// ── 免費圖庫：AI／規則判斷來源 → 呼叫 wp-free 工具（Unsplash、Pixabay、Openverse、Commons、Archive，必要時 Brave 補充）──
+const STOCK_THEME: Record<string, string> = { swimwear: 'swimwear', bikini: 'bikini', lingerie: 'lingerie', fashion: 'fashion', lookbook: 'fashion', magazine: 'magazine', event: 'fashion', gravure: 'portfolio' }
+const STOCK_EN: Record<string, string> = { swimwear: 'swimsuit fashion model', bikini: 'bikini beach fashion', lingerie: 'lingerie fashion', fashion: 'fashion model editorial', magazine: 'fashion editorial magazine', portfolio: 'model portrait studio' }
+const STOCK_REGION: Record<string, string> = { jp: 'jp', kr: 'kr', tw: 'tw', th: 'th', br: 'br', west: 'us', global: 'global' }
+function pickSource(q: string) {
+  if (/收藏集|collection/i.test(q)) return 'unsplash_collections'
+  if (/unsplash/i.test(q)) return 'unsplash'
+  if (/pixabay/i.test(q)) return 'pixabay'
+  if (/openverse/i.test(q)) return 'openverse'
+  if (/commons|維基/i.test(q)) return 'commons'
+  if (/archive|典藏/i.test(q)) return 'archive'
+  return 'union'
+}
+const SOURCE_ZH: Record<string, string> = { union: '多引擎聯合（免費圖庫優先，不足由 Brave 補充）', unsplash: 'Unsplash', unsplash_collections: 'Unsplash 公開收藏集', pixabay: 'Pixabay', openverse: 'Openverse', commons: 'Wikimedia Commons', archive: 'Internet Archive' }
+const itemCard = (it: any) => ({ id: it.key || it.image_url, kind: 'image' as const, title: it.title, sub: it.author ? `${it.author}・${ENG_ZH[it.engine] || it.engine}` : ENG_ZH[it.engine] || it.host,
+  url: it.page_url, host: it.host, thumb: it.thumb_url || it.thumb, edge: Math.max(it.width || 0, it.height || 0), quality: it.width ? `${it.width}×${it.height}` : '' })
+const ENG_ZH: Record<string, string> = { unsplash: 'Unsplash', pixabay: 'Pixabay', openverse: 'Openverse', commons: 'Commons', internet_archive: 'Archive', brave_images: 'Brave' }
+async function taskStock(run: Run, plan: Plan) {
+  const src = pickSource(run.prompt)
+  step(run, 'source', 'done', SOURCE_ZH[src])
+  const theme = STOCK_THEME[plan.themes[0]] || 'fashion'
+  const region = STOCK_REGION[plan.regions[0]] || 'global'
+  const q = plan.extra.find((x) => /[a-z]/i.test(x)) || STOCK_EN[theme] || 'fashion model'
+  run.queries = [q]
+  step(run, 'keywords', 'done', `「${q}」・主題 ${theme}・地區 ${region}`)
   step(run, 'search', 'running')
-  await waitIfPaused(run)
-  const t0 = Date.now()
-  let d: any
-  try { d = await flickrSearch({ theme, region, max_calls: run.maxCalls, target: 200, q: plan.extra[0] || '' }) }
-  catch (e: any) { run.log.unshift({ tool: 'search_flickr_web', args: JSON.stringify({ theme, region }), ok: false, ms: Date.now() - t0, summary: `失敗：${e.message}` }); throw e }
-  const t = d.totals
-  run.log.unshift({ tool: 'search_flickr_web', args: JSON.stringify({ theme, region, max_calls: run.maxCalls }), ok: true, ms: Date.now() - t0,
-    summary: `${t.shown} 張照片、${t.albums} 個相簿頁面（Brave 圖片 ${t.img_calls} 次＋網頁 ${t.web_calls} 次）` })
-  run.stats.api += t.api_calls; run.stats.photos = t.shown; run.stats.albums = t.albums; run.stats.sites = t.photographers; run.stats.ms = Date.now() - run.startedAt
-  run.queries = d.queries || []
-  step(run, 'search', 'done', `${t.shown} 張（平均長邊 ${t.avg_edge}px，最大 ${t.max_edge}px）`)
-  step(run, 'album', 'done', `${t.album_pages} 個公開相簿、${t.albums - t.album_pages} 個精選集／群組／攝影者頁面`)
-  for (const [k, v] of [['偷拍／非自願影像', t.hidden_candid], ['過小縮圖', t.hidden_tiny], ['疑似未成年', t.hidden_minor_hint], ['裸露／外流', t.hidden_nsfw], ['動漫／cosplay', t.hidden_art]] as [string, number][]) if (v) ex(run, k, v)
-  step(run, 'exclude', 'done', `去重後 ${t.deduped} 張，已排除偷拍 ${t.hidden_candid || 0}、過小縮圖 ${t.hidden_tiny || 0}`)
-  run.cards = (d.items || []).map((it: any) => ({ id: it.key, kind: 'image', title: it.title || it.album_title, sub: it.album_title || 'Flickr', url: it.page_url, host: 'flickr.com', thumb: it.thumb_url,
-    edge: Math.max(it.width || 0, it.height || 0), quality: it.width ? `${it.width}×${it.height}` : '' }))
-  const top = (d.albums || []).filter((a: any) => a.kind === 'album').slice(0, 3).map((a: any) => `「${a.title}」`).join('、')
-  run.summary = `在 Flickr 找到 ${t.shown} 張公開照片（${t.photographers} 位攝影者，其中 ${t.photobook_groups} 位有 3 張以上可整理成虛擬寫真集）、${t.album_pages} 個公開相簿${top ? `，例如 ${top}` : ''}。` +
-    `平均長邊 ${t.avg_edge}px。使用 Brave API ${t.api_calls} 次（約 US$${t.brave_cost_usd_est}），耗時 ${(t.elapsed_ms / 1000).toFixed(0)} 秒。到「多引擎搜尋 → Flickr 探索」可依攝影者整理成虛擬寫真集。`
-  step(run, 'organize', 'done', `${run.cards.length} 張`)
+  let items: any[] = []
+  if (src === 'unsplash_collections') {
+    const d = await tool(run, 'search_unsplash_collections', { q }, (d) => `${d.collections.length} 個收藏集`, 'free')
+    run.stats.albums = d.collections.length
+    for (const c of d.collections.slice(0, 3)) {
+      const p = await tool(run, 'unsplash_collection_photos', { id: c.id }, (x) => `「${c.title}」${x.items.length} 張`, 'free')
+      items.push(...p.items)
+    }
+    run.summary = `找到 ${d.collections.length} 個 Unsplash 公開收藏集（例如 ${d.collections.slice(0, 3).map((c: any) => `「${c.title}」${c.total_photos} 張`).join('、')}），已載入前 3 個收藏集共 ${items.length} 張。`
+  } else if (src === 'union') {
+    const d = await tool(run, 'union_search', { theme, region, q: plan.extra[0] || '', target: 150, brave_calls: Math.min(2, run.maxCalls) }, (d) => `${d.totals.shown} 張（Brave 補充 ${d.totals.brave_calls} 次）`, 'free')
+    items = d.items
+    const used = Object.entries(d.per_engine).filter(([, s]: any) => s.valid).map(([k, s]: any) => `${ENG_ZH[k] || k} ${s.valid}`).join('、')
+    run.summary = `聯合搜尋找到 ${d.totals.shown} 張（${used || '無'}），長邊 ≥2048 的有 ${d.totals.hires_2048} 張，可站內瀏覽 ${d.totals.inline} 張；Brave 補充 ${d.totals.brave_calls} 次。`
+  } else {
+    const name = { unsplash: 'search_unsplash', pixabay: 'search_pixabay', openverse: 'search_openverse', commons: 'search_commons', archive: 'search_archive' }[src]!
+    const d = await tool(run, name, { q, lang: region === 'jp' ? 'ja' : region === 'kr' ? 'ko' : region === 'tw' ? 'zh' : 'en' }, (d) => `${d.items.length} 張`, 'free')
+    items = d.items
+    run.summary = `${SOURCE_ZH[src]} 找到 ${items.length} 張，長邊 ≥2048 的有 ${items.filter((x) => Math.max(x.width || 0, x.height || 0) >= 2048).length} 張。`
+  }
+  run.stats.photos = items.length
+  run.stats.sites = new Set(items.map((x) => x.album_key).filter(Boolean)).size
+  step(run, 'search', 'done', `${items.length} 張`)
+  step(run, 'exclude', 'done', '已排除插畫、向量圖、裸露、未成年線索與重複照片')
+  run.cards = items.slice(0, 200).map(itemCard)
+  run.summary += ' 依攝影師分組可在「多引擎搜尋 → 依來源相簿」整理成虛擬寫真集；照片標示攝影師並連回原站。'
+  step(run, 'organize', 'done', `${run.stats.sites} 位攝影師`)
 }
 
 // ── 檢查／修復失效來源 ──

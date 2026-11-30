@@ -425,13 +425,14 @@ export async function refreshAuth() {
   return !!st.is_owner
 }
 
-// Flickr 專屬探索（Brave site:flickr.com，不需要 Flickr Pro）
-export async function flickrSearch(body: any) {
-  const { data, error } = await sb.functions.invoke('wp-flickr', { body: { action: 'search', ...body } })
+// V3.1 免費圖片搜尋引擎（Unsplash、Pixabay、聯合搜尋、API 設定中心、AI 工具）
+export async function freeCall(action: string, body: any = {}) {
+  const { data, error } = await sb.functions.invoke('wp-free', { body: { action, ...body } })
   if (error) {
     let msg = error.message
     try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
     throw new ApiError(400, msg)
   }
+  if (data?.error && action !== 'tool') throw new ApiError(400, data.error)
   return data
 }

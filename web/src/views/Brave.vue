@@ -2,7 +2,7 @@
   <div class="page msearch">
     <div class="eyebrow">MULTI-ENGINE IMAGE SEARCH</div>
     <h1 class="page-title">多引擎圖片搜尋</h1>
-    <p class="muted small">整合 Flickr、Wikimedia Commons、Openverse、Internet Archive 與 Brave 圖片搜尋。不需要人物姓名、不做人臉辨識；國家只是搜尋地區偏好。授權照片可站內看大圖，Brave 與未授權結果只顯示來源縮圖、原圖請到原站。圖片不會被下載保存。</p>
+    <p class="muted small">整合 Unsplash、Pixabay、Openverse、Wikimedia Commons、Internet Archive 與 Brave 圖片搜尋：先用免費圖庫，數量不足再由 Brave 補充。不需要人物姓名、不做人臉辨識；國家只是搜尋地區偏好。授權照片可站內看大圖並標示攝影師，未授權結果原圖請到原站。圖片不會被下載保存。金鑰與額度在 <router-link to="/api-center" class="gold">API 設定中心</router-link>。</p>
 
     <section class="panel">
       <div class="seg modes">
@@ -40,11 +40,13 @@
           <option :value="1">只找最近 1 年</option><option :value="2">最多往回 2 年</option><option :value="3">最多往回 3 年</option><option :value="5">最多往回 5 年</option><option :value="10">最多往回 10 年</option><option :value="0">不夠時不限年份</option>
         </select>
         <button class="btn primary" :disabled="busy" @click="search">{{ busy ? `搜尋中… ${elapsed}s` : '搜尋' }}</button>
+        <button class="btn" :disabled="colBusy" @click="searchCollections">Unsplash 收藏集</button>
         <a class="btn" :href="googleUrl" target="_blank" rel="noopener noreferrer">用 Google 搜圖</a>
       </div>
       <div class="row filters">
         <label class="small">搜尋碼 <input v-model="seedInput" class="input small seed" placeholder="留空＝每次隨機" maxlength="32" /></label>
         <label class="check small"><input v-model="excludeSeen" type="checkbox" />排除之前看過的照片</label>
+        <select v-model="orientation" class="input small"><option value="">直式＋橫式</option><option value="portrait">只要直式</option><option value="landscape">只要橫式</option></select>
         <button class="btn small" @click="clearSeen">清除看過紀錄</button>
       </div>
       <div class="muted tiny">從最近 1 年開始找，不夠時逐年往前（最多 {{ recentYears || '不限' }}{{ recentYears ? ' 年' : '' }}）；每次搜尋自動產生新的搜尋碼，打亂關鍵字、起始頁與排序。動漫、漫畫、cosplay、插畫一律排除。</div>
@@ -67,19 +69,16 @@
       <div v-if="res.errors?.length" class="warn">{{ res.errors.map((e: any) => e.message).join('；') }}</div>
     </div>
 
-    <div v-if="res?.totals?.albums !== undefined" class="panel small stat">
-      <div>Flickr：攝影者 <b>{{ t.photographers }}</b> 位（可整理成寫真集 {{ t.photobook_groups }} 位）· 公開相簿 <b>{{ t.album_pages }}</b> 個 · 平均長邊 {{ t.avg_edge }}px · 最大 {{ t.max_edge }}px
-        · Brave 圖片 {{ t.img_calls }} 次＋網頁 {{ t.web_calls }} 次<span v-if="t.hidden_candid"> · 已排除偷拍 {{ t.hidden_candid }}</span><span v-if="t.hidden_tiny"> · 過小縮圖 {{ t.hidden_tiny }}</span></div>
-    </div>
-    <section v-if="res?.albums?.length" class="panel">
-      <b class="serif">Flickr 公開相簿與攝影者</b>
-      <p class="muted tiny">點開到 Flickr 原頁觀看（不在站內抓取相簿內容）。</p>
+    <section v-if="cols || colBusy" class="panel">
+      <div class="row relhead"><b class="serif">Unsplash 公開收藏集</b><span class="muted small">{{ colBusy ? '搜尋中…' : `「${colQ}」${cols?.length || 0} 個` }}</span><span class="spacer" /><button class="btn small" @click="cols = null">收起</button></div>
+      <div v-if="colErr" class="warn small">{{ colErr }}</div>
       <div class="albums">
-        <a v-for="a in res.albums" :key="a.url" class="alb" :href="a.url" target="_blank" rel="noopener noreferrer">
-          <span class="ak">{{ ({ album: '相簿', gallery: '精選集', group: '群組', photographer: '攝影者' } as any)[a.kind] }}</span>
-          <span class="at">{{ a.title }}</span>
-          <span class="muted tiny">{{ a.owner }}<template v-if="a.photos"> · {{ a.photos }} 張</template></span>
-        </a>
+        <button v-for="c in cols || []" :key="c.id" class="alb" @click="openCollection(c)">
+          <img v-if="c.cover" :src="c.cover" alt="" loading="lazy" class="acover" />
+          <span class="ak">收藏集 · {{ c.total_photos }} 張</span>
+          <span class="at">{{ c.title }}</span>
+          <span class="muted tiny">{{ c.owner }}</span>
+        </button>
       </div>
     </section>
 
@@ -167,7 +166,6 @@
         <label class="small">每日上限 <input v-model.number="capD" class="input small num" type="number" min="0" /></label>
         <button class="btn small" @click="setCfg({ monthly_cap: capM, daily_cap: capD })">儲存上限</button>
         <button class="btn small" :disabled="testing || !st.key_set" @click="test('brave')">連線測試（10 筆）</button>
-        <button class="btn small" :disabled="testing" @click="test('flickr')">Flickr 連線測試</button>
         <button class="btn small" :class="st.enabled ? 'danger' : 'primary'" @click="setCfg({ enabled: !st.enabled })">{{ st.enabled ? '停用 Brave' : '啟用 Brave' }}</button>
       </div>
       <div v-if="testMsg" class="notice small">{{ testMsg }}</div>
@@ -187,34 +185,36 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { hasSr } from '../srstore'
-import { flickrSearch, searchEngine } from '../api'
+import { freeCall, searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
 defineOptions({ name: 'Brave' })
 const app = useApp()
 const route = useRoute()
-const MODES: Record<string, string> = { brave: 'Brave 搜尋（推薦）', union: '聯合搜尋', free: '免費搜尋', hq: '高畫質搜尋', flickr: 'Flickr 探索' }
-const MODE_ENGINES: Record<string, string[]> = { free: ['flickr', 'commons', 'openverse'], union: ['flickr', 'commons', 'openverse', 'internet_archive', 'brave_images'],
-  hq: ['flickr', 'commons', 'openverse', 'brave_images'], flickr: ['flickr', 'brave_images'], brave: ['brave_images'] }
+const MODES: Record<string, string> = { brave: 'Brave 搜尋', union: '聯合搜尋（推薦）', free: '免費圖庫', hq: '高畫質搜尋' }
+const FREE_ENGINES = ['unsplash', 'pixabay', 'openverse', 'commons', 'internet_archive']
+const MODE_ENGINES: Record<string, string[]> = { free: FREE_ENGINES, union: [...FREE_ENGINES, 'brave_images'], hq: [...FREE_ENGINES, 'brave_images'], brave: ['brave_images'] }
 const MODE_HINT: Record<string, string> = {
-  free: '只使用已確認免費且可用的來源（Flickr 只取創用 CC 授權），不消耗 Brave 額度。預設只找最近 5 年的照片。',
-  union: '先用 Brave 搜整個網路，再用免費來源補充，總請求數不超過上限。',
-  hq: '優先長邊 2048 以上的攝影作品；Flickr 以官方尺寸 API 取得攝影者允許的最大尺寸。',
-  flickr: '專門探索 Flickr 上公開的專業攝影、品牌攝影與公開相簿。沒有 Flickr 官方金鑰時，以 Brave 搜尋 site:flickr.com（不需要 Flickr Pro）；建議每次 3 個請求。只使用搜尋結果提供的圖片尺寸、不改寫 Flickr 網址；圖片連回 Flickr 原頁，不下載保存。依攝影者自動整理成虛擬寫真集。',
+  free: '只用免費圖庫（Unsplash、Pixabay、Openverse、Commons、Archive），不消耗 Brave 額度。Unsplash／Pixabay 需先在 API 設定中心填入金鑰。',
+  union: '先用免費圖庫搜尋，數量不足時才由 Brave 補充（下方「最多 API 請求」為 Brave 補充上限，建議 1～2 次）。高畫質優先、依來源輪流排列、自動去重。',
+  hq: '只保留長邊 2048px 以上的照片；免費圖庫優先，不足再由 Brave 補充。',
   brave: '最快、結果最接近 Google 搜圖：搜整個網路，1 次請求最多 200 張，同一網站不洗版。',
 }
 const GROUPS = [{ k: 'all', n: '全部' }, { k: 'theme', n: '依主題' }, { k: 'brand', n: '依品牌' }, { k: 'album', n: '依來源相簿' }] as const
 const THEME_ZH: Record<string, string> = { bikini: '比基尼', swimsuit: '泳裝', lingerie: '內衣', beach: '海灘', gravure: '日系寫真', cheerleader: '啦啦隊', race_queen: '賽車模特兒',
   magazine: '雜誌', fashion: '時尚', fitness: '運動', classical: '古典服裝', travel: '度假', studio: '棚拍', promo: '宣傳照', art: '藝術' }
-const ENGINE_ZH: Record<string, string> = { flickr: 'Flickr', commons: 'Commons', openverse: 'Openverse', internet_archive: 'Archive', brave_images: 'Brave', flickr_web: 'Flickr' }
+const ENGINE_ZH: Record<string, string> = { unsplash: 'Unsplash', pixabay: 'Pixabay', commons: 'Commons', openverse: 'Openverse', internet_archive: 'Archive', brave_images: 'Brave' }
 
 const st = ref<any>({})
 const errs = ref<any[]>([])
 const themes = ref<Record<string, string>>({})
 const regions = ref<Record<string, any>>({})
 const engineList = ref<any[]>([])
-const mode = ref(localStorage.getItem('wp-ms-mode2') || 'brave')
+const mode = ref(MODES[localStorage.getItem('wp-ms-mode2') || ''] ? localStorage.getItem('wp-ms-mode2')! : 'union')
+const orientation = ref(LS0('orient', ''))
+watch(orientation, (v) => localStorage.setItem('wp-ms-orient', v))
 const pick = ref<string[]>([])
+function LS0(k: string, d: string) { return localStorage.getItem('wp-ms-' + k) ?? d }
 const LS = (k: string, d: string) => localStorage.getItem('wp-ms-' + k) ?? d
 const theme = ref(LS('theme', 'swimwear'))
 const custom = ref(String(route.query.q || localStorage.getItem('wp-ms-kw') || ''))
@@ -241,7 +241,7 @@ const hints = computed(() => [...(HINTS[region.value] || []), ...(region.value =
 function addWord(w: string) { const k = custom.value.trim(); if (!k.split(/\s+/).includes(w)) custom.value = k ? `${k} ${w}` : w }
 const region = ref(LS('region', 'global'))
 const target = ref(Number(LS('target', '200')))
-const maxCalls = ref(Number(localStorage.getItem('wp-ms-max:' + (localStorage.getItem('wp-ms-mode2') || 'brave')) || (localStorage.getItem('wp-ms-mode2') === 'flickr' ? 3 : localStorage.getItem('wp-ms-max') || 20)))
+const maxCalls = ref(20)
 const minEdge = ref(Number(LS('minedge', '0')))
 const recentYears = ref(5)
 const seedInput = ref('')
@@ -308,7 +308,7 @@ function setMode(m: string) {
   const fromSaved = (saved || []).filter(usable)
   pick.value = fromSaved.length ? fromSaved : MODE_ENGINES[m].filter(usable)
   if (m === 'hq' && minEdge.value < 2048) minEdge.value = 2048
-  maxCalls.value = Number(localStorage.getItem('wp-ms-max:' + m) || (m === 'flickr' ? 3 : 20))
+  maxCalls.value = Number(localStorage.getItem('wp-ms-max:' + m) || (m === 'brave' ? 20 : 1))
 }
 watch(maxCalls, (v) => localStorage.setItem('wp-ms-max:' + mode.value, String(v)))
 // 勾選與篩選全部記在這台裝置上，下次打開不用重新勾
@@ -322,7 +322,8 @@ async function load() {
   const [b, s] = await Promise.all([searchEngine('brave_status'), searchEngine('engine_stats')])
   st.value = b.usage; errs.value = b.errors; themes.value = b.themes; regions.value = b.regions
   capM.value = b.usage.monthly_cap; capD.value = b.usage.daily_cap
-  engineList.value = s.engines.filter((e: any) => e.key !== 'searxng')
+  try { engineList.value = (await freeCall('engines')).engines.filter((e: any) => !e.reserved) }
+  catch { engineList.value = s.engines.filter((e: any) => !['searxng', 'flickr'].includes(e.key)) }
   if (s.prefs) recentYears.value = s.prefs.recent_years
   setMode(mode.value)
 }
@@ -334,7 +335,7 @@ async function clearSeen() {
 async function savePrefs() { await searchEngine('search_prefs_save', { recent_years: recentYears.value }); app.toast(recentYears.value ? `從最近 1 年開始，最多往回 ${recentYears.value} 年` : '從最近 1 年開始，不夠時不限年份') }
 async function setCfg(p: any) { const r = await searchEngine('brave_config', p); st.value = r.usage; app.toast('已更新'); load() }
 async function toggle(e: any) { await searchEngine('engine_toggle', { key: e.key, enabled: !e.enabled }); await load(); setMode(mode.value) }
-async function test(k: 'brave' | 'flickr') {
+async function test(k: 'brave') {
   testing.value = true; testMsg.value = '測試中…'
   try {
     const r = await searchEngine(k === 'brave' ? 'brave_test' : 'flickr_test')
@@ -349,15 +350,32 @@ async function search() {
   busy.value = true; err.value = ''; elapsed.value = 0; group.value = ''
   tick = window.setInterval(() => elapsed.value++, 1000)
   try {
-    // Flickr：有官方金鑰且勾選時走官方 API；否則用 Brave 搜尋 site:flickr.com
-    const official = pick.value.includes('flickr') && !!engineList.value.find((e) => e.key === 'flickr' && e.ready && e.enabled)
-    if (mode.value === 'flickr' && !official) res.value = await flickrSearch({ theme: theme.value === 'custom' ? 'swimwear' : theme.value, region: region.value, target: target.value,
-      max_calls: maxCalls.value, min_edge: minEdge.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
+    // 聯合／免費／高畫質：免費圖庫優先（wp-free），不足時由 Brave 補充；Brave 模式維持原本的全網搜尋
+    if (mode.value !== 'brave') res.value = await freeCall('union', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, brave_calls: mode.value === 'free' ? 0 : maxCalls.value,
+      min_edge: mode.value === 'hq' ? Math.max(2048, minEdge.value) : minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value, orientation: orientation.value })
     else res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
       min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
     seedInput.value = ''
     if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
   } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
+}
+// Unsplash 公開收藏集：搜尋收藏集 → 點開載入收藏集照片（依官方網址直接顯示並標示攝影師）
+const cols = ref<any[] | null>(null)
+const colQ = ref('')
+const colBusy = ref(false)
+const colErr = ref('')
+async function searchCollections() {
+  colQ.value = finalQ.value || themes.value[theme.value] || 'fashion'
+  colBusy.value = true; colErr.value = ''
+  try { cols.value = (await freeCall('collections', { q: /[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(colQ.value) ? ({ swimwear: 'swimwear', bikini: 'bikini', lingerie: 'lingerie', fashion: 'fashion', beach: 'beach', resort: 'resort' } as any)[theme.value] || 'fashion' : colQ.value })).collections }
+  catch (e: any) { colErr.value = e.message; cols.value = [] } finally { colBusy.value = false }
+}
+async function openCollection(c: any) {
+  try {
+    const d = await freeCall('collection_photos', { id: c.id })
+    if (!d.items.length) { app.toast('這個收藏集沒有可顯示的照片'); return }
+    openList(d.items, 0, `Unsplash 收藏集：${c.title}`)
+  } catch (e: any) { app.toast(e.message, 'error') }
 }
 const viewerList = ref<any[]>([])
 const viewerTitle = ref('')
@@ -441,6 +459,8 @@ section.panel, details.panel { display: grid; grid-template-columns: minmax(0, 1
 .chip.ghost { opacity: .6; }
 .albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .alb { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line, #333); border-radius: 10px; color: inherit; text-decoration: none; }
+.acover { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+button.alb { background: none; text-align: left; cursor: pointer; }
 .alb:hover { border-color: var(--gold, #d4b46a); }
 .ak { font-size: 11px; color: var(--gold, #d4b46a); } .at { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relhead { gap: 10px; align-items: center; flex-wrap: wrap; }

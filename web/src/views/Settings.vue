@@ -79,13 +79,12 @@
       <div class="grid2">
         <label class="field">SearXNG 實例網址（自架，需啟用 JSON 格式）<input v-model="disc.searxng_url" class="input" placeholder="http://127.0.0.1:8888" /></label>
         <label class="field">Brave Search API Key（保存於雲端私密表，網頁無法讀回）<input v-model="disc.brave_key" class="input" type="password" autocomplete="off" :placeholder="hasBrave ? '已設定（輸入新值可更換）' : '未設定'" /></label>
-        <label class="field">Flickr API Key（保存於雲端私密表，網頁無法讀回）<input v-model="disc.flickr_key" class="input" type="password" autocomplete="off" :placeholder="hasFlickr ? '已設定（輸入新值可更換）' : '未設定'" /></label>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <button class="btn small primary" @click="saveDiscovery">儲存</button>
         <button class="btn small" :disabled="!hasBrave || testing" @click="testKey('brave')">測試 Brave 連線</button>
-        <button class="btn small" :disabled="!hasFlickr || testing" @click="testKey('flickr')">測試 Flickr 連線</button>
-        <router-link to="/brave" class="btn small">圖片搜尋與 API 管理中心</router-link>
+        <router-link to="/api-center" class="btn small">API 設定中心（Unsplash、Pixabay…）</router-link>
+        <router-link to="/brave" class="btn small">多引擎圖片搜尋</router-link>
       </div>
       <div v-if="keyMsg" class="notice small" style="margin-top:8px">{{ keyMsg }}</div>
     </section>
@@ -180,7 +179,6 @@ async function save(patch: any, msg = '已儲存') {
 async function saveDiscovery() {
   await save({ discovery: { searxng_url: disc.searxng_url.trim() } }, '已儲存搜尋服務設定')
   if (disc.brave_key && !disc.brave_key.includes('•')) { await post('/secret', { key: 'brave_key', value: disc.brave_key.trim() }); disc.brave_key = ''; hasBrave.value = true }
-  if (disc.flickr_key && !disc.flickr_key.includes('•')) { await post('/secret', { key: 'flickr_key', value: disc.flickr_key.trim() }); disc.flickr_key = ''; hasFlickr.value = true }
 }
 // 金鑰只在雲端使用：測試由後端以金鑰呼叫官方 API，回應不含金鑰
 async function testKey(k: 'brave' | 'flickr') {
