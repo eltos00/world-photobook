@@ -242,7 +242,10 @@ export async function enrichPerson(personId: number): Promise<any> {
 
   // 介紹：優先中文維基（繁體轉換），否則以原文保存，前端可用本機 AI 翻譯
   let intro = "", introLang = "", introUrl = "", introSrc = "";
-  for (const lang of WIKI_LANGS) {
+  // 介紹語言順序：中文 → 本人母語（日、韓）→ 英文 → 其他
+  const native = ({ jp: "ja", kr: "ko" } as Record<string, string>)[p.nationality || ""] || "";
+  const order = [...new Set(["zh", native, "en", ...WIKI_LANGS].filter(Boolean))] as Lang[];
+  for (const lang of order) {
     const t = sitelinks[lang];
     if (!t) continue;
     try { const s = await summary(lang, t); if (s?.extract) { intro = s.extract; introLang = lang === "zh" ? "zh-tw" : lang; introUrl = s.url; introSrc = `${lang}.wikipedia.org`; break; } }

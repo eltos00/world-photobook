@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "categories": {
+    "bikini":      {"zh": "比基尼寫真", "sensitive": true,  "home": true, "terms": ["比基尼", "比基尼寫真", "bikini", "ビキニ", "비키니", "บิกินี", "bikini photoshoot"]},
+    "lingerie":    {"zh": "內衣品牌寫真", "sensitive": true, "home": true, "terms": ["內衣", "內衣寫真", "内衣", "內衣品牌", "lingerie", "lingerie campaign", "lingerie editorial", "lingerie shoot", "ランジェリー", "下着", "란제리", "란제리 화보", "ชุดชั้นใน"]},
+    "swimsuit":    {"zh": "泳裝寫真", "sensitive": true, "home": true, "terms": ["泳裝", "泳衣", "泳装", "swimsuit", "swimwear", "swim campaign", "水着", "スイムウェア", "수영복", "ชุดว่ายน้ำ", "maillot de bain", "bademode", "costume da bagno", "bañador", "biquíni"]},
+    "beach":       {"zh": "海灘寫真", "sensitive": false, "terms": ["海灘", "沙灘", "海边", "beach", "seaside", "ビーチ", "海辺", "해변", "비치", "ชายหาด", "plage", "praia", "playa"]},
+    "gravure":     {"zh": "日系偶像寫真", "sensitive": true, "terms": ["日系偶像", "寫真偶像", "gravure", "グラビア", "グラドル", "グラビアアイドル", "写真集", "デジタル写真集"]},
+    "kr_model":    {"zh": "韓系模特兒寫真", "sensitive": false, "terms": ["韓系", "韓國模特", "korean model", "화보", "모델 화보", "레이싱모델"]},
+    "cheerleader": {"zh": "啦啦隊寫真", "sensitive": false, "terms": ["啦啦隊", "啦啦隊女孩", "cheerleader", "cheerleading", "チアリーダー", "チア", "치어리더", "เชียร์ลีดเดอร์"]},
+    "race_queen":  {"zh": "賽車模特兒寫真", "sensitive": false, "terms": ["賽車女郎", "賽車模特", "showgirl", "race queen", "grid girl", "レースクイーン", "레이싱걸", "레이싱 모델"]},
+    "magazine":    {"zh": "女星雜誌寫真", "sensitive": false, "terms": ["雜誌", "雜誌寫真", "封面", "magazine", "cover shoot", "editorial", "雑誌", "表紙", "잡지", "커버", "화보 촬영"]},
+    "fashion":     {"zh": "時尚攝影", "sensitive": false, "terms": ["時尚", "時裝", "fashion", "runway", "lookbook", "ファッション", "패션", "แฟชั่น", "mode", "moda"]},
+    "mature":      {"zh": "成熟魅力寫真", "sensitive": false, "terms": ["成熟", "性感", "魅力", "glamour", "sensual", "大人", "セクシー", "섹시", "글래머"]},
+    "natural":     {"zh": "清新自然寫真", "sensitive": false, "terms": ["清新", "自然", "natural", "fresh", "ナチュラル", "清楚", "청순", "내추럴"]},
+    "fitness":     {"zh": "運動健身寫真", "sensitive": false, "terms": ["健身", "運動", "fitness", "workout", "sportswear", "athletic", "フィットネス", "スポーツ", "피트니스", "운동"]},
+    "classical":   {"zh": "古典服裝寫真", "sensitive": false, "terms": ["古典", "古裝", "旗袍", "和服", "漢服", "韓服", "kimono", "hanfu", "hanbok", "qipao", "cheongsam", "浴衣", "着物", "한복", "traditional costume", "ชุดไทย", "áo dài"]},
+    "art":         {"zh": "藝術攝影", "sensitive": false, "terms": ["藝術", "藝術攝影", "fine art", "art photography", "アート", "芸術", "예술 사진", "portrait art"]},
+    "travel":      {"zh": "旅行度假寫真", "sensitive": false, "terms": ["旅行", "度假", "travel", "vacation", "holiday", "resort", "旅", "リゾート", "여행", "휴가"]},
+    "studio":      {"zh": "棚拍寫真", "sensitive": false, "terms": ["棚拍", "攝影棚", "studio", "studio shoot", "スタジオ", "스튜디오"]},
+    "daily":       {"zh": "日常生活寫真", "sensitive": false, "terms": ["日常", "生活", "daily", "lifestyle", "candid", "日常写真", "オフショット", "일상", "데일리"]},
+    "promo":       {"zh": "電影及戲劇宣傳寫真", "sensitive": false, "terms": ["宣傳照", "劇照", "電影", "戲劇", "premiere", "press photo", "promotional", "film", "drama", "映画", "ドラマ", "スチール", "드라마", "영화", "포스터"]}
+  },
+  "countries": {
+    "jp": {"zh": "日本", "group": "east_asia", "terms": ["日本", "日系", "japan", "japanese", "日本人", "にほん", "일본"]},
+    "kr": {"zh": "韓國", "group": "east_asia", "terms": ["韓國", "韩国", "韓系", "korea", "korean", "south korea", "韓国", "한국"]},
+    "tw": {"zh": "台灣", "group": "east_asia", "terms": ["台灣", "臺灣", "台湾", "taiwan", "taiwanese", "대만"]},
+    "hk": {"zh": "香港", "group": "east_asia", "terms": ["香港", "hong kong", "홍콩"]},
+    "cn": {"zh": "中國", "group": "east_asia", "terms": ["中國", "中国", "大陸", "china", "chinese", "중국"]},
+    "th": {"zh": "泰國", "group": "sea", "terms": ["泰國", "泰国", "thailand", "thai", "タイ", "태국", "ไทย"]},
+    "vn": {"zh": "越南", "group": "sea", "terms": ["越南", "vietnam", "vietnamese", "ベトナム", "베트남", "việt nam"]},
+    "ph": {"zh": "菲律賓", "group": "sea", "terms": ["菲律賓", "菲律宾", "philippines", "filipina", "filipino", "フィリピン", "필리핀"]},
+    "my": {"zh": "馬來西亞", "group": "sea", "terms": ["馬來西亞", "马来西亚", "malaysia", "malaysian", "マレーシア", "말레이시아"]},
+    "sg": {"zh": "新加坡", "group": "sea", "terms": ["新加坡", "singapore", "singaporean", "シンガポール", "싱가포르"]},
+    "id": {"zh": "印尼", "group": "sea", "terms": ["印尼", "印度尼西亞", "indonesia", "indonesian", "インドネシア", "인도네시아"]},
+    "in": {"zh": "印度", "group": "south_asia", "terms": ["印度", "india", "indian", "bollywood", "インド", "인도"]},
+    "us": {"zh": "美國", "group": "western", "terms": ["美國", "美国", "usa", "united states", "american", "アメリカ", "미국"]},
+    "ca": {"zh": "加拿大", "group": "western", "terms": ["加拿大", "canada", "canadian", "カナダ", "캐나다"]},
+    "gb": {"zh": "英國", "group": "western", "terms": ["英國", "英国", "uk", "united kingdom", "british", "england", "イギリス", "영국"]},
+    "fr": {"zh": "法國", "group": "western", "terms": ["法國", "法国", "france", "french", "フランス", "프랑스"]},
+    "de": {"zh": "德國", "group": "western", "terms": ["德國", "德国", "germany", "german", "deutschland", "ドイツ", "독일"]},
+    "it": {"zh": "義大利", "group": "western", "terms": ["義大利", "意大利", "italy", "italian", "italia", "イタリア", "이탈리아"]},
+    "es": {"zh": "西班牙", "group": "western", "terms": ["西班牙", "spain", "spanish", "españa", "スペイン", "스페인"]},
+    "ru": {"zh": "俄羅斯", "group": "western", "terms": ["俄羅斯", "俄罗斯", "russia", "russian", "ロシア", "러시아"]},
+    "ua": {"zh": "烏克蘭", "group": "western", "terms": ["烏克蘭", "乌克兰", "ukraine", "ukrainian", "ウクライナ", "우크라이나"]},
+    "br": {"zh": "巴西", "group": "western", "terms": ["巴西", "brazil", "brazilian", "brasil", "ブラジル", "브라질"]},
+    "mx": {"zh": "墨西哥", "group": "western", "terms": ["墨西哥", "mexico", "mexican", "méxico", "メキシコ", "멕시코"]},
+    "au": {"zh": "澳洲", "group": "western", "terms": ["澳洲", "澳大利亞", "australia", "australian", "オーストラリア", "호주"]},
+    "other": {"zh": "其他國家", "group": "other", "terms": []}
+  },
+  "groups": {
+    "east_asia": "東亞", "sea": "東南亞", "south_asia": "南亞", "western": "歐美", "other": "其他"
+  },
+  "concepts": {
+    "photobook": ["寫真集", "写真集", "寫真", "相簿", "photobook", "photo book", "photo gallery", "gallery", "グラビア", "화보", "화보집", "อัลบั้มภาพ"],
+    "model": ["模特兒", "模特", "model", "モデル", "모델", "นางแบบ"],
+    "actress": ["女星", "女演員", "演員", "actress", "女優", "배우", "여배우", "นักแสดง"],
+    "idol": ["偶像", "idol", "アイドル", "아이돌"]
+  },
+  "modifiers": {
+    "newest": ["最新", "近期", "latest", "new", "最新作", "최신"],
+    "free_only": ["完整免費", "免費", "free", "無料", "무료"],
+    "no_register": ["不需要註冊", "免註冊", "免登入", "no registration", "登録不要"],
+    "adult": ["成年", "成人", "adult"],
+    "official": ["官方", "official", "公式", "공식"],
+    "history": ["歷年", "全部", "all", "历年"]
+  },
+  "stopwords": ["的", "與", "和", "及", "公開", "公开", "public", "照片", "photos", "pictures"]
+}

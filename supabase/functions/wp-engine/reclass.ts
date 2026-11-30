@@ -7,7 +7,7 @@ const strip = (s: string) => (s || "").replace(/<[^>]+>/g, "").replace(/&amp;/g,
 
 export async function reclassifyPhotos(limit = 50): Promise<number> {
   const d = await dictionary();
-  const { data } = await db().from("wp_photos").select("id,page_url,title,description").eq("tags", "{}")
+  const { data } = await db().from("wp_photos").select("id,page_url,title,description").eq("tags", "[]")
     .like("page_url", "https://commons.wikimedia.org/wiki/File:%").order("id").limit(limit);
   if (!data?.length) return 0;
   const byTitle = new Map<string, any>();
