@@ -2,8 +2,8 @@
 // 不需要人物姓名、不做人臉辨識；不永久下載圖片（只保存中繼資料與連結）
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
-import { dictionary, themesOf } from "./text.ts";
-import { engineConfigs, flickrCall, flickrSizes, type Hit, recordEngine, RUNNERS, storeHits } from "./engines.ts";
+import { ART, dictionary, themesOf } from "./text.ts";
+import { engineConfigs, flickrCall, flickrSizes, type Hit, isOldDate, recordEngine, RUNNERS, storeHits } from "./engines.ts";
 import { BraveError, braveCall, MINOR, NSFW, parseResults, queriesFor, REGIONS, RELIABLE, SOCIAL, termsDict, THEME_LABEL } from "./brave.ts";
 
 export const MODES: Record<string, { label: string; engines: string[]; brave: "never" | "supplement" | "only"; minEdge: number }> = {
@@ -93,8 +93,18 @@ function queriesForEngine(engine: string, all: { q: string; lang: string }[]) {
   return en.length ? en : all.map((x) => x.q);
 }
 
-export async function multiSearch(p: { mode?: string; theme?: string; region?: string; q?: string; target?: number; max_calls?: number; min_edge?: number; engines?: string[]; save?: boolean },
-  deadline = Date.now() + 125000) {
+// 搜尋碼：同一組搜尋碼可重現相同的隨機順序；留空則每次自動產生新的
+function makeSeed() { return Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => "23456789abcdefghjkmnpqrstuvwxyz"[x % 31]).join(""); }
+function prng(seed: string) {
+  let h = 1779033703 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) { h = Math.imul(h ^ seed.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+  return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+}
+function shuffle<T>(a: T[], r: () => number) { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; }
+const dateAgo = (years: number) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - years); return d.toISOString().slice(0, 10); };
+
+export async function multiSearch(p: { mode?: string; theme?: string; region?: string; q?: string; target?: number; max_calls?: number; min_edge?: number; engines?: string[];
+  save?: boolean; seed?: string; exclude_seen?: boolean }, deadline = Date.now() + 125000) {
   const t0 = Date.now();
   const mode = MODES[p.mode || "union"] ? p.mode || "union" : "union";
   const M = MODES[mode];
@@ -103,11 +113,15 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   const target = Math.min(1000, Math.max(10, Number(p.target) || 200));
   const maxCalls = Math.min(100, Math.max(1, Number(p.max_calls) || 20));
   const minEdge = Number(p.min_edge ?? M.minEdge) || 0;
+  const excludeSeen = p.exclude_seen !== false;
+  const seed = String(p.seed || "").trim().slice(0, 32) || makeSeed();
+  const rnd = prng(seed);
   const d = await dictionary();
   const dict = await termsDict();
   const custom = (p.q || "").trim();
-  const qs = queriesFor(custom ? "custom" : theme, region, "deep", dict, custom);
+  const qs = shuffle(queriesFor(custom ? "custom" : theme, region, "deep", dict, custom), rnd);
   const configs = await engineConfigs();
+  const maxYears = Number(configs[0]?.cfg?.recent_years ?? 5); // 0＝不限
   const allowed = new Set(p.engines?.length ? p.engines : [...M.engines, ...(M.brave === "never" ? [] : ["brave_images"])]);
   const free = configs.filter((e: any) => M.engines.includes(e.key) && allowed.has(e.key) && e.enabled && RUNNERS[e.key]);
   const useBrave = M.brave !== "never" && allowed.has("brave_images") && !!configs.find((e: any) => e.key === "brave_images" && e.enabled);
@@ -115,21 +129,32 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   const st = (k: string, name = "") => (stats[k] ||= { name, calls: 0, ok: 0, errors: 0, ms: 0, raw: 0, kept: 0, valid: 0, hires: 0, old: 0, status: "used", note: "" });
   const items = new Map<string, Item>();
   const errors: { engine: string; message: string }[] = [];
-  const hidden = { nsfw: 0, minor: 0 };
+  const hidden = { nsfw: 0, minor: 0, art: 0, seen: 0 };
   let calls = 0;
+  // 排除看過的照片時多找一些，避免扣掉後不足目標
+  const want = target;
   const pass = (x: Item) => !minEdge || edgeOf(x) >= minEdge;
   const validCount = () => [...items.values()].filter(pass).length;
+  const seenKeys = new Set<string>();
+  if (excludeSeen) {
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data } = await db().from("wp_seen").select("key").eq("kind", "shown").range(from, from + 999);
+      for (const r of data || []) seenKeys.add(r.key);
+      if (!data || data.length < 1000) break;
+    }
+  }
   const add = (it: Item) => {
+    if (seenKeys.has("shown:" + it.key)) { hidden.seen++; return false; }
     const txt = `${it.title} ${it.page_url} ${it.image_url}`;
     if (NSFW.test(txt)) { hidden.nsfw++; return false; }
     if (MINOR.test(txt)) { hidden.minor++; return false; }
+    if (ART.test(txt)) { hidden.art++; return false; }
     const ex = items.get(it.key);
     items.set(it.key, ex ? better(ex, it) : it);
     return !ex;
   };
-  const run = (await db().from("wp_search_runs").insert({ label: `${M.label}：${custom || THEME_LABEL[theme] || theme} ${REGIONS[region].label}`, params: { ...p, mode, target, maxCalls, minEdge } }).select("id").single()).data;
+  const run = (await db().from("wp_search_runs").insert({ label: `${M.label}：${custom || THEME_LABEL[theme] || theme} ${REGIONS[region].label}`, params: { ...p, mode, target, maxCalls, minEdge, seed } }).select("id").single()).data;
 
-  // 1) 免費來源：關鍵字 × 引擎輪流、逐頁，達到目標、請求上限或時間上限即停
   for (const e of configs.filter((x: any) => M.engines.includes(x.key) || x.key === "brave_images")) {
     const s = st(e.key, e.name);
     if (e.key === "brave_images") { if (!useBrave) s.status = "not_used"; continue; }
@@ -138,21 +163,53 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     else if (!e.ready) { s.status = "not_configured"; s.note = "尚未設定金鑰"; }
   }
   const active = free.filter((e: any) => e.ready);
-  const cfgOf = (e: any) => ({ ...e.cfg, cc_only: e.key === "flickr" && (mode === "free" || mode === "hq") });
-  const queue: { e: any; q: string; page: number }[] = [];
+  // 隨機性：起始頁、Flickr 排序方式依搜尋碼決定，每次搜尋看到不同的結果
+  const offsets: Record<string, number> = { commons: Math.floor(rnd() * 4), openverse: Math.floor(rnd() * 4), flickr: Math.floor(rnd() * 5) };
+  const flickrSort = ["relevance", "interestingness-desc", "relevance", "date-posted-desc"][Math.floor(rnd() * 4)];
+  // 時間窗：從最近 1 年開始；數量不夠時逐年擴大，直到設定的上限（0＝最後不限年份）
+  let years = 1, winMin = dateAgo(1);
+  const windowsUsed = [1];
+  type Job = { e: any; q: string; page: number; min: string; max?: string };
+  const queue: Job[] = [];
+  const buffer: { hit: Hit; engine: string }[] = [];
+  const cfgOf = (job: Job) => ({ ...job.e.cfg, recent_years: 0, min_date: job.min, max_date: job.max, page_offset: offsets[job.e.key] || 0, sort: flickrSort,
+    cc_only: job.e.key === "flickr" && (mode === "free" || mode === "hq") });
   const perEngineQs = Object.fromEntries(active.map((e: any) => [e.key, queriesForEngine(e.key, qs)]));
-  const maxQ = Math.max(0, ...Object.values(perEngineQs).map((x: any) => x.length));
-  for (let i = 0; i < maxQ; i++) for (const e of active) { const q = perEngineQs[e.key][i]; if (q) queue.push({ e, q, page: 0 }); }
+  const enqueue = (keys: string[], min: string, max?: string) => {
+    const eng = active.filter((e: any) => keys.includes(e.key));
+    const maxQ = Math.max(0, ...eng.map((e: any) => perEngineQs[e.key].length));
+    for (let i = 0; i < maxQ; i++) for (const e of eng) { const q = perEngineQs[e.key][i]; if (q) queue.push({ e, q, page: 0, min, max }); }
+  };
+  enqueue(active.map((e: any) => e.key), winMin);
   const freeBudget = M.brave === "supplement" && useBrave ? Math.max(1, maxCalls - Math.min(3, Math.ceil(maxCalls / 4))) : maxCalls;
   const dead = new Set<string>();
-  while (queue.length && calls < freeBudget && Date.now() < deadline - 20000 && validCount() < target) {
+  const timeLeft = () => Date.now() < deadline - 20000;
+  while (calls < freeBudget && timeLeft() && validCount() < want) {
+    if (!queue.length) {
+      // 擴大時間窗：暫存的舊照片中符合新範圍者直接加入；Flickr／Archive 以新的年份區段繼續查詢
+      const canWiden = maxYears === 0 ? years < 11 : years < maxYears;
+      if (!canWiden) break;
+      const prevMin = winMin;
+      years++;
+      winMin = years > 10 && maxYears === 0 ? "" : dateAgo(years);
+      windowsUsed.push(winMin ? years : 0);
+      for (let i = buffer.length - 1; i >= 0; i--) {
+        const b = buffer[i];
+        if (!winMin || !isOldDate(b.hit.published_at, winMin)) { const s = st(b.engine); if (add(fromHit(b.hit, d, theme))) s.kept++; buffer.splice(i, 1); }
+      }
+      enqueue(["flickr", "internet_archive"].filter((k) => !dead.has(k)), winMin, prevMin);
+      if (!queue.length && validCount() >= want) break;
+      continue;
+    }
     const job = queue.shift()!;
     if (dead.has(job.e.key)) continue;
     const s = st(job.e.key, job.e.name);
     const t1 = Date.now();
     try {
-      const r = await RUNNERS[job.e.key](job.q, job.page, cfgOf(job.e));
-      calls += r.calls; s.calls += r.calls; s.ok += r.calls ? 1 : 0; s.ms += Date.now() - t1; s.raw += r.hits.length; s.old += r.old || 0;
+      const r = await RUNNERS[job.e.key](job.q, job.page, cfgOf(job));
+      calls += r.calls; s.calls += r.calls; s.ok += r.calls ? 1 : 0; s.ms += Date.now() - t1; s.raw += r.hits.length + (r.oldHits?.length || 0);
+      s.old += r.old || 0; hidden.art += r.art || 0;
+      for (const h of r.oldHits || []) buffer.push({ hit: h, engine: job.e.key });
       if (r.note) s.note = r.note;
       await recordEngine(job.e.key, true, r.hits.length, r.hits.map((h) => edgeOf(h)).filter(Boolean));
       await usageBump(job.e.key, r.calls, r.hits.length, 0);
@@ -165,8 +222,8 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
       if (p.save !== false && r.hits.length && run) {
         await storeHits(r.hits.filter((h) => h.grade !== "C"), { run_id: run.id, country: region === "global" ? "global" : region, theme: STORE_THEME[theme] || theme, query: job.q, adult_source: false }).catch(() => null);
       }
-      // 還有新結果、而且相關度不太低，才翻下一頁
-      if (!r.exhausted && (r.hits.length || r.old) && (fresh > 0 || (r.old || 0) > 0) && !(r.hits.length >= 10 && relevant / r.hits.length < 0.25)) queue.push({ ...job, page: job.page + 1 });
+      const got = r.hits.length + (r.oldHits?.length || 0);
+      if (!r.exhausted && got && !(r.hits.length >= 10 && relevant / r.hits.length < 0.25)) queue.push({ ...job, page: job.page + 1 });
     } catch (err) {
       const fe = err as FetchError;
       calls++; s.calls++; s.errors++; s.ms += Date.now() - t1;
@@ -177,7 +234,6 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     }
   }
 
-  // 2) 高畫質：Flickr 搜尋結果沒有大尺寸時，用官方尺寸 API 取得攝影者允許的最大尺寸
   const flickrE = active.find((e: any) => e.key === "flickr");
   if (flickrE && (mode === "hq" || minEdge >= 2048)) {
     const need = [...items.values()].filter((x) => x.engine === "flickr" && x.display && edgeOf(x) < Math.max(2048, minEdge)).sort((a, b) => b.score - a.score);
@@ -187,27 +243,26 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
       const id = it.key.replace("flickr:", "");
       const t1 = Date.now();
       try {
-        const b = await flickrSizes(cfgOf(flickrE), id);
+        const b = await flickrSizes(flickrE.cfg, id);
         calls++; s.calls++; s.ok++; s.ms += Date.now() - t1;
         if (b && b.w * b.h > (it.width || 0) * (it.height || 0)) { it.image_url = b.url; it.width = b.w; it.height = b.h; it.size_known = true; it.preview_url = b.preview || it.preview_url; s.upgraded = (s.upgraded || 0) + 1; }
       } catch (err) { calls++; s.calls++; s.errors++; errors.push({ engine: "flickr", message: (err as Error).message.slice(0, 200) }); break; }
     }
   }
 
-  // 3) Brave：Brave 模式直接使用；聯合／高畫質模式只在免費來源不足目標時補充
-  if (useBrave && (M.brave === "only" || validCount() < target)) {
+  if (useBrave && (M.brave === "only" || validCount() < want)) {
     const s = st("brave_images", "Brave 圖片搜尋 API");
     s.status = "used";
     const bq = custom ? [{ q: custom, lang: REGIONS[region].lang }] : qs;
     for (const { q, lang } of bq) {
-      if (calls >= maxCalls || validCount() >= target || Date.now() > deadline - 12000) break;
+      if (calls >= maxCalls || validCount() >= want || Date.now() > deadline - 12000) break;
       const t1 = Date.now();
       try {
         const res = await braveCall(q, { country: REGIONS[region].country, lang, count: 200 });
         calls++; s.calls++; s.ok++; s.ms += Date.now() - t1; s.raw += res.results.length;
         const parsed = parseResults(res.results, d, theme, q);
         hidden.nsfw += parsed.nsfw; hidden.minor += parsed.minor;
-        for (const b of parsed.items) if (add(fromBrave(b))) s.kept++;
+        for (const b of shuffle(parsed.items, rnd)) if (add(fromBrave(b))) s.kept++;
       } catch (err) {
         const be = err as BraveError;
         s.errors++; s.ms += Date.now() - t1;
@@ -218,24 +273,47 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     }
   }
 
-  const all = [...items.values()];
-  const out = all.filter(pass).sort((a, b) => (minEdge ? edgeOf(b) - edgeOf(a) : 0) || b.score - a.score);
+  let all = [...items.values()];
+  // 排除之前搜尋已經看過的照片（紀錄在雲端，可在搜尋頁清除）
+  if (excludeSeen && all.length) {
+    const seen = new Set<string>();
+    const keys = all.map((x) => "shown:" + x.key);
+    for (let i = 0; i < keys.length; i += 200) {
+      const { data } = await db().from("wp_seen").select("key").in("key", keys.slice(i, i + 200));
+      for (const r of data || []) seen.add(r.key);
+    }
+    const before = all.length;
+    all = all.filter((x) => !seen.has("shown:" + x.key));
+    hidden.seen = before - all.length;
+  }
+  // 同分時依搜尋碼打散，避免每次順序都一樣
+  const jitter = new Map(all.map((x) => [x.key, rnd() * 6]));
+  const out = all.filter(pass).sort((a, b) => (minEdge ? edgeOf(b) - edgeOf(a) : 0) || (b.score + jitter.get(b.key)!) - (a.score + jitter.get(a.key)!)).slice(0, target);
+  if (excludeSeen && out.length) {
+    const rows = out.map((x) => ({ key: "shown:" + x.key, kind: "shown" }));
+    for (let i = 0; i < rows.length; i += 500) await db().from("wp_seen").upsert(rows.slice(i, i + 500), { onConflict: "key", ignoreDuplicates: true });
+  }
   for (const it of out) for (const e of it.engines) { const s = stats[e]; if (s) { s.valid++; if (edgeOf(it) >= 2048) s.hires++; } }
   const totals = {
     api_calls: calls, max_calls: maxCalls, target, candidates: Object.values(stats).reduce((a: number, s: any) => a + s.raw, 0), deduped: all.length, shown: out.length,
-    filtered_by_size: all.length - out.length, hires_1080: out.filter((x) => edgeOf(x) >= 1920).length, hires_2048: out.filter((x) => edgeOf(x) >= 2048).length,
+    filtered_by_size: all.filter((x) => !pass(x)).length, hires_1080: out.filter((x) => edgeOf(x) >= 1920).length, hires_2048: out.filter((x) => edgeOf(x) >= 2048).length,
     hires_3840: out.filter((x) => edgeOf(x) >= 3840).length, size_unknown: out.filter((x) => !x.size_known).length, inline: out.filter((x) => x.display).length,
-    link_only: out.filter((x) => !x.display).length, hidden_nsfw: hidden.nsfw, hidden_minor_hint: hidden.minor,
-    hidden_old: Object.values(stats).reduce((a: number, s: any) => a + (s.old || 0), 0), recent_years: configs[0]?.cfg?.recent_years ?? 0,
+    link_only: out.filter((x) => !x.display).length, hidden_nsfw: hidden.nsfw, hidden_minor_hint: hidden.minor, hidden_art: hidden.art, hidden_seen: hidden.seen,
+    hidden_old: buffer.length, years_used: windowsUsed[windowsUsed.length - 1], max_years: maxYears, recent_years: maxYears,
     brave_cost_usd_est: Math.round((stats.brave_images?.calls || 0) * 0.005 * 1000) / 1000, elapsed_ms: Date.now() - t0,
   };
   if (run) await db().from("wp_search_runs").update({ status: "done", finished_at: new Date().toISOString(), elapsed_ms: totals.elapsed_ms, totals, per_engine: stats,
     queries: qs.map((x) => x.q), errors: errors.slice(0, 50) }).eq("id", run.id);
-  return { run_id: run?.id, mode, mode_label: M.label, items: out.slice(0, 1000), totals, per_engine: stats, queries: qs.map((x) => x.q), errors: errors.slice(0, 20),
+  return { run_id: run?.id, seed, mode, mode_label: M.label, items: out, totals, per_engine: stats, queries: qs.map((x) => x.q), errors: errors.slice(0, 20),
     note: "國家只是搜尋地區偏好，不代表人物國籍。授權照片可在站內觀看大圖；Brave 與未授權結果只顯示來源縮圖，原圖請到原站。圖片不會被下載保存。" };
 }
 
-// 各引擎統計：今日／本月請求、成功率、平均耗時、每次請求有效照片數
+export async function clearSeen() {
+  const { count } = await db().from("wp_seen").select("key", { count: "exact", head: true }).eq("kind", "shown");
+  await db().from("wp_seen").delete().eq("kind", "shown");
+  return { ok: true, cleared: count || 0 };
+}
+
 export async function engineStats() {
   const month = new Date().toISOString().slice(0, 7), today = new Date().toISOString().slice(0, 10);
   const [{ data: usage }, { data: runs }, configs] = await Promise.all([

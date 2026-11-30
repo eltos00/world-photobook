@@ -20,11 +20,17 @@
         <select v-model.number="minEdge" class="input small">
           <option :value="0">全部畫質</option><option :value="1080">長邊 1080 以上</option><option :value="2048">長邊 2048 以上</option><option :value="3840">長邊 3840 以上</option>
         </select>
-        <select v-model.number="recentYears" class="input small" title="只找這段時間內拍攝／發布的照片" @change="savePrefs">
-          <option :value="1">最近 1 年</option><option :value="3">最近 3 年</option><option :value="5">最近 5 年</option><option :value="10">最近 10 年</option><option :value="0">不限年份</option>
+        <select v-model.number="recentYears" class="input small" title="從最近 1 年開始找，數量不夠時逐年往前，最多到這裡" @change="savePrefs">
+          <option :value="1">只找最近 1 年</option><option :value="2">最多往回 2 年</option><option :value="3">最多往回 3 年</option><option :value="5">最多往回 5 年</option><option :value="10">最多往回 10 年</option><option :value="0">不夠時不限年份</option>
         </select>
         <button class="btn primary" :disabled="busy" @click="search">{{ busy ? `搜尋中… ${elapsed}s` : '搜尋' }}</button>
       </div>
+      <div class="row filters">
+        <label class="small">搜尋碼 <input v-model="seedInput" class="input small seed" placeholder="留空＝每次隨機" maxlength="32" /></label>
+        <label class="check small"><input v-model="excludeSeen" type="checkbox" />排除之前看過的照片</label>
+        <button class="btn small" @click="clearSeen">清除看過紀錄</button>
+      </div>
+      <div class="muted tiny">從最近 1 年開始找，不夠時逐年往前（最多 {{ recentYears || '不限' }}{{ recentYears ? ' 年' : '' }}）；每次搜尋自動產生新的搜尋碼，打亂關鍵字、起始頁與排序。動漫、漫畫、cosplay、插畫一律排除。</div>
       <div class="engines">
         <label v-for="e in engineList" :key="e.key" class="check small" :class="{ dim: !e.ready || !e.enabled }">
           <input v-model="pick" type="checkbox" :value="e.key" :disabled="!e.ready || !e.enabled" />{{ e.name }}
@@ -35,8 +41,9 @@
 
     <div v-if="err" class="notice warn small">{{ err }}</div>
     <div v-if="res" class="panel small stat">
+      <div>搜尋碼 <b class="gold">{{ res.seed }}</b> <button class="link tiny" @click="seedInput = res.seed">重用</button> · 時間範圍：最近 {{ t.years_used || '不限' }}{{ t.years_used ? ' 年' : '' }}</div>
       <div>{{ res.mode_label }}：API 請求 <b>{{ t.api_calls }}</b>/{{ t.max_calls }} 次 · 候選 {{ t.candidates }} · 去重後 {{ t.deduped }} · 顯示 <b>{{ t.shown }}</b> 張 · 耗時 {{ (t.elapsed_ms / 1000).toFixed(1) }} 秒</div>
-      <div class="muted">長邊 ≥1080：{{ t.hires_1080 }} · ≥2048：{{ t.hires_2048 }} · ≥3840：{{ t.hires_3840 }} · 解析度待確認 {{ t.size_unknown }} · 站內大圖 {{ t.inline }} · 僅原站 {{ t.link_only }}<span v-if="t.filtered_by_size"> · 因畫質篩選隱藏 {{ t.filtered_by_size }}</span><span v-if="t.hidden_old"> · 已排除 {{ t.recent_years }} 年前的舊照片 {{ t.hidden_old }}</span><span v-if="t.hidden_nsfw || t.hidden_minor_hint"> · 已排除：裸露 {{ t.hidden_nsfw }}、未成年線索 {{ t.hidden_minor_hint }}</span><span v-if="t.brave_cost_usd_est"> · Brave 估計 ${{ t.brave_cost_usd_est }}</span></div>
+      <div class="muted">長邊 ≥1080：{{ t.hires_1080 }} · ≥2048：{{ t.hires_2048 }} · ≥3840：{{ t.hires_3840 }} · 解析度待確認 {{ t.size_unknown }} · 站內大圖 {{ t.inline }} · 僅原站 {{ t.link_only }}<span v-if="t.filtered_by_size"> · 因畫質篩選隱藏 {{ t.filtered_by_size }}</span><span v-if="t.hidden_old"> · 超出時間範圍 {{ t.hidden_old }}</span><span v-if="t.hidden_seen"> · 已看過 {{ t.hidden_seen }}</span><span v-if="t.hidden_art"> · 動漫／cosplay {{ t.hidden_art }}</span><span v-if="t.hidden_nsfw || t.hidden_minor_hint"> · 已排除：裸露 {{ t.hidden_nsfw }}、未成年線索 {{ t.hidden_minor_hint }}</span><span v-if="t.brave_cost_usd_est"> · Brave 估計 ${{ t.brave_cost_usd_est }}</span></div>
       <div class="pe">
         <span v-for="(s, k) in res.per_engine" :key="k" class="pill" :class="s.status">{{ s.name || k }}：{{ statusText(s) }}</span>
       </div>
@@ -160,6 +167,9 @@ const target = ref(200)
 const maxCalls = ref(Number(localStorage.getItem('wp-ms-max') || 20))
 const minEdge = ref(0)
 const recentYears = ref(5)
+const seedInput = ref('')
+const excludeSeen = ref(localStorage.getItem('wp-ms-seen') !== '0')
+watch(excludeSeen, (v) => localStorage.setItem('wp-ms-seen', v ? '1' : '0'))
 const busy = ref(false)
 const elapsed = ref(0)
 const testing = ref(false)
@@ -228,7 +238,11 @@ async function load() {
   if (!pick.value.length) setMode(mode.value)
 }
 // 近期優先：存到雲端，所有搜尋（含來源自動更新）共用
-async function savePrefs() { await searchEngine('search_prefs_save', { recent_years: recentYears.value }); app.toast(recentYears.value ? `只找最近 ${recentYears.value} 年的照片` : '不限年份') }
+async function clearSeen() {
+  if (!confirm('清除「看過的照片」紀錄？之後搜尋可能再出現看過的照片。')) return
+  const r = await searchEngine('clear_seen'); app.toast(`已清除 ${r.cleared} 筆看過紀錄`)
+}
+async function savePrefs() { await searchEngine('search_prefs_save', { recent_years: recentYears.value }); app.toast(recentYears.value ? `從最近 1 年開始，最多往回 ${recentYears.value} 年` : '從最近 1 年開始，不夠時不限年份') }
 async function setCfg(p: any) { const r = await searchEngine('brave_config', p); st.value = r.usage; app.toast('已更新'); load() }
 async function toggle(e: any) { await searchEngine('engine_toggle', { key: e.key, enabled: !e.enabled }); await load(); setMode(mode.value) }
 async function test(k: 'brave' | 'flickr') {
@@ -246,7 +260,8 @@ async function search() {
   tick = window.setInterval(() => elapsed.value++, 1000)
   try {
     res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
-      min_edge: minEdge.value, engines: pick.value, q: theme.value === 'custom' ? custom.value : '' })
+      min_edge: minEdge.value, engines: pick.value, q: theme.value === 'custom' ? custom.value : '', seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
+    seedInput.value = ''
     if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
   } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
 }
@@ -264,7 +279,8 @@ summary { cursor: pointer; }
 .grid > div { border: 1px solid var(--line, #333); border-radius: 10px; padding: 8px 10px; display: grid; }
 .grid b { font-size: 20px; color: var(--gold, #d4b46a); } .grid span { font-size: 12px; color: #999; }
 .caps, .filters { gap: 8px; flex-wrap: wrap; align-items: center; }
-.num { width: 76px; }
+.num { width: 76px; } .seed { width: 120px; font-family: monospace; }
+.link { background: none; border: 0; color: var(--gold, #d4b46a); padding: 0 4px; text-decoration: underline; }
 .input.small { padding: 6px 8px; font-size: 13px; }
 .chips { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; }
 .chip { white-space: nowrap; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line, #333); background: transparent; color: inherit; }

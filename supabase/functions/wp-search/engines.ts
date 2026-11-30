@@ -2,7 +2,7 @@
 // 只使用各平台官方 API；不抓取搜尋引擎結果網頁（Google、Bing、IG 等禁止程式抓取）
 import { db } from "./db.ts";
 import { FetchError, safeFetch } from "./net.ts";
-import { dictionary, SENSITIVE, themesOf } from "./text.ts";
+import { ART, dictionary, SENSITIVE, themesOf } from "./text.ts";
 
 async function commonsApi(params: Record<string, string>) {
   const r = await safeFetch("https://commons.wikimedia.org/w/api.php", { params: { ...params, format: "json", formatversion: "2", maxlag: "5" }, robots: false, minIntervalMs: 1000 });
@@ -43,11 +43,25 @@ export interface Hit {
   album_key?: string; album_title?: string; flickr_id?: string;
   grade: "A" | "B" | "C"; // A 站內完整展示、B 授權縮圖＋原站、C 僅資訊與連結（縮圖來自搜尋服務）
 }
-export interface EngineResult { hits: Hit[]; calls: number; exhausted: boolean; note?: string; old?: number }
+export interface EngineResult { hits: Hit[]; calls: number; exhausted: boolean; note?: string; old?: number; oldHits?: Hit[]; art?: number }
 
 // 近期優先：只收最近 N 年的照片（0＝不限）；日期不明的照片保留但排序較後
-export function cutoffYear(cfg: any) { const y = Number(cfg?.recent_years) || 0; return y > 0 ? new Date().getUTCFullYear() - y : 0; }
-const isOld = (d: string | undefined, cut: number) => cut > 0 && /^\d{4}/.test(d || "") && Number(String(d).slice(0, 4)) < cut;
+// 時間窗：cfg.min_date（YYYY-MM-DD，多引擎逐年擴大用）優先，否則依 recent_years 年數
+export function cutoffDate(cfg: any): string {
+  if (cfg?.min_date) return String(cfg.min_date);
+  const y = Number(cfg?.recent_years) || 0;
+  return y > 0 ? `${new Date().getUTCFullYear() - y}-01-01` : "";
+}
+export const isOldDate = (d: string | undefined, cut: string) => !!cut && /^\d{4}/.test(d || "") &&
+  (/^\d{4}-\d{2}-\d{2}/.test(d || "") ? String(d).slice(0, 10) < cut : Number(String(d).slice(0, 4)) < Number(cut.slice(0, 4)));
+const isArt = (h: Hit) => ART.test([h.title, h.description, (h.tags || []).join(" "), h.page_url].join(" | "));
+// 依時間窗與動漫排除規則分流：保留／舊照片（暫存以便擴大時間窗）／排除
+function split(hits: Hit[], cut: string) {
+  const art = hits.filter(isArt).length;
+  const real = hits.filter((h) => !isArt(h));
+  const oldHits = real.filter((h) => isOldDate(h.published_at, cut));
+  return { hits: real.filter((h) => !isOldDate(h.published_at, cut)), oldHits, old: oldHits.length, art };
+}
 // Openverse 沒有日期欄位：近期模式下排除博物館、圖書館、典藏機構等以舊照片為主的來源
 const GLAM = /museum|smithsonian|librar|europeana|nypl|rijks|metropolitan|brooklyn|cleveland|archive|digitalt|statens|thorvaldsen|science|nasa|biodiversity|phylopic|geograph|wellcome|getty|gallery/i;
 
@@ -58,7 +72,7 @@ const ext = (u: string) => (u.match(/\.(jpe?g|png|webp|gif|tiff?|avif)(?:$|\?)/i
 async function commons(q: string, page: number, cfg: any): Promise<EngineResult> {
   const per = 50;
   const j = await commonsApi({ action: "query", generator: "search", gsrsearch: `${q} filetype:bitmap${COMMONS_NEG}`, gsrnamespace: "6", gsrlimit: String(per),
-    gsroffset: String(page * per), prop: "imageinfo", iiprop: "url|size|sha1|extmetadata|mime", iiurlwidth: "400",
+    gsroffset: String((page + (Number(cfg.page_offset) || 0)) * per), prop: "imageinfo", iiprop: "url|size|sha1|extmetadata|mime", iiurlwidth: "400",
     iiextmetadatafilter: "LicenseShortName|Artist|DateTimeOriginal|Categories|ImageDescription" });
   const hits: Hit[] = [];
   for (const p of j.query?.pages || []) {
@@ -72,29 +86,29 @@ async function commons(q: string, page: number, cfg: any): Promise<EngineResult>
       description: v("ImageDescription").slice(0, 500), author: v("Artist").slice(0, 160), license: v("LicenseShortName"),
       tags: v("Categories").split("|").filter(Boolean).slice(0, 40), published_at: /^\d{4}/.test(d) ? d : "", fmt: ext(ii.url), sha1: ii.sha1 || "", grade: "A" });
   }
-  const cut = cutoffYear(cfg);
-  const kept = hits.filter((h) => !isOld(h.published_at, cut));
-  return { hits: kept, calls: 1, exhausted: !j.continue, old: hits.length - kept.length };
+  return { ...split(hits, cutoffDate(cfg)), calls: 1, exhausted: !j.continue };
 }
 
 async function openverse(q: string, page: number, cfg: any): Promise<EngineResult> {
-  if (page >= 12) return { hits: [], calls: 0, exhausted: true, note: "Openverse 匿名搜尋最多約 240 筆" };
+  const pg = page + (Number(cfg.page_offset) || 0);
+  if (pg >= 12) return { hits: [], calls: 0, exhausted: true, note: "Openverse 匿名搜尋最多約 240 筆" };
   const r = await safeFetch("https://api.openverse.org/v1/images/", { robots: false, minIntervalMs: 3100, retries: 1,
-    params: { q, page_size: "20", page: String(page + 1), mature: "false" }, headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {} });
+    params: { q, page_size: "20", page: String(pg + 1), mature: "false" }, headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {} });
   const j = r.json();
-  const cut = cutoffYear(cfg);
+  const cut = cutoffDate(cfg);
   const all = j.results || [];
   const res = cut ? all.filter((x: any) => !GLAM.test(`${x.source || ""} ${x.provider || ""}`)) : all;
   const hits: Hit[] = res.map((x: any) => ({ engine: "openverse", image_url: x.url, thumb_url: x.thumbnail || "", page_url: x.foreign_landing_url || "",
     width: x.width || undefined, height: x.height || undefined, title: x.title || "", author: x.creator || "", license: `CC ${String(x.license || "").toUpperCase()} ${x.license_version || ""}`.trim(),
     tags: (x.tags || []).map((t: any) => t.name).slice(0, 30), fmt: (x.filetype || ext(x.url || "")).toLowerCase(), grade: "A" as const }));
-  return { hits, calls: 1, exhausted: page + 1 >= (j.page_count || 0), old: all.length - res.length };
+  const sp = split(hits, cut);
+  return { hits: sp.hits, art: sp.art, calls: 1, exhausted: pg + 1 >= (j.page_count || 0), old: all.length - res.length };
 }
 
 async function internetArchive(q: string, page: number, cfg: any = {}): Promise<EngineResult> {
   const rows = 50;
-  const cut = cutoffYear(cfg);
-  const r = await safeFetch("https://archive.org/advancedsearch.php", { robots: false, params: { q: `(${q}) AND mediatype:image${cut ? ` AND date:[${cut}-01-01 TO 9999-12-31]` : ""}`, rows: String(rows), page: String(page + 1),
+  const cut = cutoffDate(cfg);
+  const r = await safeFetch("https://archive.org/advancedsearch.php", { robots: false, params: { q: `(${q}) AND mediatype:image${cut ? ` AND date:[${cut} TO ${cfg.max_date || "9999-12-31"}]` : ""}`, rows: String(rows), page: String(page + 1),
     output: "json", "fl[]": ["identifier", "title", "date", "creator", "licenseurl", "description", "subject"] } });
   const first = (v: any) => (Array.isArray(v) ? v[0] : v);
   const docs = r.json().response?.docs || [];
@@ -106,7 +120,8 @@ async function internetArchive(q: string, page: number, cfg: any = {}): Promise<
       author: String(first(d.creator) || "").slice(0, 120), license: lic, tags: [].concat(d.subject || []).map(String).slice(0, 20),
       published_at: String(first(d.date) || "").slice(0, 10), grade: open ? "B" : "C" } as Hit;
   });
-  return { hits, calls: 1, exhausted: docs.length < rows };
+  const sp = split(hits, "");
+  return { hits: sp.hits, art: sp.art, calls: 1, exhausted: docs.length < rows };
 }
 
 export const FLICKR_LIC: Record<string, string> = { "1": "CC BY-NC-SA", "2": "CC BY-NC", "3": "CC BY-NC-ND", "4": "CC BY", "5": "CC BY-SA", "6": "CC BY-ND",
@@ -130,11 +145,12 @@ export function flickrBest(p: any) {
   return { size, url: size ? p[`url_${size}`] : "", w, h, preview: prev ? p[`url_${prev}`] : "" };
 }
 async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> {
-  const params: Record<string, string> = { text: q, per_page: "100", page: String(page + 1), media: "photos", content_type: "1", safe_search: "1",
-    sort: "relevance", extras: FLICKR_EXTRAS };
+  const params: Record<string, string> = { text: `${q} -cosplay -anime -manga -comic`, per_page: "100", page: String(page + 1 + (Number(cfg.page_offset) || 0)), media: "photos",
+    content_type: "1", safe_search: "1", sort: cfg.sort || "relevance", extras: FLICKR_EXTRAS };
   if (cfg.cc_only) params.license = "1,2,3,4,5,6,7,8,9,10";
-  const cut = cutoffYear(cfg);
-  if (cut) params.min_taken_date = `${cut}-01-01`;
+  const cut = cutoffDate(cfg);
+  if (cut) params.min_taken_date = cut;
+  if (cfg.max_date) params.max_taken_date = cfg.max_date;
   const j = await flickrCall(cfg, "flickr.photos.search", params);
   const hits: Hit[] = (j.photos?.photo || []).map((p: any) => {
     const b = flickrBest(p);
@@ -145,8 +161,7 @@ async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> 
       license: lic || "All rights reserved", tags: String(p.tags || "").split(" ").filter(Boolean).slice(0, 30), published_at: String(p.datetaken || "").slice(0, 10),
       fmt: ext(b.url), grade: lic ? "A" : "B", album_key: `flickr:${p.owner}`, album_title: p.ownername ? `${p.ownername}（Flickr）` : "Flickr 攝影師", flickr_id: String(p.id) } as Hit;
   }).filter((h: Hit) => h.image_url);
-  const kept = hits.filter((h) => !isOld(h.published_at, cut));
-  return { hits: kept, calls: 1, exhausted: page + 1 >= (j.photos?.pages || 0), old: hits.length - kept.length };
+  return { ...split(hits, cut), calls: 1, exhausted: page + 1 + (Number(cfg.page_offset) || 0) >= (j.photos?.pages || 0) };
 }
 // 官方尺寸 API：取得攝影者允許的最大尺寸（搜尋結果沒有大圖時才呼叫）
 export async function flickrSizes(cfg: any, id: string) {
@@ -197,7 +212,7 @@ const THEME_TERMS: Record<string, Record<string, string[]>> = {
 // 可疑關鍵字（只用於統計；實際標記待審由資料庫觸發器處理）
 const NSFW_RE = /\b(nude|nudes|nudity|naked|topless|bottomless|erotic|erotica|porn|porno|pornographic|nsfw|xxx|hentai|fetish|bdsm|bondage|stripper|striptease|nudie|boobs|tits|voyeur|voyeurism|peeping|upskirt|downblouse|hidden ?cam(era)?|spycam|creepshot|leaked|onlyfans)\b|ヌード|全裸|半裸|盗撮|エロ|누드|노출사진|야동|몰카|偷拍|走光|裸體|裸照|裸露|色情|露點|เปลือย/i;
 const ARCHIVE_RE = /\b(gallica|engravings?|illustrations?|drawings?|paintings?|lithograph|postcards?|catalogue|artworks?|mannequins?|dress forms?)\b|National Library|Library of Congress|Bibliothèque/i;
-const COMMONS_NEG = " -nude -naked -topless -nudity -erotic -erotica -porn -painting -drawing -illustration -engraving -mannequin";
+const COMMONS_NEG = " -nude -naked -topless -nudity -erotic -erotica -porn -painting -drawing -illustration -engraving -mannequin -cosplay -anime -manga -comic";
 const PERSON_RE = /(\b(models?|actress|idols?|gravure|bikinis?|swimsuits?|swimwear|lingerie|cheerleaders?|race ?queens?|grid ?girls?|showgirls?|portraits?|wom[ae]n|girls?|pageant|runway|catwalk|photoshoot|cosplay(er)?|miss)\b)|モデル|アイドル|グラビア|水着|ビキニ|女優|レースクイーン|コスプレ|모델|화보|비키니|수영복|배우|치어리더|레이싱|模特|寫真|写真|女星|泳裝|比基尼|內衣|啦啦隊|นางแบบ|biqu[ií]ni|modelo/i;
 const PERSON_THEMES = new Set(["bikini", "swimsuit", "lingerie", "gravure", "cheerleader", "race_queen", "fashion", "fitness", "magazine", "studio", "kr_model"]);
 export { NSFW_RE };
@@ -263,7 +278,8 @@ export function imageKey(url: string) {
   return canonicalize(m ? `${m[1]}/${m[2]}` : url);
 }
 
-export async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; theme: string; query: string; adult_source: boolean }) {
+export async function storeHits(all: Hit[], ctx: { run_id: number; country: string; theme: string; query: string; adult_source: boolean }) {
+  const hits = all.filter((h) => !isArt(h));
   const d = await dictionary();
   const lic = await licenses();
   let nsfw = 0, archive = 0;

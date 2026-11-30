@@ -90,3 +90,6 @@ export function countryEnglish(d: any, c: string): string {
   if (!v) return "";
   return v.terms.find((t: string) => /^[a-z ]+$/i.test(t) && t.length > 3) || "";
 }
+
+// 排除動漫、漫畫、cosplay、插畫、公仔等非真人攝影作品（搜尋、來源、收錄共用）
+export const ART = /\b(anime|manga|cosplay\w*|doujin\w*|hentai|vtubers?|figurines?|nendoroid|cartoons?|comics?|illustrations?|fan ?art|chibi|otaku|animation|animated)\b|コスプレ|アニメ|漫画|マンガ|同人|イラスト|フィギュア|二次元|코스프레|애니|만화|동인|일러스트|動漫|動畫|漫畫|角色扮演|插畫|手辦|cos服|二次元/i;

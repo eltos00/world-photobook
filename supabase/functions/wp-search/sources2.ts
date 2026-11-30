@@ -3,7 +3,7 @@
 import { XMLParser } from "npm:fast-xml-parser@4.5.1";
 import { db } from "./db.ts";
 import { FetchError, safeFetch } from "./net.ts";
-import { dictionary, SENSITIVE, themesOf } from "./text.ts";
+import { ART, dictionary, SENSITIVE, themesOf } from "./text.ts";
 import { engineConfigs, imageKey, licenses, RUNNERS, storeHits } from "./engines.ts";
 import { BraveError, braveCall, parseResults } from "./brave.ts";
 
@@ -206,6 +206,7 @@ const PHOTO_RE = /寫真集|写真集|寫真|グラビア|水着|ビキニ|ラ�
 const relevant = (d: any, src: any, ...t: string[]) => {
   const kws: string[] = (src.keywords || []).map((k: string) => k.toLowerCase());
   let s = t.join(" ");
+  if (ART.test(s)) return false;
   for (const w of String(src.name || "").split(/[\s（）()・]+/).filter((x: string) => x.length >= 3)) s = s.split(w).join(" ");
   return themesOf(d, s).length > 0 || PHOTO_RE.test(s) || kws.some((k) => k && s.toLowerCase().includes(k));
 };
@@ -315,7 +316,7 @@ export async function layerBrave(src: any, d: any, maxCalls = 3) {
       calls++; raw += r.results.length;
       const p = parseResults(r.results, d, "", q);
       nsfw += p.nsfw; minor += p.minor;
-      for (const it of p.items) if (!items.has(it.image_url || it.page_url)) items.set(it.image_url || it.page_url, it);
+      for (const it of p.items) if (!ART.test(`${it.title} ${it.page_url}`) && !items.has(it.image_url || it.page_url)) items.set(it.image_url || it.page_url, it);
     } catch (e) {
       const be = e as BraveError;
       if (be.status) calls++;

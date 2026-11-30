@@ -4,7 +4,7 @@ import { FetchError } from "./net.ts";
 import { buildQueries, engineConfigs, engineSearch, searchPrefs } from "./engines.ts";
 import { repairAll, sourceDetect, sourceRun, sourcesStats, sourcesTick, sourceTestAll, layerBrave } from "./sources2.ts";
 import { dictionary } from "./text.ts";
-import { engineStats, flickrTest, MODES, multiSearch } from "./multi.ts";
+import { clearSeen, engineStats, flickrTest, MODES, multiSearch } from "./multi.ts";
 import { BraveError, braveSearch, braveTest, DEFAULT_TERMS, errors as braveErrors, REGIONS, THEME_LABEL, termsDict, usage } from "./brave.ts";
 
 const CORS = {
@@ -51,6 +51,7 @@ Deno.serve(async (req) => {
       case "engine_stats": return json({ engines: await engineStats(), prefs: await searchPrefs(), modes: Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.label])) });
       case "flickr_test": return json(await flickrTest());
       case "search_prefs": return json(await searchPrefs());
+      case "clear_seen": return json(await clearSeen());
       case "search_prefs_save": {
         const y = Math.max(0, Math.min(50, Number(b.recent_years) || 0));
         await db().from("wp_settings").upsert({ key: "search_prefs", value: { recent_years: y } });
