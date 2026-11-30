@@ -15,6 +15,7 @@
       </router-link>
     </nav>
     <InstallPrompt />
+    <div v-if="pwaState.needRefresh" class="update-bar"><span>有新版本可用</span><button class="btn primary small" @click="applyUpdate">更新</button><button class="btn ghost small" @click="pwaState.needRefresh = false">稍後</button></div>
     <transition-group name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </transition-group>
@@ -30,11 +31,24 @@
           <button class="btn primary" style="width:100%" :disabled="busy">{{ busy ? '處理中…' : '儲存新密碼並登入' }}</button>
         </template>
         <template v-else-if="!authState.email && mode === 'forgot'">
-          <p class="muted">輸入註冊時的電子郵件，我們會寄出重設密碼的連結。</p>
+          <p class="muted">輸入註冊時的電子郵件，我們會寄出重設密碼的驗證碼。</p>
           <input v-model="email" class="input" type="email" autocomplete="email" placeholder="電子郵件" required />
           <p v-if="loginErr" class="err">{{ loginErr }}</p>
           <p v-if="info" class="ok">{{ info }}</p>
           <button class="btn primary" style="width:100%" :disabled="busy || cooldown > 0">{{ busy ? '寄送中…' : cooldown > 0 ? `請稍候 ${cooldown} 秒再寄` : '寄送重設密碼信' }}</button>
+          <button type="button" class="btn ghost small" @click="toVerify">我已經收到驗證碼</button>
+          <button type="button" class="btn ghost small" @click="switchMode('login')">返回登入</button>
+        </template>
+        <template v-else-if="!authState.email && mode === 'verify'">
+          <p class="muted">請輸入信中的 6 位數驗證碼，並設定新密碼。</p>
+          <input v-model="email" class="input" type="email" autocomplete="email" placeholder="電子郵件" required />
+          <input v-model="otp" class="input otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="6 位數驗證碼" required />
+          <input v-model="pw" class="input" type="password" autocomplete="new-password" placeholder="新密碼（至少 8 字元）" required minlength="8" />
+          <input v-model="pw2" class="input" type="password" autocomplete="new-password" placeholder="再輸入一次新密碼" required minlength="8" />
+          <p v-if="loginErr" class="err">{{ loginErr }}</p>
+          <p v-if="info" class="ok">{{ info }}</p>
+          <button class="btn primary" style="width:100%" :disabled="busy">{{ busy ? '處理中…' : '重設密碼並登入' }}</button>
+          <button type="button" class="btn ghost small" :disabled="busy || cooldown > 0" @click="resend">{{ cooldown > 0 ? `${cooldown} 秒後可重新寄送` : '重新寄送驗證碼' }}</button>
           <button type="button" class="btn ghost small" @click="switchMode('login')">返回登入</button>
         </template>
         <template v-else-if="!authState.email">
@@ -81,6 +95,7 @@ import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
 import InstallPrompt from './components/InstallPrompt.vue'
+import { applyUpdate, pwaState } from './pwa'
 import { useApp } from './stores/app'
 import { authState, get, refreshAuth } from './api'
 import { sb } from './sb'
@@ -102,7 +117,8 @@ const keyFor = (r: RouteLocationNormalizedLoaded) => (r.name === 'browse' || r.n
 const pw = ref('')
 const pw2 = ref('')
 const email = ref('')
-const mode = ref<'login' | 'signup' | 'forgot'>('login')
+const mode = ref<'login' | 'signup' | 'forgot' | 'verify'>('login')
+const otp = ref('')
 const loginErr = ref('')
 const info = ref('')
 const busy = ref(false)
@@ -110,22 +126,40 @@ const recovering = ref(false)
 const cooldown = ref(0)
 const dupEmail = ref('')
 function dupGo(m: 'login' | 'forgot') { dupEmail.value = ''; switchMode(m); pw.value = '' }
-function switchMode(m: 'login' | 'signup' | 'forgot') { mode.value = m; loginErr.value = ''; info.value = '' }
+function switchMode(m: 'login' | 'signup' | 'forgot' | 'verify') { mode.value = m; loginErr.value = ''; info.value = '' }
 function authMessage(m: string) {
   if (/Invalid login/i.test(m)) return '電子郵件或密碼錯誤'
   if (/not confirmed/i.test(m)) return '電子郵件尚未確認，請先到信箱點選確認連結'
   if (/rate limit|too many|security purposes/i.test(m)) return '寄信次數太頻繁，請過一段時間再試'
   if (/should be different/i.test(m)) return '新密碼不能與舊密碼相同'
   if (/weak|at least/i.test(m)) return '密碼強度不足，請改用更長或更複雜的密碼'
-  if (/expired|invalid/i.test(m)) return '連結已失效，請重新寄送重設密碼信'
+  if (/expired|invalid/i.test(m)) return '驗證碼或連結錯誤或已過期，請重新寄送'
   return m
 }
 async function sendReset() {
   const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: window.location.origin + window.location.pathname })
   if (error) throw error
-  info.value = '若此信箱已註冊，重設密碼信已寄出。請到信箱（含垃圾郵件）點選連結，會回到這裡設定新密碼。'
   cooldown.value = 60
   const t = setInterval(() => { if (--cooldown.value <= 0) clearInterval(t) }, 1000)
+  mode.value = 'verify'; pw.value = ''; pw2.value = ''; otp.value = ''
+  info.value = '已寄出重設密碼信（可能在垃圾郵件）。請輸入信中的 6 位數驗證碼；信中若是連結，直接點連結也可以。'
+}
+function toVerify() { loginErr.value = ''; info.value = ''; pw.value = ''; pw2.value = ''; mode.value = 'verify' }
+async function resend() {
+  loginErr.value = ''; info.value = ''; busy.value = true
+  try { await sendReset() } catch (e: any) { loginErr.value = authMessage(e.message) } finally { busy.value = false }
+}
+async function verifyAndReset() {
+  if (pw.value !== pw2.value) { loginErr.value = '兩次輸入的密碼不一致'; return }
+  const token = otp.value.replace(/\D/g, '')
+  if (token.length < 6) { loginErr.value = '請輸入完整的驗證碼'; return }
+  const { error } = await sb.auth.verifyOtp({ email: email.value.trim(), token, type: 'recovery' })
+  if (error) throw error
+  const { error: e2 } = await sb.auth.updateUser({ password: pw.value })
+  if (e2) throw e2
+  pw.value = ''; pw2.value = ''; otp.value = ''; info.value = ''
+  app.toast('已重設密碼並登入')
+  if (await refreshAuth()) await boot()
 }
 async function setNewPassword() {
   loginErr.value = ''
@@ -155,6 +189,7 @@ async function submit() {
   loginErr.value = ''; info.value = ''; busy.value = true
   try {
     if (mode.value === 'forgot') { await sendReset(); return }
+    if (mode.value === 'verify') { await verifyAndReset(); return }
     if (mode.value === 'login') {
       const { error } = await sb.auth.signInWithPassword({ email: email.value, password: pw.value })
       if (error) throw error
@@ -212,6 +247,8 @@ onMounted(async () => {
 .login-card { width: min(380px, 100%); display: grid; gap: 14px; justify-items: center; text-align: center; padding: 34px 28px; }
 .login-card h1 { margin: 0; letter-spacing: .2em; font-weight: 500; }
 .login-card p { margin: 0; }
+.login-card .otp { text-align: center; letter-spacing: .4em; font-size: 20px; }
+.update-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 320; display: flex; gap: 8px; align-items: center; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--panel, #17161a); border: 1px solid var(--line, #333); box-shadow: 0 8px 24px rgba(0,0,0,.4); white-space: nowrap; }
 .dup-mask { position: fixed; inset: 0; z-index: 260; background: rgba(0,0,0,.65); display: grid; place-items: center; padding: 20px; }
 .dup-card { width: min(340px, 100%); display: grid; gap: 12px; justify-items: center; text-align: center; padding: 26px 22px; }
 .dup-card h2 { margin: 0; font-weight: 500; font-size: 20px; }
