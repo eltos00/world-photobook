@@ -60,7 +60,27 @@
       </div>
     </section>
 
+    <!-- 搜尋紀錄：每次搜尋的結果都存在這支裝置，重新打開不必再搜尋、不消耗額度 -->
+    <div v-if="sameHit && !busy" class="notice small hist-hint">
+      已有「{{ sameHit.label }}」的搜尋紀錄（{{ fmtTime(sameHit.at) }}・{{ sameHit.count }} 張），
+      <button class="link gold" @click="openHistory(sameHit.id)">直接打開，不消耗額度</button>
+    </div>
+    <details v-if="searchLog.length" class="panel hist" :open="histOpen" @toggle="histOpen = ($event.target as HTMLDetailsElement).open">
+      <summary class="serif">搜尋紀錄（{{ searchLog.length }}）<span class="muted tiny">　點一下直接看結果，不重新搜尋</span></summary>
+      <div class="hist-list">
+        <div v-for="h in searchLog" :key="h.id" class="hist-row" :class="{ on: h.id === historyId }">
+          <button class="hist-open" @click="openHistory(h.id)">
+            <img v-if="h.cover" :src="h.cover" alt="" loading="lazy" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
+            <span class="hist-txt"><b>{{ h.label }}</b><span class="muted tiny">{{ fmtTime(h.at) }}・{{ h.count }} 張・{{ h.mode }}・當時用 {{ h.apiCalls }} 次 API</span></span>
+          </button>
+          <button class="x" :aria-label="'刪除 ' + h.label" @click="removeHistory(h.id)">✕</button>
+        </div>
+      </div>
+      <button class="btn small" @click="clearSearchLog">清除全部紀錄</button>
+    </details>
+
     <div v-if="err" class="notice warn small">{{ err }}</div>
+    <div v-if="historyId && res" class="notice small">這是 {{ fmtTime(historyAt) }} 的搜尋紀錄，沒有重新搜尋、未消耗任何 API 額度。<button class="link gold" @click="historyId = 0; search()">重新搜尋最新結果</button></div>
     <div v-if="res" class="panel small stat">
       <div>搜尋碼 <b class="gold">{{ res.seed }}</b> <button class="link tiny" @click="seedInput = res.seed">重用</button> · 時間範圍：最近 {{ t.years_used || '不限' }}{{ t.years_used ? ' 年' : '' }}</div>
       <div>{{ res.mode_label }}：API 請求 <b>{{ t.api_calls }}</b>/{{ t.max_calls }} 次 · 候選 {{ t.candidates }} · 去重後 {{ t.deduped }} · 顯示 <b>{{ t.shown }}</b> 張 · 耗時 {{ (t.elapsed_ms / 1000).toFixed(1) }} 秒</div>
@@ -196,6 +216,7 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { hasSr } from '../srstore'
+import { saveSearch, listSearches, getSearch, deleteSearch, clearSearches, type HistoryMeta } from '../searchHistory'
 import { freeCall, searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
@@ -359,6 +380,25 @@ async function test(k: 'brave') {
   } catch (e: any) { testMsg.value = '測試失敗：' + e.message } finally { testing.value = false; load() }
 }
 let tick = 0
+// ── 搜尋紀錄 ──
+const searchLog = ref<HistoryMeta[]>([])
+const historyId = ref(0)
+const historyAt = ref(0)
+const histOpen = ref(false)
+const currentLabel = () => (finalQ.value || themes.value[theme.value] || theme.value || '').trim()
+const fmtTime = (t: number) => new Date(t).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+// 輸入的關鍵字已經搜尋過：提示直接打開舊結果
+const sameHit = computed(() => { const l = currentLabel(); return l && !historyId.value ? searchLog.value.find((h) => h.label === l) || null : null })
+async function refreshHistory() { searchLog.value = await listSearches() }
+async function openHistory(id: number) {
+  const h = await getSearch(id)
+  if (!h) { app.toast('找不到這筆紀錄'); await refreshHistory(); return }
+  res.value = h.res; err.value = ''; group.value = ''; historyId.value = id; historyAt.value = h.at; histOpen.value = false
+  nextTick(() => document.querySelector('.stat')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+}
+async function removeHistory(id: number) { await deleteSearch(id); if (historyId.value === id) historyId.value = 0; await refreshHistory() }
+async function clearSearchLog() { if (!confirm('清除全部搜尋紀錄？（只刪除這支裝置上的紀錄）')) return; await clearSearches(); historyId.value = 0; await refreshHistory() }
+refreshHistory()
 const googleReady = computed(() => !!engineList.value.find((e: any) => e.key === 'google_images' && e.ready && e.enabled))
 async function search(only?: unknown) {
   const onlyGoogle = Array.isArray(only) && only.length > 0
@@ -381,6 +421,11 @@ async function search(only?: unknown) {
       min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
     }
     seedInput.value = ''
+    historyId.value = 0
+    if (res.value.items.length) {
+      await saveSearch({ label: currentLabel(), mode: onlyGoogle ? 'Google 圖片' : MODES[mode.value] || mode.value, engines: onlyGoogle ? (only as string[]) : [...pick.value], res: res.value })
+      await refreshHistory()
+    }
     if (!res.value.items.length) {
       // 說清楚原因：額度用完、引擎停用、或來源本身沒有結果
       const why = Object.values(res.value.per_engine || {}).filter((x: any) => x?.status === 'failed' && x.note).map((x: any) => `${x.name}：${x.note}`)
@@ -554,4 +599,14 @@ summary { cursor: pointer; }
 .switch span::before { content: ''; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #ddd; border-radius: 50%; transition: .2s; }
 .switch input:checked + span { background: var(--gold, #d4b46a); } .switch input:checked + span::before { transform: translateX(16px); }
 .badge.ok { position: static; color: #9be59b; } .badge.warn { position: static; color: #e5a59b; }
+.hist summary { cursor: pointer; padding: 4px 0; font-size: 16px; }
+.hist-list { display: grid; gap: 6px; margin: 8px 0; max-height: 360px; overflow-y: auto; }
+.hist-row { display: flex; align-items: center; gap: 6px; border: 1px solid rgba(212, 175, 55, .18); border-radius: 10px; padding: 4px; }
+.hist-row.on { border-color: #e9c46a; }
+.hist-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: none; border: 0; color: inherit; text-align: left; padding: 0; }
+.hist-open img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; flex: none; background: #1a1a1d; }
+.hist-txt { display: grid; min-width: 0; }
+.hist-txt b, .hist-txt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-row .x { background: none; border: 0; color: #999; font-size: 15px; padding: 6px 8px; }
+.hist-hint .link { margin-left: 4px; }
 </style>

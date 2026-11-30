@@ -31,7 +31,7 @@ export default defineConfig({
         navigateFallback: 'index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // 本機 AI 的大型執行檔不預先快取（只有使用 AI 時才下載）
-        globIgnores: ['**/ai.worker*.js', '**/sr.worker*.js', '**/vision.worker*.js', '**/*.wasm', '**/ort*.mjs', 'mp/**', 'models/**'],
+        globIgnores: ['**/ai.worker*.js', '**/sr.worker*.js', '**/vision.worker*.js', '**/caption.worker*.js', '**/body-outline.worker*.js', '**/*.wasm', '**/ort*.mjs', 'mp/**', 'models/**'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           { urlPattern: /^https:\/\/upload\.wikimedia\.org\/.*\/\d+px-/, handler: 'CacheFirst', options: { cacheName: 'wp-thumbs', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [0, 200] } } }

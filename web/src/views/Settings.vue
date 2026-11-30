@@ -94,6 +94,21 @@
       <label class="check"><input type="checkbox" :checked="personaOn" @change="setPersona(($event.target as HTMLInputElement).checked)" />在照片檢視器顯示「人物資訊」面板（預設收合）</label>
       <p class="muted small">姓名、年齡、身高、三圍只取自原始網頁文字或你自己輸入的資料；服裝、攝影風格、姿勢、構圖與畫質由本機 AI 在你的裝置上分析（MediaPipe Pose ＋ MobileNetV2，首次使用約下載 35 MB，不消耗任何搜尋 API 額度）。不做人臉辨識、不以外貌推測年齡、國籍或身形尺寸。</p>
       <button class="btn small" @click="clearPersona">清除本機分析紀錄</button>
+      <h3 class="serif" style="margin:14px 0 6px;font-size:16px">圖片內容理解模型</h3>
+      <label class="field">選擇模型
+        <select class="input" :value="capState.model" @change="setVisionModel(($event.target as HTMLSelectElement).value)">
+          <option v-for="m in VISION_MODELS" :key="m.id" :value="m.id">{{ m.name }}（{{ m.size }}）</option>
+        </select>
+      </label>
+      <p class="muted small">{{ VISION_MODELS.find((m) => m.id === capState.model)?.note }}</p>
+      <template v-if="capState.model">
+        <label class="check"><input type="checkbox" :checked="capState.auto" @change="setAutoCaption(($event.target as HTMLInputElement).checked)" />打開人物資訊面板時自動描述照片（較耗電；關閉時改按「描述這張照片」）</label>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
+          <button class="btn small primary" :disabled="capState.status === 'loading'" @click="loadVision().catch(() => {})">{{ capState.status === 'ready' ? '已載入' : capState.status === 'loading' ? `下載／載入中 ${capProgress()}%` : '下載並載入模型' }}</button>
+          <button class="btn small" @click="delVision">刪除已下載的模型</button>
+        </div>
+        <p class="muted small">裝置：{{ capState.device ? (capState.device === 'webgpu' ? `WebGPU${capState.f16 ? '（支援 f16，使用 q4f16 約 645 MB）' : '（不支援 f16，使用 q4 約 715 MB）'}` : 'WASM（無 WebGPU，速度很慢，不建議）') : '載入時自動偵測' }}<template v-if="capState.error">｜錯誤：{{ capState.error }}</template></p>
+      </template>
     </section>
 
     <section class="panel">
@@ -152,9 +167,11 @@ import { api, get, post, put, searchEngine } from '../api'
 import { sb } from '../sb'
 import { useApp } from '../stores/app'
 import { personaEnabled, setPersonaEnabled } from '../persona'
+import { VISION_MODELS, capState, capProgress, loadVision, setVisionModel, setAutoCaption, deleteVisionModel } from '../caption'
 const app = useApp()
 const personaOn = ref(personaEnabled())
 function setPersona(on: boolean) { setPersonaEnabled(on); personaOn.value = on; app.toast(on ? '已啟用（重新打開照片後生效）' : '已停用') }
+async function delVision() { if (!confirm('刪除已下載的 Qwen3.5-0.8B 模型檔？之後使用需重新下載。')) return; await deleteVisionModel(); app.toast('已刪除') }
 function clearPersona() { try { localStorage.removeItem('wp-persona-vision') } catch { /* 略過 */ } app.toast('已清除本機 AI 分析紀錄（你輸入的人物資料保留）') }
 const s = reactive<any>({})
 const themes = [
