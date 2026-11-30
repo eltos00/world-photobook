@@ -6,12 +6,14 @@ const pipes = new Map<string, any>()
 const post = (m: any) => (self as any).postMessage(m)
 
 const MODELS: Record<string, { id: string; scale: number; tile: number }> = {
-  x2: { id: 'Xenova/swin2SR-lightweight-x2-64', scale: 2, tile: 192 },
-  x4: { id: 'Xenova/swin2SR-compressed-sr-x4-48', scale: 4, tile: 96 },
+  // 每塊輸入大小 = 模型匯出時的 image_size（64／48），模型內部的記憶體規劃才會對得上
+  x2: { id: 'Xenova/swin2SR-lightweight-x2-64', scale: 2, tile: 48 },
+  x4: { id: 'Xenova/swin2SR-compressed-sr-x4-48', scale: 4, tile: 32 },
 }
+const OVERLAP = 8
 
-async function getPipe(key: string, device: string, f16: boolean) {
-  const k = `${key}|${device}`
+async function getPipe(key: string, device: string, f16: boolean, safe = false) {
+  const k = `${key}|${device}|${safe}`
   if (pipes.has(k)) return pipes.get(k)
   if (!lib) {
     lib = await import(/* @vite-ignore */ LIB)
@@ -20,9 +22,11 @@ async function getPipe(key: string, device: string, f16: boolean) {
   }
   const m = MODELS[key]
   // WebGPU：支援 fp16 就用 fp16（較小較快），否則 fp32；WASM：x2 用 fp32（8 MB）、x4 用 8-bit 量化（約 22 MB）
-  const dtype = device === 'webgpu' ? (f16 ? 'fp16' : 'fp32') : key === 'x2' ? 'fp32' : 'q8'
+  const dtype = safe ? 'fp32' : device === 'webgpu' ? (f16 ? 'fp16' : 'fp32') : key === 'x2' ? 'fp32' : 'q8'
   const p = await lib.pipeline('image-to-image', m.id, {
     device, dtype,
+    // 安全模式：關閉記憶體重複使用與圖形最佳化（較慢但最穩定）
+    session_options: safe ? { enableMemPattern: false, enableCpuMemArena: false, graphOptimizationLevel: 'disabled' } : { enableMemPattern: false },
     progress_callback: (e: any) => { if (e.status === 'progress') post({ type: 'download', loaded: e.loaded || 0, total: e.total || 0, file: e.file || '' }) },
   })
   pipes.set(k, p)
@@ -34,11 +38,12 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     const m = MODELS[key]
     post({ type: 'stage', id, text: '載入 AI 模型…' })
-    const pipe = await getPipe(key, device, f16)
+    let pipe = await getPipe(key, device, f16)
+    let safe = false
     const bmp = await createImageBitmap(blob)
     const W = bmp.width, H = bmp.height, S = m.scale
     // 每塊輸入都固定為 P×P（AI 引擎會重複使用記憶體，尺寸不一致會失敗）；P 為 8 的倍數，符合模型視窗大小
-    const T = m.tile, O = 12, P = T + 2 * O
+    const T = m.tile, O = OVERLAP, P = T + 2 * O
     const Wp = Math.max(W, P), Hp = Math.max(H, P)
     const src = new OffscreenCanvas(Wp, Hp)
     const sctx = src.getContext('2d', { willReadFrequently: true })!
@@ -62,7 +67,16 @@ self.onmessage = async (e: MessageEvent) => {
       const x0 = Math.min(Math.max(0, x - O), Wp - P), y0 = Math.min(Math.max(0, y - O), Hp - P)
       const d = sctx.getImageData(x0, y0, P, P)
       const img = new lib.RawImage(new Uint8ClampedArray(d.data), P, P, 4).rgb()
-      const r = await pipe(img)
+      let r
+      try { r = await pipe(img) }
+      catch (err) {
+        if (safe) throw err
+        // 第一次失敗：改用 CPU（WASM）fp32 安全模式重試，之後全部用這個模式
+        safe = true
+        post({ type: 'stage', id, text: '改用相容模式重新處理…' })
+        pipe = await getPipe(key, 'wasm', false, true)
+        r = await pipe(img)
+      }
       const res = Array.isArray(r) ? r[0] : r
       const rgba = res.rgba ? res.rgba() : res
       tctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.data), rgba.width, rgba.height), 0, 0)
