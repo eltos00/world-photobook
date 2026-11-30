@@ -47,6 +47,18 @@ export async function searchEngine(action: string, body: any = {}) {
   return data
 }
 
+// V3.0 AI 探索代理人（wp-agent）：統一工具調度介面
+export async function agentCall(action: string, body: any = {}) {
+  const { data, error } = await sb.functions.invoke('wp-agent', { body: { action, ...body } })
+  if (error) {
+    let msg = error.message
+    try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
+    throw new ApiError(400, msg)
+  }
+  if (data?.error && action !== 'tool') throw new ApiError(400, data.error)
+  return data
+}
+
 const ADAPTERS = [
   { key: 'wikimedia_commons', name: 'Wikimedia Commons', kind: 'api', description: '自由授權（CC／公有領域）攝影作品，以分類作為相簿，可完整站內瀏覽。', legal_notes: '官方公開 API；逐張標示作者與授權。', default_display_allowed: true, default_base_url: 'https://commons.wikimedia.org/w/api.php', config_fields: [{ key: 'categories', label: '指定分類（每行一個）', type: 'textarea' }, { key: 'min_files', label: '分類最少檔案數', type: 'number', placeholder: '4' }] },
   { key: 'internet_archive', name: 'Internet Archive（圖片館藏）', kind: 'api', description: 'archive.org 公開圖片館藏；具 CC／公有領域授權者可站內瀏覽。', legal_notes: '官方公開 API。', default_display_allowed: true, default_base_url: 'https://archive.org/advancedsearch.php', config_fields: [] },

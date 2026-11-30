@@ -4,6 +4,7 @@
     <h1 class="page-title">本機 AI 助手</h1>
     <p class="page-sub">免費開源模型，直接在你的手機或電腦瀏覽器內執行：不需要 API 金鑰、不收費，文字也不會送到任何 AI 伺服器。第一次使用需下載模型（建議連 Wi-Fi），之後從裝置快取載入。</p>
 
+    <router-link to="/agent" class="btn primary" style="margin-bottom:14px">開啟 AI 全球寫真探索助手 →</router-link>
     <section class="panel st">
       <div class="row">
         <span class="badge" :class="aiState.webgpu ? 'ok' : 'warn'">{{ aiState.webgpu === null ? '偵測中…' : aiState.webgpu ? '支援 WebGPU（較快）' : '不支援 WebGPU，改用 CPU（較慢）' }}</span>

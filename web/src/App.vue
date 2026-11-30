@@ -106,6 +106,7 @@ const route = useRoute()
 const tabs = [
   { to: '/', icon: 'home', label: '首頁' },
   { to: '/photos', icon: 'masonry', label: '照片' },
+  { to: '/agent', icon: 'sparkle', label: 'AI 探索' },
   { to: '/search', icon: 'search', label: '搜尋' },
   { to: '/favorites', icon: 'heart', label: '收藏' },
   { to: '/settings', icon: 'settings', label: '設定' },

@@ -28,7 +28,8 @@
         </select>
       </div>
       <nav class="links hide-mobile">
-        <router-link to="/discovery" class="btn small primary" title="全球探索"><Icon name="globe" :size="16" />全球探索</router-link>
+        <router-link to="/agent" class="btn small primary" title="AI 探索助手"><Icon name="sparkle" :size="16" />AI 探索</router-link>
+        <router-link to="/discovery" class="btn small" title="全球探索"><Icon name="globe" :size="16" />全球探索</router-link>
         <router-link to="/photos" class="icon-btn" title="攝影作品瀑布流"><Icon name="masonry" /></router-link>
         <router-link to="/explore" class="icon-btn" title="隨機探索"><Icon name="compass" /></router-link>
         <router-link to="/favorites" class="icon-btn" title="收藏"><Icon name="heart" /></router-link>
