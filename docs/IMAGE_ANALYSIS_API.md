@@ -22,7 +22,7 @@ interface AnalysisInput {
 
 interface Calibration { consent: true; adultConfirmed: true; heightCm: number; underBustCm?: number; views?: ('front'|'side'|'back')[] }
 
-interface AnalysisResult { module: string; version: string; ok: boolean; error?: string; ms: number; fields: Record<string, Measured> }
+interface AnalysisResult { module: string; version: string; ok: boolean; error?: string; ms: number; fields: Record<string, Measured>; outline?: Blob }
 
 interface Measured<T = string | number> {
   value: T | null; unit?: string
@@ -35,7 +35,7 @@ interface Measured<T = string | number> {
 ```
 
 登錄：在 `web/src/image-analysis/index.ts` 呼叫 `register(module)`。
-執行：`runAll(input, signal, onResult)` 依序執行所有 `accepts()` 為 true 的模組；成功結果以 `photoKey|moduleId` 存在 `localStorage['wp-ia-results']`，`version` 改變即失效。
+執行：`runAll(input, signal, onResult)` 依序執行所有 `accepts()` 為 true 的模組；可快取的搜尋模組成功結果以 `photoKey|moduleId` 存在 `localStorage['wp-ia-results']`，`version` 改變即失效。本人上傳的結果及任何輪廓圖由呼叫端保留在工作階段，略過快取讀寫。
 
 ## 2. 欄位對照表（`fields` 的 key）
 
@@ -63,8 +63,36 @@ interface Measured<T = string | number> {
 - 疑似未成年時面板會強制隱藏身形欄位（`persona.ts`）。
 - 結果只存在使用者裝置，不上傳、不寫入資料庫。
 
-上傳入口（own_upload 的 UI）目前**尚未實作**，屬於 Codex 範圍：建議在 `web/src/image-analysis/` 內新增獨立元件，
-再由 Opus 決定放在哪個頁面。
+### 本機輪廓與尺寸評估
+
+入口位於人物資訊面板內。上傳使用者本人的 JPEG、PNG 或 WebP，需確認成年與同意並填寫實測身高。上限為 20 MiB 與 4,000 萬像素，推論輸入長邊最多 512 像素。面板對標示疑似未成年的照片隱藏新模組。收合人物資訊面板或翻頁會取消任務並清除該次的照片、輪廓及圍度紀錄。
+
+- `body-outline` 只接受 `measurementAllowed()` 允許的輸入。單人姿勢與遮罩推論在獨立 Web Worker 上執行。Worker 僅允許同站 GET 且拒絕重新導向，SDK 遙測在送出前即被封鎖。開始下一次分析時重新建立 Worker，可藉由終止 Worker 中止模型載入與推論。模型載入及推論逾時上限 30 秒。
+- `outline` 為透明 PNG，輪廓取自人物機率遮罩。 `chestRatio`、`waistRatio`、`hipRatio` 為相對肩線的像素寬度百分比。掃描線依肩、髖關節定位，腰線與胸線採固定相對高度。遮擋、衣料、手臂、裁切、角度及模型漏偵都會影響輸出。訊號不足的欄位為 `null`。直接回傳的 `range` 表示遮罩閾值敏感度，僅描述該圖的量測穩定度。尚無人體實測誤差驗證。
+- 實測身高僅用於校準條件檢查。照片功能的輸出是輪廓與二維可見比例。獨立尺寸表單接收本人實測、經授權的公開實測、有方法與誤差的校準估算，空白圍度顯示未知。這些資料由使用者填寫，來源的授權與量測方式由使用者確認。分析模組沒有圖片上傳服務或網路資料擷取流程。
+- 日規參考沿用 `persona.ts` 的 `jpCup()`。AA 以 7.5 cm 為中心，A 以 10 cm 為中心，每 2.5 cm 一級，36.25 cm 起顯示「K 以上」。校準估算的胸圍與下胸圍誤差會合併到差值區間。跨級時顯示未知。品牌內衣與服裝獨立依明示區間比對，完整輸入區間必須落入對應尺碼。品牌內衣區間有不同尺碼重疊時不給單一尺碼。
+- 使用同站既有 `web/public/models/pose_landmarker_lite.task`（5,777,746 bytes，Apache-2.0），檔案 SHA-256 與 Google 官方文件所連結的 [LiteRT 模型卡](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite) 權重相符。沿用 @mediapipe/tasks-vision 1.2.3（Apache-2.0）、同站 module loader（336,662 bytes）與 WASM（14,665,738 bytes）。既有 ONNX Runtime Web 的 MobileNetV2 用途為分類，TensorFlow.js 在此會額外引入執行環境。姿勢模型的內建遮罩在此執行版本未能穩定回傳，另使用 [MediaPipe Selfie Segmenter Square](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square) 分割。新增 `selfie_segmenter.tflite`（249,537 bytes、Apache-2.0、SHA-256 `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`）及授權副本。新增 WASM 與套件皆為 0。兩個 Task 各自初始化 WASM，網路傳輸量取決於瀏覽器快取。
+- 模型與 WASM 不在現有 PWA 預先快取範圍內。資源是否能斷網重用視瀏覽器快取情況而定。首次完全離線、實機手機效能及跨瀏覽器相容性尚未驗證。
+
+#### 指定日本品牌尺寸表
+
+以品牌可授權使用的尺寸表資料自行整理 JSON，再於面板貼上並確認授權。以下只示範資料格式，數字為測試資料。每個區間為含端點的公分值。缺少品類時填空陣列，至少提供一個品類。品牌表可直接使用 `L70` 等 K 以上的尺碼。
+
+```json
+{
+  "brand": "測試用尺寸表",
+  "source": "https://example.invalid/size",
+  "bra": [{ "size": "L70", "under": [68, 72], "difference": [36.25, 38.75] }],
+  "clothing": [{ "size": "M", "bust": [104, 110], "waist": [68, 72], "hip": [89, 93] }]
+}
+```
+
+短測指令（`web/`）
+
+```sh
+./node_modules/.bin/esbuild scripts/test-body-size.ts --bundle --platform=node --format=esm --outfile=/tmp/wp-test-body-size.mjs --log-level=error
+node /tmp/wp-test-body-size.mjs
+```
 
 ## 4. 效能要求
 

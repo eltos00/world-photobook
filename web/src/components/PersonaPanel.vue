@@ -36,10 +36,11 @@
           <div class="note">模型：MediaPipe Pose Landmarker lite（姿勢）＋ MobileNetV2（服裝、場景）；在你的裝置上運算，不消耗任何搜尋 API 額度。<template v-if="vision?.ms"> 本張耗時 {{ (vision.ms / 1000).toFixed(1) }} 秒。</template></div>
           <button class="chip" :disabled="busy" @click="run(true)">重新分析</button>
         </details>
+        <BodySizePanel v-if="!persona.minor" :key="photoSession" />
         <!-- 擴充分析模組（web/src/image-analysis）預留區：有登錄模組時才顯示 -->
-        <details v-if="iaMods.length" class="pp-more">
-          <summary class="muted tiny">擴充分析模組（{{ iaMods.length }}）</summary>
-          <div v-for="m in iaMods" :key="m.id" class="note">
+        <details v-if="visibleIaMods.length" class="pp-more">
+          <summary class="muted tiny">擴充分析模組（{{ visibleIaMods.length }}）</summary>
+          <div v-for="m in visibleIaMods" :key="m.id" class="note">
             <b>{{ m.label }}</b> v{{ m.version }}：<template v-if="iaRes[m.id]">{{ iaRes[m.id].ok ? `完成（${(iaRes[m.id].ms / 1000).toFixed(1)} 秒）` : iaRes[m.id].error }}</template><template v-else>尚無結果</template>
           </div>
         </details>
@@ -69,6 +70,8 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { buildPersona, getUser, jpCup, JP_CUPS, setUser, SRC_LABEL, USER_KEYS, type Field, type UserData, type Vision, getVision, forgetVision, photoKey } from '../persona'
 import { analyze } from '../vision'
+import BodySizePanel from '../image-analysis/BodySizePanel.vue'
+import { bodyModuleId } from '../image-analysis/modules/body-outline'
 import { listModules, cached as iaCached, type AnalysisResult } from '../image-analysis'
 
 const props = defineProps<{ photo: any; src: string; loaded: boolean }>()
@@ -90,14 +93,16 @@ function toggle(v: boolean) { open.value = v; try { localStorage.setItem('wp-per
 const editing = ref(false)
 const vision = ref<Vision | null>(null)
 const busy = ref(false)
+const photoSession = ref(0)
+watch(() => props.photo, () => { photoSession.value++ })
 const rev = ref(0) // 使用者資料變更後重新組合欄位
 // 擴充模組結果：目前只讀取已保存的結果（模組的執行流程由 image-analysis 模組自行負責）
-const iaMods = listModules()
+const visibleIaMods = listModules().filter((module) => module.id !== bodyModuleId)
 const iaRes = computed<Record<string, AnalysisResult>>(() => {
   void rev.value
   const out: Record<string, AnalysisResult> = {}
   const k = photoKey(props.photo)
-  for (const m of iaMods) { const r = iaCached(k, m); if (r) out[m.id] = r }
+  for (const m of visibleIaMods) { const r = iaCached(k, m); if (r) out[m.id] = r }
   return out
 })
 const extra = computed(() => Object.assign({}, ...Object.values(iaRes.value).filter((r) => r.ok).map((r) => r.fields)))
