@@ -7,7 +7,12 @@ let updater: ((reload?: boolean) => Promise<void>) | null = null
 
 updater = registerSW({
   immediate: true,
-  onNeedRefresh() { pwaState.needRefresh = true },
+  // 剛打開網站（15 秒內、還沒開始輸入）發現新版就直接套用，避免手機一直停在舊版；之後才發現的新版改顯示提示條
+  onNeedRefresh() {
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')
+    if (performance.now() < 15000 && !typing) applyUpdate()
+    else pwaState.needRefresh = true
+  },
 })
 
 export function applyUpdate() {
