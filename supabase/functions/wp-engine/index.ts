@@ -9,7 +9,6 @@ import { entities } from "./wikidata.ts";
 import { ingestAlbum, upsertPerson } from "./ingest.ts";
 import { enrichPending, enrichPerson } from "./profile.ts";
 import { reclassifyAlbums, reclassifyPhotos } from "./reclass.ts";
-import { buildQueries, engineConfigs, engineSearch } from "./engines.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -220,10 +219,6 @@ async function action(name: string, b: any) {
       return await themePhotosFor(p);
     }
     case "person_add": return await personAdd(String(b.qid || ""));
-    case "engine_search": return await engineSearch(b, deadline);
-    case "engine_queries": return { queries: buildQueries(String(b.country || "global"), String(b.theme || "swimsuit"), String(b.depth || "deep")) };
-    case "engines_status": return { engines: (await engineConfigs()).map(({ cfg, ...e }: any) => ({ ...e, avg_long_edge: e.long_edge_n ? Math.round(e.long_edge_sum / e.long_edge_n) : null,
-      success_rate: e.calls_total ? Math.round((100 * e.calls_ok) / e.calls_total) : null })) };
     case "ai_test": case "ai_translate": case "ai_expand": return await aiAction(name, b);
     default: throw new Error(`未知的操作：${name}`);
   }

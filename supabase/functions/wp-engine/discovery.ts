@@ -2,7 +2,8 @@
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
 import * as A from "./adapters.ts";
-import { CATEGORY_OCC, DEFAULT_OCC, discoverPeople, entities, occupationQids } from "./wikidata.ts";
+import { ASIA, ASIA_EXTRA_OCC, CATEGORY_OCC, DEFAULT_OCC, discoverPeople, entities, occupationQids } from "./wikidata.ts";
+import { upsertPerson } from "./ingest.ts";
 import { bump, collectOne, sourceByAdapter, Stats } from "./sources.ts";
 import { harvestPhotos } from "./photos.ts";
 import { albumThemes } from "./ingest.ts";
@@ -36,7 +37,8 @@ async function peopleUnit(job: any, country: string, stats: Stats, deadline: num
   const commons = await sourceByAdapter("wikimedia_commons");
   if (!commons?.enabled) throw new FetchError("blocked", "Wikimedia Commons 來源已停用，無法進行人物探索");
   const occKeys = (job.categories || []).length ? [...new Set((job.categories as string[]).flatMap((c) => CATEGORY_OCC[c] || []))] : DEFAULT_OCC;
-  const { qids } = await occupationQids(occKeys.length ? occKeys : DEFAULT_OCC);
+  const base = occKeys.length ? occKeys : DEFAULT_OCC;
+  const { qids } = await occupationQids(ASIA.has(country) && !(job.categories || []).length ? [...base, ...ASIA_EXTRA_OCC] : base);
   const { data: crow } = await db().from("wp_discovery_countries").select("*").eq("country", country).single();
   const offsetKey = `p_${country}`;
   let offset = job.cursor?.offsets?.[offsetKey] ?? (job.mode === "random" ? Math.floor(Math.random() * 200) : crow?.people_offset || 0);
@@ -58,9 +60,22 @@ async function peopleUnit(job: any, country: string, stats: Stats, deadline: num
     const pc = ents[sp.qid];
     await db().from("wp_seen").upsert({ key: "wd:" + sp.qid, kind: "person" });
     if (!pc || pc.age_status !== "confirmed_adult") { bump(stats, "skipped_unverified"); continue; }
-    await setProgress(job, { current_source: `Wikimedia Commons：${sp.commons}` });
-    const album = await A.commonsCategoryAlbum(`Category:${sp.commons}`, 3);
-    if (!album) { bump(stats, "no_public_photos"); continue; }
+    await setProgress(job, { current_source: `Wikimedia Commons：${sp.commons || pc.name_en || sp.qid}` });
+    const album = sp.commons ? await A.commonsCategoryAlbum(`Category:${sp.commons}`, 3) : null;
+    if (!album) {
+      // 沒有 Commons 分類（或照片太少）：仍收錄人物，並以「描繪」標記補抓照片
+      const up = await upsertPerson(pc, `discovery:${job.id}`);
+      if (up.isNew) bump(stats, "people_new");
+      try {
+        const dep = await A.commonsDepicts(sp.qid, 30);
+        if (up.id && dep.length) {
+          const h = await harvestPhotos(dep, { person_id: up.id, confirmed: true, basis: "commons_depicts", source_id: commons.id, album_id: null,
+            country: pc.nationality || "", skip_events: [pc.name_en || "", pc.name_original || ""] });
+          bump(stats, "photos_new", h.added);
+        } else bump(stats, "no_public_photos");
+      } catch { bump(stats, "no_public_photos"); }
+      continue;
+    }
     album.person = pc;
     album.age_status = "confirmed_adult";
     bump(stats, "albums_found");

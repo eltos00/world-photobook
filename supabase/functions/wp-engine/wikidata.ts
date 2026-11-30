@@ -18,7 +18,7 @@ const ORIG_LANG: Record<string, string[]> = {
 const FIXED_OCC: Record<string, string> = { model: "Q4610556", fashion_model: "Q3357567" };
 const OCC_LABELS: Record<string, string> = {
   gravure_idol: "gravure idol", glamour_model: "glamour model", swimsuit_model: "swimsuit model", pinup_model: "pin-up model",
-  race_queen: "race queen", cheerleader: "cheerleader", beauty_pageant: "beauty pageant contestant", actress: "actor",
+  race_queen: "race queen", cheerleader: "cheerleader", beauty_pageant: "beauty pageant contestant", actress: "actor", singer: "singer", tv_presenter: "television presenter",
 };
 export const CATEGORY_OCC: Record<string, string[]> = {
   gravure: ["gravure_idol"], race_queen: ["race_queen"], cheerleader: ["cheerleader"], swimsuit: ["swimsuit_model", "model"],
@@ -26,6 +26,9 @@ export const CATEGORY_OCC: Record<string, string[]> = {
   magazine: ["model", "actress"], promo: ["actress"], mature: ["glamour_model"], beach: ["swimsuit_model", "model"],
 };
 export const DEFAULT_OCC = ["model", "fashion_model", "gravure_idol", "glamour_model", "swimsuit_model", "race_queen", "pinup_model"];
+// 亞洲許多女星在 Wikidata 只登記為演員、歌手或主持人（例如台灣），預設一併探索
+export const ASIA_EXTRA_OCC = ["actress", "singer", "tv_presenter"];
+export const ASIA = new Set(["jp", "kr", "tw", "hk", "cn", "th", "vn", "ph", "my", "sg", "id", "in"]);
 
 export async function occupationQids(keys: string[]): Promise<{ qids: string[]; resolved: Record<string, string> }> {
   const { data } = await db().from("wp_settings").select("value").eq("key", "wd_occupations").maybeSingle();
@@ -72,7 +75,10 @@ export async function discoverPeople(country: string, occQids: string[], opts: {
   const order = opts.order === "historical" ? "ASC(?birth)" : opts.order === "youngest" ? "DESC(?birth)" : "DESC(?sl)";
   const q = `SELECT DISTINCT ?p ?birth ?commons ?sl WHERE {
   VALUES ?occ { ${occQids.map((x) => "wd:" + x).join(" ")} }
-  ?p wdt:P106 ?occ ; wdt:P27 wd:${cq} ; wdt:P21 wd:Q6581072 ; wdt:P31 wd:Q5 ; wdt:P569 ?birth ; wdt:P373 ?commons .
+  ?p wdt:P106 ?occ ; wdt:P27 wd:${cq} ; wdt:P21 wd:Q6581072 ; wdt:P31 wd:Q5 ; wdt:P569 ?birth .
+  OPTIONAL { ?p wdt:P373 ?commons }
+  OPTIONAL { ?p wdt:P18 ?img }
+  FILTER(BOUND(?commons) || BOUND(?img))
   FILTER(?birth <= "${adultCutoff()}T00:00:00Z"^^xsd:dateTime)
   ?p wikibase:sitelinks ?sl .
 } ORDER BY ${order} LIMIT ${opts.limit} OFFSET ${opts.offset}`;
@@ -80,7 +86,7 @@ export async function discoverPeople(country: string, occQids: string[], opts: {
     params: { query: q, format: "json" }, headers: { Accept: "application/sparql-results+json" } });
   const rows = r.json().results?.bindings || [];
   const seen = new Set<string>();
-  return rows.map((b: any) => ({ qid: b.p.value.split("/").pop(), birth: b.birth.value.slice(0, 10), commons: b.commons.value, sitelinks: Number(b.sl?.value || 0) }))
+  return rows.map((b: any) => ({ qid: b.p.value.split("/").pop(), birth: b.birth.value.slice(0, 10), commons: b.commons?.value || "", sitelinks: Number(b.sl?.value || 0) }))
     .filter((x: SparqlPerson) => !seen.has(x.qid) && seen.add(x.qid));
 }
 
