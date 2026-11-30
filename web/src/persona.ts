@@ -154,7 +154,9 @@ export function displayName(nat?: string, country?: string, style?: string) {
   if (w) return `${w}麗人`
   return '無名麗人'
 }
-export function buildPersona(p: any, v: Vision | null): Persona {
+/** 擴充分析模組（web/src/image-analysis）回傳的欄位；只在網頁與使用者都沒有資料時才採用，並附上估算方式與誤差範圍 */
+export type ExtraField = { value: string | number | null; unit?: string; source: Src; method: string; confidence?: number; range?: [number, number]; note?: string }
+export function buildPersona(p: any, v: Vision | null, extra: Record<string, ExtraField> = {}): Persona {
   const pg = pageInfo(p)
   const official = p?.source_kind === 'official' || !!p?.official
   const ps: Src = official ? 'official' : 'page'
@@ -195,6 +197,13 @@ export function buildPersona(p: any, v: Vision | null): Persona {
   const natOk = F.nationality.src !== 'none' && F.nationality.src !== 'ai' ? F.nationality.value : ''
   const ctry = F.country.src !== 'none' ? F.country.value : ''
   F.display = ud.display ? f(ud.display, 'user') : f(displayName(natOk, ctry, style), 'ai', '依已確認的國籍或來源國家與攝影風格自動命名（不使用外貌）')
+  // 擴充模組（例如本人同意的校準測量）：只補「未確認」的欄位；估算數字一律顯示誤差範圍
+  for (const [k, x] of Object.entries(extra)) {
+    if (!F[k] || F[k].src !== 'none' || x.value === null || x.value === '') continue
+    const unit = x.unit ? ' ' + x.unit : ''
+    const shown = typeof x.value === 'number' && x.range ? `約 ${x.value}${unit}（${x.range[0]}～${x.range[1]}${unit}）` : `${x.value}${unit}`
+    F[k] = f(shown, x.source, [x.note, `方法：${x.method}`, x.confidence != null ? `信心 ${Math.round(x.confidence * 100)}%` : ''].filter(Boolean).join('｜'))
+  }
   // 疑似未成年：不顯示任何身形資訊
   if (pg.minor || (num(ud.age) && num(ud.age) < 18)) for (const k of ['height', 'bust', 'waist', 'hip', 'cup']) F[k] = none('疑似未成年，不顯示身形資訊')
   return { minor: pg.minor, fields: F, names: pg.names }

@@ -131,10 +131,13 @@
 
     <section class="panel">
       <b class="serif">原站搜尋（官方頁面與嵌入）</b>
-      <p class="muted tiny">Instagram、Facebook 不提供公開圖片搜尋 API，系統不抓取；以下連到原站搜尋，單篇貼文可在「照片 → 匯入」使用官方嵌入。</p>
+      <p class="muted tiny">Instagram、Facebook 不提供公開圖片搜尋 API，系統不抓取；以下直接開啟原站搜尋（需在瀏覽器登入 Facebook；手機若自動跳到 Facebook App 而沒有搜尋，請長按按鈕改用瀏覽器開啟，或用「Google 搜 Facebook 圖片」）。單篇貼文可在「照片 → 匯入」使用官方嵌入。</p>
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <a class="btn small" :href="`https://www.instagram.com/explore/tags/${encodeURIComponent(tagWord)}/`" target="_blank" rel="noopener noreferrer">Instagram #{{ tagWord }}</a>
-        <a class="btn small" :href="`https://www.facebook.com/hashtag/${encodeURIComponent(tagWord)}`" target="_blank" rel="noopener noreferrer">Facebook #{{ tagWord }}</a>
+        <!-- Facebook 主題標籤頁常是空的，且手機 App 會忽略 hashtag 網址；改用 Facebook 搜尋頁（相片、全部），另提供 Google 只搜 Facebook 的圖片 -->
+        <a class="btn small" :href="`https://www.facebook.com/search/photos/?q=${encodeURIComponent(fbWord)}`" target="_blank" rel="noopener noreferrer">Facebook 相片：{{ fbWord }}</a>
+        <a class="btn small" :href="`https://www.facebook.com/search/top/?q=${encodeURIComponent(fbWord)}`" target="_blank" rel="noopener noreferrer">Facebook 搜尋</a>
+        <a class="btn small" :href="`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(fbWord + ' site:facebook.com')}`" target="_blank" rel="noopener noreferrer">Google 搜 Facebook 圖片</a>
       </div>
     </section>
 
@@ -275,6 +278,7 @@ const resLabel = (p: any) => { const e = edge(p); return e >= 3840 ? '4K' : e >=
 const engineName = (k: string) => ENGINE_ZH[k] || k
 const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent((finalQ.value || themes.value[theme.value] || '泳裝') + ' -cosplay -動漫 -anime')}`)
 const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
+const fbWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').trim().slice(0, 80))
 const tpe = (iso: string) => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 function statusText(s: any) {
   if (s.status === 'not_configured') return '未設定金鑰'

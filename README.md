@@ -39,3 +39,13 @@
 - `supabase/migrations/`：資料庫結構與 RPC
 - `supabase/functions/wp-engine/`：雲端引擎（探索、收集、照片分析）
 - `gh-pages` 分支：已建置好的網站
+
+## 開發者文件
+
+- `AGENTS.md`：AI 開發代理規則（Codex 必讀）
+- `docs/PROJECT_ARCHITECTURE.md`：架構、資料流、資料表、本機 AI 模型
+- `docs/CODEX_HANDOFF.md`：Codex 交接（分支 `feature/local-image-analysis`）
+- `docs/IMAGE_ANALYSIS_API.md`：影像分析模組標準介面
+- `.env.example`：環境變數說明（第三方 API 金鑰不放環境變數，改由網站 API 設定中心輸入）
+
+本機開發：`cd web && npm ci && npm run dev`；建置：`npm run build`；短測：`npm run test:persona`。

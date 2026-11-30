@@ -36,6 +36,13 @@
           <div class="note">模型：MediaPipe Pose Landmarker lite（姿勢）＋ MobileNetV2（服裝、場景）；在你的裝置上運算，不消耗任何搜尋 API 額度。<template v-if="vision?.ms"> 本張耗時 {{ (vision.ms / 1000).toFixed(1) }} 秒。</template></div>
           <button class="chip" :disabled="busy" @click="run(true)">重新分析</button>
         </details>
+        <!-- 擴充分析模組（web/src/image-analysis）預留區：有登錄模組時才顯示 -->
+        <details v-if="iaMods.length" class="pp-more">
+          <summary class="muted tiny">擴充分析模組（{{ iaMods.length }}）</summary>
+          <div v-for="m in iaMods" :key="m.id" class="note">
+            <b>{{ m.label }}</b> v{{ m.version }}：<template v-if="iaRes[m.id]">{{ iaRes[m.id].ok ? `完成（${(iaRes[m.id].ms / 1000).toFixed(1)} 秒）` : iaRes[m.id].error }}</template><template v-else>尚無結果</template>
+          </div>
+        </details>
       </template>
       <form v-else class="pp-form" @submit.prevent="save">
         <label v-for="r in EDIT" :key="r.k" class="pp-in">
@@ -60,8 +67,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { buildPersona, getUser, jpCup, JP_CUPS, setUser, SRC_LABEL, USER_KEYS, type Field, type UserData, type Vision, getVision, forgetVision } from '../persona'
+import { buildPersona, getUser, jpCup, JP_CUPS, setUser, SRC_LABEL, USER_KEYS, type Field, type UserData, type Vision, getVision, forgetVision, photoKey } from '../persona'
 import { analyze } from '../vision'
+import { listModules, cached as iaCached, type AnalysisResult } from '../image-analysis'
 
 const props = defineProps<{ photo: any; src: string; loaded: boolean }>()
 const ROWS = [
@@ -83,7 +91,17 @@ const editing = ref(false)
 const vision = ref<Vision | null>(null)
 const busy = ref(false)
 const rev = ref(0) // 使用者資料變更後重新組合欄位
-const persona = computed(() => { void rev.value; return buildPersona(props.photo, vision.value) })
+// 擴充模組結果：目前只讀取已保存的結果（模組的執行流程由 image-analysis 模組自行負責）
+const iaMods = listModules()
+const iaRes = computed<Record<string, AnalysisResult>>(() => {
+  void rev.value
+  const out: Record<string, AnalysisResult> = {}
+  const k = photoKey(props.photo)
+  for (const m of iaMods) { const r = iaCached(k, m); if (r) out[m.id] = r }
+  return out
+})
+const extra = computed(() => Object.assign({}, ...Object.values(iaRes.value).filter((r) => r.ok).map((r) => r.fields)))
+const persona = computed(() => { void rev.value; return buildPersona(props.photo, vision.value, extra.value) })
 const F = (k: string): Field => persona.value.fields[k] || { value: '未確認', src: 'none' }
 const status = computed(() => busy.value ? '本機 AI 分析中…' : vision.value ? (vision.value.ok ? `已分析・${(vision.value.ms / 1000).toFixed(1)} 秒` : vision.value.error || '無法分析') : '等待分析')
 
