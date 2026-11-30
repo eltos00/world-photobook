@@ -229,13 +229,12 @@ async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; th
   const d = await dictionary();
   const lic = await licenses();
   let nsfw = 0, archive = 0;
-  hits = hits.filter((h) => {
+  // 只統計，不自行丟棄：可疑項目由資料庫標記為待審，交給擁有者判斷（可建立規則自動處理同類）
+  for (const h of hits) {
     const text = [h.title, h.description, (h.tags || []).join(" | ")].join(" | ");
-    if (NSFW_RE.test(text)) { nsfw++; return false; }
-    const year = Number((h.published_at || "").slice(0, 4));
-    if (ARCHIVE_RE.test(text) || (year && year < 1980)) { archive++; return false; }
-    return true;
-  });
+    if (NSFW_RE.test(text)) nsfw++;
+    else if (ARCHIVE_RE.test(text)) archive++;
+  }
   const rows = hits.map((h) => {
     const themes = themesOf(d, h.title, h.description, (h.tags || []).join(" | "));
     const ln = h.grade === "A" ? licenseName(h.license || "") : "未授權／僅供原站觀看";
@@ -321,9 +320,9 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
         for (const row of s.rows) seen.set(row.canonical_key, row);
         st.new += s.fresh;
         if (s.existing) bumpEx("資料庫已收錄（跨次去重）", s.existing);
-        if (s.scenery) bumpEx("沒有人物線索（先排除，認出人物後恢復）", s.scenery);
-        if (s.nsfw) bumpEx("裸露、色情或偷拍內容（一律排除）", s.nsfw);
-        if (s.archive) bumpEx("古董目錄、插畫或典藏掃描（非攝影寫真）", s.archive);
+        if (s.scenery) bumpEx("送待審：沒有人物線索", s.scenery);
+        if (s.nsfw) bumpEx("送待審：裸露／色情關鍵字", s.nsfw);
+        if (s.archive) bumpEx("送待審：目錄／插畫／典藏掃描", s.archive);
         // 關鍵字品質：這一頁符合主題的比例太低就不再往下翻
         const pq = (perQuery[q] ||= { calls: 0, hits: 0, relevant: 0 });
         pq.calls++; pq.hits += s.total; pq.relevant += s.relevant;
@@ -362,12 +361,12 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
   };
   // 自動認人：Commons 照片依分類對應 Wikidata 已確認成年的人物，放行並歸到人物頁
   // V2.4：人物姓名為選填，不在搜尋流程中執行人物辨識；成年依據由資料庫依具名人物、標記來源或專業攝影情境判定
-  const { data: after } = await db().from("wp_photos").select("age_review,age_basis,status").eq("search_run_id", run!.id);
-  totals.visible = (after || []).filter((r: any) => ["n/a", "ok"].includes(r.age_review) && !["excluded_scenery", "excluded_nsfw", "duplicate"].includes(r.status)).length;
-  totals.age_review_pending = (after || []).filter((r: any) => r.age_review === "pending").length;
-  totals.released_professional = (after || []).filter((r: any) => r.age_basis === "professional_context").length;
-  totals.rejected_minor_hint = (after || []).filter((r: any) => r.age_basis === "minor_hint").length;
-  totals.scenery_excluded_final = (after || []).filter((r: any) => r.status === "excluded_scenery").length;
+  const { data: after } = await db().from("wp_photos").select("age_review,status,review_state,review_reason").eq("search_run_id", run!.id);
+  const A = after || [];
+  totals.visible = A.filter((r: any) => ["none", "approved"].includes(r.review_state) && ["n/a", "ok"].includes(r.age_review) && r.status !== "duplicate").length;
+  totals.queued = A.filter((r: any) => r.review_state === "queued").length;
+  totals.auto_by_rule = A.filter((r: any) => ["approved", "rejected"].includes(r.review_state)).length;
+  totals.queued_by_reason = A.filter((r: any) => r.review_state === "queued").reduce((m: any, r: any) => { m[r.review_reason] = (m[r.review_reason] || 0) + 1; return m; }, {});
   const elapsed = Date.now() - t0;
   await db().from("wp_search_runs").update({ status: "done", finished_at: new Date().toISOString(), elapsed_ms: elapsed, totals, per_engine: { ...per, _queries: perQuery }, queries, excluded, errors: errors.slice(0, 50) }).eq("id", run!.id);
   return { run_id: run!.id, elapsed_ms: elapsed, totals, per_engine: per, per_query: perQuery, queries, excluded, errors: errors.slice(0, 20) };

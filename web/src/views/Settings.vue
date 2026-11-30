@@ -5,7 +5,8 @@
     <div class="quick row">
       <router-link to="/sources" class="btn small"><Icon name="database" :size="15" />來源管理</router-link>
       <router-link to="/people" class="btn small"><Icon name="user" :size="15" />人物資料庫</router-link>
-      <router-link to="/review" class="btn small"><Icon name="shield" :size="15" />待審核</router-link>
+      <router-link to="/check" class="btn small"><Icon name="shield" :size="15" />照片待審核</router-link>
+      <router-link to="/review" class="btn small"><Icon name="shield" :size="15" />相簿待審核</router-link>
       <router-link to="/history" class="btn small"><Icon name="history" :size="15" />瀏覽紀錄</router-link>
       <router-link to="/discovery" class="btn small"><Icon name="globe" :size="15" />全球探索</router-link>
       <router-link to="/photobooks" class="btn small"><Icon name="image" :size="15" />虛擬寫真集</router-link>

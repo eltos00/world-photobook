@@ -124,6 +124,12 @@ on('GET', '/home', async () => rpc('wp_home'))
 // V2.4 照片瀑布流與自動寫真集（不需要人物姓名）
 on('GET', '/photos/feed', async (_m, q) => rpc('wp_photo_feed', { q: q.q || '', theme: q.theme || '', ctry: q.country || '', min_edge: Number(q.res || 0),
   sort: q.sort || 'relevance', lim: Math.min(120, Number(q.lim || 60)), off: Number(q.off || 0), gkey: q.group || '' }))
+// 待審核區與自動套用規則
+on('GET', '/check/queue', async (_m, q) => rpc('wp_review_queue', { reason: q.reason || '', lim: 300, off: Number(q.off || 0) }))
+on('POST', '/check/decide', async (_m, _q, b) => rpc('wp_review_decide', { ids: b.ids?.length ? b.ids : null, gkey: b.gkey || '', reason: b.reason || '', decision: b.decision,
+  basis: b.basis || '', make_rule: b.make_rule || '', rule_match: b.rule_match || '', rule_label: b.rule_label || '' }))
+on('GET', '/check/rules', async () => ({ items: await rpc('wp_review_rules_list') }))
+on('DELETE', '/check/rules/:id', async (m) => { unwrap(await sb.from('wp_review_rules').update({ enabled: false }).eq('id', Number(m[1]))); return { ok: true } })
 on('GET', '/photos/groups', async (_m, q) => ({ items: await rpc('wp_photo_groups', { theme: q.theme || '', ctry: q.country || '', lim: 80 }) }))
 on('GET', '/albums', async (_m, q) => searchAlbums(q))
 on('GET', '/search', async (_m, q) => {

@@ -45,7 +45,7 @@
 
     <div class="row status muted small">
       <span>{{ loading ? '載入中…' : view === 'feed' ? `共 ${total} 張` : `共 ${groups.length} 本自動寫真集` }}</span>
-      <span v-if="pendingAge"> · 另有 {{ pendingAge }} 張泳裝／內衣類照片因無法以公開資料確認成年（沒有具名成年人物、也不是品牌大秀等專業活動），暫不顯示</span>
+      <router-link v-if="pendingAge" to="/check" class="gold"> · 另有 {{ pendingAge }} 張待你審核（不確定的照片不會自動判定）</router-link>
       <span class="spacer" />
       <button class="btn small" :disabled="searching" @click="searchMore">{{ searching ? '搜尋中…' : '自動搜尋更多' }}</button>
     </div>
@@ -137,15 +137,15 @@ async function reload() {
       groups.value = (await get('/photos/groups', { theme: theme.value, country: country.value })).items
     } else {
       const r = await fetchFeed(0)
-      photos.value = r.photos; total.value = r.total
+      photos.value = r.photos; total.value = r.total; pendingAge.value = r.queued
     }
     const r2 = view.value === 'albums' && !group.value ? await fetchFeed(0) : null
-    pendingAge.value = (r2 || { pending_age: pendingAge.value }).pending_age
+    pendingAge.value = (r2 || { queued: pendingAge.value }).queued
   } finally { loading.value = false }
 }
 async function loadMore() {
   loading.value = true
-  try { const r = await fetchFeed(photos.value.length); photos.value.push(...r.photos); total.value = r.total; pendingAge.value = r.pending_age } finally { loading.value = false }
+  try { const r = await fetchFeed(photos.value.length); photos.value.push(...r.photos); total.value = r.total; pendingAge.value = r.queued } finally { loading.value = false }
 }
 function setView(v: 'feed' | 'albums') { view.value = v; group.value = ''; groupTitle.value = ''; reload() }
 function openGroup(g: any) { group.value = g.group_key; groupTitle.value = groupName(g); reload() }
