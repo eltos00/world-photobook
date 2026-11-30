@@ -243,6 +243,24 @@ const freeEngineSearch = (engines: string[], p: any) => callFn("wp-search", { ac
   target: p.target || 100, min_edge: p.min_edge || 0, exclude_seen: false, seed: p.seed || "" });
 const braveImages = (p: any) => callFn("wp-search", { action: "multi_search", mode: "brave", engines: ["brave_images"], theme: p.theme || "custom", q: p.q || "", region: p.region || "global",
   target: p.target || 100, max_calls: Math.min(5, p.max_calls || 1), min_edge: p.min_edge || 0, exclude_seen: p.exclude_seen !== false, seed: p.seed || "" });
+// Google 圖片：經由 wp-gw 搜尋閘道（Serper → SerpApi，原子化額度預留；Brave 由下方補充流程另行處理）
+const GL: Record<string, string> = { tw: "tw", jp: "jp", kr: "kr", cn: "tw", th: "th", vn: "vn", us: "us", gb: "gb", fr: "fr", de: "de", it: "it", es: "es", br: "br", global: "" };
+async function googleImages(p: { q: string; lang: string; region: string }) {
+  const d = await callFn("wp-gw", { action: "search", kind: "images", q: p.q, lang: p.lang, country: GL[p.region] || "", exclude: ["brave", "gemini"] });
+  if (!d.ok) {
+    const why = (d.switched || []).map((x: any) => `${x.name}：${x.message || x.reason}`).join("；");
+    throw new ApiErr(d.switched?.every((x: any) => x.reason === "no_key") ? "no_key" : "quota", why || "Google 圖片來源目前不可用");
+  }
+  const items: Item[] = (d.items || []).filter((x: any) => x.image_url || x.thumb).map((x: any, i: number) => {
+    let host = ""; try { host = new URL(x.page_url).hostname.replace(/^www\./, ""); } catch { /* ignore */ }
+    const w = Number(x.width) || null, h = Number(x.height) || null;
+    return { id: `g:${x.image_url || x.thumb}`, key: `google:${x.image_url || x.thumb}`, engine: "google_images", engines: ["google_images"], title: String(x.title || host).slice(0, 200),
+      page_url: x.page_url || "", host, source_kind: "web", thumb_url: x.thumb || x.image_url, preview_url: x.image_url || x.thumb, image_url: x.image_url || x.thumb,
+      width: w, height: h, size_known: !!(w && h), display: false, grade: "C", license: "版權屬原網站，請至原網頁瀏覽", author: host, themes: [], brand: "",
+      album_key: host, album_title: host, score: 50 - i * 0.1 + (Math.max(w || 0, h || 0) >= 2048 ? 20 : 0), date: "" };
+  });
+  return { items, api_calls: d.api_calls || 1, provider: d.name, hidden: d.hidden || {} };
+}
 const braveWeb = (p: any) => callFn("wp-agent", { action: "tool", name: "search_web", args: { q: p.q, country: p.country || "", lang: p.lang || "", count: 20 } });
 
 // ── 多引擎聯合搜尋：先用免費圖庫，數量不足再由 Brave 補充 ──
@@ -259,7 +277,7 @@ async function union(p: any) {
   const minEdge = Number(p.min_edge || 0);
   const orient = p.orientation === "portrait" || p.orientation === "landscape" ? p.orientation : "";
   const lang = REGION_LANG[p.region] || "en";
-  const picked: string[] = Array.isArray(p.engines) && p.engines.length ? p.engines : ["unsplash", "pixabay", "openverse", "commons", "internet_archive", "brave_images"];
+  const picked: string[] = Array.isArray(p.engines) && p.engines.length ? p.engines : ["unsplash", "pixabay", "openverse", "commons", "internet_archive", "google_images", "brave_images"];
   const braveCalls = p.mode === "free" ? 0 : Math.min(5, Math.max(0, Number(p.brave_calls ?? 1)));
   const { data: rows } = await db().from("wp_engines").select("key,name,enabled").in("key", ["unsplash", "pixabay", "openverse", "commons", "internet_archive", "brave_images"]);
   const name = Object.fromEntries((rows || []).map((r: any) => [r.key, r.name]));
@@ -284,6 +302,9 @@ async function union(p: any) {
   if (picked.includes("pixabay") && enabled.has("pixabay")) {
     run("pixabay", () => pixabay({ q: queryFor(theme, q, lang), lang, orientation: pOrient, min_width: minEdge ? Math.min(minEdge, 1280) : 0, category: theme === "custom" ? "" : "fashion", per_page: 100 }), (d) => d.items);
   } else stat("pixabay").status = picked.includes("pixabay") ? "disabled" : "off_by_user";
+  if (picked.includes("google_images")) {
+    run("google_images", async () => { const d = await googleImages({ q: queryFor(theme, q, lang), lang, region: p.region || "global" }); stat("google_images").name = `Google 圖片（${d.provider}）`; return d; }, (d) => d.items);
+  }
   const old = ["openverse", "commons", "internet_archive"].filter((k) => picked.includes(k) && enabled.has(k));
   if (old.length) jobs.push((async () => {
     const t1 = Date.now();
@@ -367,6 +388,15 @@ async function engines() {
       success_rate: r.calls_total ? Math.round(r.calls_ok / r.calls_total * 100) : u.success_rate, avg_edge: r.long_edge_n ? Math.round(r.long_edge_sum / r.long_edge_n) : 0,
       last_error: r.last_error, last_ok_at: r.last_ok_at, reserved: r.key === "pexels" });
   }
+  // Google 圖片（由 wp-gw 的 Serper／SerpApi 提供）
+  const { data: g } = await db().from("wp_engines").select("key,enabled,config").in("key", ["serper", "serpapi"]);
+  const { data: gk } = await db().from("wp_private").select("key").in("key", ["serper_key", "serpapi_key"]);
+  const gkeys = new Set((gk || []).map((x: any) => x.key));
+  const ready = (g || []).filter((r: any) => r.enabled && gkeys.has(`${r.key}_key`));
+  const names = ready.map((r: any) => r.key === "serper" ? "Serper" : "SerpApi");
+  out.splice(out.findIndex((x: any) => x.key === "brave_images"), 0, { key: "google_images", name: `Google 圖片${names.length ? `（${names.join("→")}）` : ""}`, enabled: true, needs_key: true,
+    has_key: ready.length > 0, ready: ready.length > 0, free_quota: "Serper 一次性 2,500 次／SerpApi 每月 250 次", terms: "每次搜尋 1 次請求；額度由 API 設定中心管理，用完自動停止", display: "link",
+    caps: {}, usage: {}, remaining: {}, success_rate: null, avg_edge: 0, last_error: null, last_ok_at: null, reserved: false });
   return out;
 }
 async function braveCombined() {
