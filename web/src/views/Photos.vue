@@ -50,6 +50,15 @@
       <button class="btn small" :disabled="searching" @click="searchMore">{{ searching ? '搜尋中…' : '自動搜尋更多' }}</button>
     </div>
     <div v-if="searchMsg" class="notice small">{{ searchMsg }}</div>
+    <div v-if="justFound.length" class="found">
+      <div class="muted small">剛搜尋到的照片（點擊預覽；標「待審」的要到待審核區判定後才會出現在下方）</div>
+      <div class="strip">
+        <button v-for="(p, i) in justFound" :key="p.id" class="ph" @click="previewList = justFound; open(i, true)">
+          <img :src="(p.thumb_url || '').replace(/\/\d+px-/, '/250px-')" loading="lazy" referrerpolicy="no-referrer" alt="" />
+          <span v-if="p.review_state === 'queued'" class="tag">待審</span>
+        </button>
+      </div>
+    </div>
 
     <div v-if="view === 'feed' || group" class="masonry">
       <button v-for="(p, i) in photos" :key="p.id" class="tile" @click="open(i)">
@@ -74,7 +83,7 @@
       <div v-if="!loading && !groups.length" class="muted">目前沒有可整理的寫真集（每本至少 3 張）。</div>
     </div>
 
-    <ImmersiveViewer v-if="viewerOpen" :photos="photos" :start="viewerStart" @close="viewerOpen = false" @index="onViewerIndex" />
+    <ImmersiveViewer v-if="viewerOpen" :photos="previewMode ? previewList : photos" :start="viewerStart" @close="viewerOpen = false" @index="onViewerIndex" />
   </div>
 </template>
 
@@ -149,17 +158,25 @@ async function loadMore() {
 }
 function setView(v: 'feed' | 'albums') { view.value = v; group.value = ''; groupTitle.value = ''; reload() }
 function openGroup(g: any) { group.value = g.group_key; groupTitle.value = groupName(g); reload() }
-function open(i: number) { viewerStart.value = i; viewerOpen.value = true }
-async function onViewerIndex(i: number) { if (i >= photos.value.length - 3 && photos.value.length < total.value && !loading.value) await loadMore() }
+const justFound = ref<any[]>([])
+const previewList = ref<any[]>([])
+const previewMode = ref(false)
+function open(i: number, preview = false) { previewMode.value = preview; viewerStart.value = i; viewerOpen.value = true }
+async function onViewerIndex(i: number) { if (previewMode.value) return; if (i >= photos.value.length - 3 && photos.value.length < total.value && !loading.value) await loadMore() }
 async function searchMore() {
   searching.value = true; searchMsg.value = ''
+  const since = new Date(Date.now() - 5000).toISOString()
+  const poll = window.setInterval(async () => { try { justFound.value = (await get('/discovery/found', { since })).items.map((p: any) => ({ ...p, display: p.display_allowed })) } catch { /* 略過 */ } }, 4000)
   try {
     const r = await searchEngine('engine_search', { country: country.value || 'global', theme: theme.value || 'swimsuit', depth: 'deep', target: 100, queries: q.value ? [q.value] : undefined, label: '網站：自動搜尋更多' })
     const t = r.totals || {}
     searchMsg.value = `找到 ${t.candidates || 0} 張候選、去重後 ${t.deduped || 0} 張，可瀏覽 ${t.visible ?? '—'} 張（高解析 ${t.hires_1080 || 0} 張），耗時 ${Math.round((r.elapsed_ms || 0) / 1000)} 秒。` +
       (Object.keys(r.excluded || {}).length ? ' 排除：' + Object.entries(r.excluded).map(([k, v]) => `${k} ${v}`).join('、') : '')
     await reload()
-  } catch (e: any) { searchMsg.value = '搜尋失敗：' + e.message } finally { searching.value = false }
+  } catch (e: any) { searchMsg.value = '搜尋失敗：' + e.message } finally {
+    clearInterval(poll); searching.value = false
+    try { justFound.value = (await get('/discovery/found', { since })).items.map((p: any) => ({ ...p, display: p.display_allowed })) } catch { /* 略過 */ }
+  }
 }
 onMounted(reload)
 </script>
@@ -189,6 +206,11 @@ onMounted(reload)
 .badge, .res { position: absolute; font-size: 11px; padding: 2px 6px; border-radius: 6px; background: #000a; color: #eee; }
 .badge { top: 6px; left: 6px; } .badge.a { color: #9be59b; } .badge.c { color: #e5c99b; }
 .res { bottom: 6px; right: 6px; }
+.found { display: grid; gap: 6px; margin-bottom: 12px; }
+.strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.ph { position: relative; flex: 0 0 auto; width: 84px; height: 112px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: #1a1a1d; }
+.ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph .tag { position: absolute; left: 4px; top: 4px; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: #000b; color: #e5c99b; }
 .more { text-align: center; margin: 16px 0; }
 .albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
 .album { text-align: left; padding: 0; border: 1px solid var(--line, #333); background: transparent; color: inherit; border-radius: 12px; overflow: hidden; }

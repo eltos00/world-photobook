@@ -13,7 +13,12 @@
         <span class="muted"> · {{ app.countryName(job.current_country) || '準備中' }} · 新增相簿 {{ job.stats?.albums_new || 0 }} · 新人物 {{ job.stats?.people_new || 0 }} · 新照片 {{ job.stats?.photos_new || 0 }}</span></span>
       <span class="spacer" /><span class="gold small">查看進度 ›</span>
     </router-link>
-    <router-link v-else-if="data && !empty" to="/discovery" class="explore-cta"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 自動發現新人物與公開相簿</span></router-link>
+    <router-link v-if="queued" to="/check" class="jobbar panel">
+      <span class="dot paused" />
+      <span><b>{{ queued }} 張新照片等你審核</b><span class="muted"> · 找到的照片中，不確定的都放在待審核區，由你判定後才會顯示</span></span>
+      <span class="spacer" /><span class="gold small">前往審核 ›</span>
+    </router-link>
+    <router-link v-if="!job && data && !empty" to="/discovery" class="explore-cta"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 自動發現新人物與公開相簿</span></router-link>
     <section v-if="data?.photobooks?.length" class="shelf">
       <div class="head"><div><div class="eyebrow">VIRTUAL PHOTOBOOKS</div><h2 class="serif">系統虛擬寫真集</h2></div><router-link to="/photobooks" class="more gold">查看全部 ›</router-link></div>
       <div class="track"><PhotobookCard v-for="b in data.photobooks" :key="b.id" :b="b" /></div>
@@ -55,6 +60,8 @@ async function load() {
   try { data.value = await get('/home'); lastLoad = Date.now() } finally { loading.value = false }
 }
 const job = ref<any>(null)
+const queued = ref(0)
+get('/check/count').then((r: any) => { queued.value = r.count || 0 }).catch(() => {})
 async function loadJob() {
   try {
     const d = await get('/discovery')

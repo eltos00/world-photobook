@@ -128,8 +128,16 @@ on('GET', '/photos/feed', async (_m, q) => rpc('wp_photo_feed', { q: q.q || '', 
 on('GET', '/check/queue', async (_m, q) => rpc('wp_review_queue2', { reason: q.reason || '', lim: 300, off: Number(q.off || 0), cat: q.cat || '' }))
 on('POST', '/check/decide', async (_m, _q, b) => rpc('wp_review_decide2', { ids: b.ids?.length ? b.ids : null, gkey: b.gkey || '', reason: b.reason || '', decision: b.decision,
   basis: b.basis || '', make_rule: b.make_rule || '', rule_match: b.rule_match || '', rule_label: b.rule_label || '', cat: b.cat || '' }))
+on('GET', '/check/count', async () => { const r = await sb.from('wp_photos').select('id', { count: 'exact', head: true }).eq('review_state', 'queued'); return { count: r.count || 0 } })
 on('GET', '/check/rules', async () => ({ items: await rpc('wp_review_rules_list') }))
 on('DELETE', '/check/rules/:id', async (m) => { unwrap(await sb.from('wp_review_rules').update({ enabled: false }).eq('id', Number(m[1]))); return { ok: true } })
+// 探索過程中新找到的照片（未成年線索、裸露關鍵字的項目不提供縮圖）
+on('GET', '/discovery/found', async (_m, q) => {
+  const rows = unwrap(await sb.from('wp_photos').select('id,title,thumb_url,preview_url,image_url,page_url,width,height,display_allowed,license_name,photographer,review_state,review_reason')
+    .gte('created_at', String(q.since)).neq('status', 'duplicate').neq('review_state', 'rejected').order('created_at', { ascending: false }).limit(80))
+  return { items: (rows || []).filter((p: any) => !['minor_hint', 'nsfw_keyword'].includes(p.review_reason) && p.thumb_url)
+    .map((p: any) => ({ ...p, author: p.photographer, license: p.license_name })) }
+})
 on('GET', '/photos/groups', async (_m, q) => ({ items: await rpc('wp_photo_groups', { theme: q.theme || '', ctry: q.country || '', lim: 80 }) }))
 on('GET', '/albums', async (_m, q) => searchAlbums(q))
 on('GET', '/search', async (_m, q) => {

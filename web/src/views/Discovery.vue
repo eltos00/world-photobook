@@ -9,7 +9,7 @@
         <span class="pulse" :class="running.status" />
         <b class="serif">{{ modeName[running.mode] || running.mode }}</b>
         <span class="badge" :class="running.status === 'running' ? 'ok' : 'warn'">{{ statusName[running.status] }}</span>
-        <span class="muted small">任務 #{{ running.id }} · 目標 {{ running.target ? running.target + ' 筆相簿' : '持續探索' }}</span>
+        <span class="muted small">任務 #{{ running.id }} · 目標 {{ running.target ? running.target + ' 張照片（達到自動停止）' : '持續探索（需手動停止）' }}</span>
         <span class="spacer" />
         <button v-if="running.status === 'running'" class="btn small" @click="control(running.id, 'pause')">暫停</button>
         <button v-if="running.status === 'paused' || running.status === 'queued'" class="btn small primary" @click="control(running.id, 'resume')">繼續</button>
@@ -23,9 +23,18 @@
       <div class="stats">
         <div v-for="s in statDefs" :key="s.k" class="stat"><b>{{ running.stats?.[s.k] ?? 0 }}</b><span>{{ s.l }}</span></div>
       </div>
-      <div v-if="running.target" class="bar"><i :style="{ width: Math.min(100, (running.stats?.albums_new || 0) / running.target * 100) + '%' }" /></div>
+      <div v-if="running.target" class="bar"><i :style="{ width: Math.min(100, (running.stats?.photos_new || 0) / running.target * 100) + '%' }" /></div>
       <div v-if="Object.keys(running.by_country || {}).length" class="byc">
         <span v-for="(v, c) in running.by_country" :key="c" class="chip">{{ countryName(String(c)) }} · {{ v.albums }} 套</span>
+      </div>
+      <div v-if="found.length" class="found">
+        <div class="muted small">本次找到的照片（點擊即可全螢幕預覽；標「待審」的需到待審核區判定後才會出現在照片頁）</div>
+        <div class="strip">
+          <button v-for="(p, i) in found" :key="p.id" class="ph" @click="openAt(i)">
+            <img :src="(p.thumb_url || '').replace(/\/\d+px-/, '/250px-')" loading="lazy" referrerpolicy="no-referrer" alt="" />
+            <span v-if="p.review_state === 'queued'" class="tag">待審</span>
+          </button>
+        </div>
       </div>
       <details v-if="running.errors?.length" class="errs">
         <summary>失效來源與錯誤紀錄（{{ running.errors.length }}）</summary>
@@ -47,8 +56,8 @@
       <div class="field"><span class="muted small">寫真類型（可多選；不選＝全部）</span>
         <div class="chips wrap"><button v-for="c in app.meta?.categories || []" :key="c.key" class="chip" :class="{ on: f.categories.includes(c.key) }" @click="toggle(f.categories, c.key)">{{ c.zh }}</button></div>
       </div>
-      <div class="field"><span class="muted small">本次新增目標（探索目標，不保證一定找得到足夠的合格相簿）</span>
-        <div class="chips wrap"><button v-for="t in [10, 25, 50, 100, 250, 500, 0]" :key="t" class="chip" :class="{ on: f.target === t }" @click="f.target = t">{{ t ? t + ' 筆' : '持續探索' }}</button></div>
+      <div class="field"><span class="muted small">本次目標照片數（找到這麼多張就自動停止；不保證一定找得到）</span>
+        <div class="chips wrap"><button v-for="t in [50, 100, 300, 500, 1000, 0]" :key="t" class="chip" :class="{ on: f.target === t }" @click="f.target = t">{{ t ? t + ' 張' : '持續探索' }}</button></div>
       </div>
       <div class="row"><button class="btn primary" :disabled="busy" @click="start"><Icon name="globe" :size="16" />開始全球探索</button>
         <span class="muted small">任務會排隊依序執行；已驗證的結果會立即出現在網站中。</span></div>
@@ -85,18 +94,26 @@
         </tbody>
       </table>
     </section>
+    <ImmersiveViewer v-if="viewerOpen" :photos="viewerPhotos" :start="viewerStart" @close="viewerOpen = false" />
   </div>
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { get, patch, post } from '../api'
 import { useApp } from '../stores/app'
 const app = useApp()
 const data = ref<any>(null)
 const busy = ref(false)
 const now = ref(Date.now())
-const f = reactive({ mode: 'global', countries: [] as string[], categories: [] as string[], target: 50 })
+const f = reactive({ mode: 'global', countries: [] as string[], categories: [] as string[], target: 100 })
+// 探索過程中可點擊預覽新找到的照片
+const found = ref<any[]>([])
+const viewerOpen = ref(false)
+const viewerStart = ref(0)
+const viewerPhotos = computed(() => found.value.filter((p) => p.review_state !== 'queued' || p.thumb_url).map((p) => ({ ...p, display: p.display_allowed })))
+function openAt(i: number) { viewerStart.value = viewerPhotos.value.findIndex((x) => x.id === found.value[i].id); viewerOpen.value = true }
 const modeName: Record<string, string> = { global: '全球探索', country: '指定國家探索', category: '指定寫真類型探索', new_people: '新人物探索', latest: '最新公開寫真探索',
   historical: '歷年公開寫真探索', random: '隨機探索', unindexed: '尚未收錄的公開相簿探索' }
 const statusName: Record<string, string> = { running: '執行中', paused: '已暫停', queued: '排隊中', stopped: '已停止', done: '已完成', error: '錯誤' }
@@ -114,7 +131,11 @@ function elapsed(j: any) {
   return h ? `${h} 小時 ${m} 分` : m ? `${m} 分 ${s % 60} 秒` : `${s} 秒`
 }
 const toggle = (list: string[], k: string) => { const i = list.indexOf(k); i >= 0 ? list.splice(i, 1) : list.push(k) }
-async function load() { data.value = await get('/discovery') }
+async function load() {
+  data.value = await get('/discovery')
+  const j = running.value || (data.value?.jobs || [])[0]
+  if (j?.started_at) found.value = (await get('/discovery/found', { since: j.started_at })).items
+}
 async function start() {
   busy.value = true
   try {
@@ -134,6 +155,11 @@ onMounted(() => { load(); t1 = window.setInterval(load, 4000); t2 = window.setIn
 onBeforeUnmount(() => { clearInterval(t1); clearInterval(t2) })
 </script>
 <style scoped>
+.found { display: grid; gap: 6px; }
+.strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.ph { position: relative; flex: 0 0 auto; width: 84px; height: 112px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: #1a1a1d; }
+.ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph .tag { position: absolute; left: 4px; top: 4px; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: #000b; color: #e5c99b; }
 section.panel { margin-bottom: 18px; display: grid; gap: 14px; }
 h2 { margin: 0; font-weight: 500; font-size: 20px; }
 .head { gap: 10px; }

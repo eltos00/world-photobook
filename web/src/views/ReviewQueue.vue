@@ -106,7 +106,7 @@ const REASONS = [
 ]
 const CATS = [
   { key: 'runway', label: '時裝秀／伸展台' }, { key: 'campaign', label: '品牌形象／廣告／雜誌' }, { key: 'event', label: '活動／展場／車展' },
-  { key: 'portrait', label: '人像／寫真拍攝' }, { key: 'vintage_photo', label: '早期老照片／典藏' }, { key: 'illustration', label: '插畫／目錄／繪畫' },
+  { key: 'cosplay', label: '動漫展／Cosplay' }, { key: 'portrait', label: '人像／寫真拍攝' }, { key: 'vintage_photo', label: '早期老照片／典藏' }, { key: 'illustration', label: '插畫／目錄／繪畫' },
   { key: 'adult_ad', label: '成人娛樂／滑稽秀廣告' }, { key: 'scenery', label: '風景／建築／商品' }, { key: 'other', label: '其他' },
 ]
 // 安全限制：待確認成年只有這三類可以整類核准；裸露關鍵字、未成年線索不能整類核准

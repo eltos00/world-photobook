@@ -177,7 +177,7 @@ async function changePw() {
   if (error) app.toast(error.message, 'error'); else { pw.new = pw.again = ''; app.toast('密碼已更新') }
 }
 async function logout() { await sb.auth.signOut(); location.reload() }
-const clr = reactive({ collected: false, personal: false, device: false, restart: true })
+const clr = reactive({ collected: false, personal: false, device: false, restart: false })
 const clrConfirm = ref('')
 const clrBusy = ref(false)
 async function clearAll() {
