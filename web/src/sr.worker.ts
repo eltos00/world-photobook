@@ -37,32 +37,35 @@ self.onmessage = async (e: MessageEvent) => {
     const pipe = await getPipe(key, device, f16)
     const bmp = await createImageBitmap(blob)
     const W = bmp.width, H = bmp.height, S = m.scale
-    const src = new OffscreenCanvas(W, H)
-    const sctx = src.getContext('2d')!
+    // 每塊輸入都固定為 P×P（AI 引擎會重複使用記憶體，尺寸不一致會失敗）；P 為 8 的倍數，符合模型視窗大小
+    const T = m.tile, O = 12, P = T + 2 * O
+    const Wp = Math.max(W, P), Hp = Math.max(H, P)
+    const src = new OffscreenCanvas(Wp, Hp)
+    const sctx = src.getContext('2d', { willReadFrequently: true })!
     sctx.drawImage(bmp, 0, 0)
+    // 圖片小於一塊時，用最邊緣的像素延伸補滿，避免黑邊影響邊緣畫質
+    if (Wp > W) sctx.drawImage(bmp, W - 1, 0, 1, H, W, 0, Wp - W, H)
+    if (Hp > H) sctx.drawImage(src, 0, H - 1, Wp, 1, 0, H, Wp, Hp - H)
     bmp.close()
     const out = new OffscreenCanvas(W * S, H * S)
     const octx = out.getContext('2d')!
-    const T = m.tile, O = 12 // 每塊大小與重疊邊
     const xs: number[] = [], ys: number[] = []
     for (let x = 0; x < W; x += T) xs.push(x)
     for (let y = 0; y < H; y += T) ys.push(y)
     const total = xs.length * ys.length
     let done = 0
     const t0 = Date.now()
+    const tmp = new OffscreenCanvas(P * S, P * S)
+    const tctx = tmp.getContext('2d')!
     for (const y of ys) for (const x of xs) {
-      // 取塊時四周多拿 O 像素，放大後只貼回中間，接縫就不會出現
-      const x0 = Math.max(0, x - O), y0 = Math.max(0, y - O)
-      const x1 = Math.min(W, x + T + O), y1 = Math.min(H, y + T + O)
-      const tw = x1 - x0, th = y1 - y0
-      const d = sctx.getImageData(x0, y0, tw, th)
-      const img = new lib.RawImage(new Uint8ClampedArray(d.data), tw, th, 4).rgb()
+      // 取塊時四周多拿 O 像素（貼齊邊界時往內移），放大後只貼回中間，接縫就不會出現
+      const x0 = Math.min(Math.max(0, x - O), Wp - P), y0 = Math.min(Math.max(0, y - O), Hp - P)
+      const d = sctx.getImageData(x0, y0, P, P)
+      const img = new lib.RawImage(new Uint8ClampedArray(d.data), P, P, 4).rgb()
       const r = await pipe(img)
       const res = Array.isArray(r) ? r[0] : r
       const rgba = res.rgba ? res.rgba() : res
-      const full = new ImageData(new Uint8ClampedArray(rgba.data), rgba.width, rgba.height)
-      const tmp = new OffscreenCanvas(rgba.width, rgba.height)
-      tmp.getContext('2d')!.putImageData(full, 0, 0)
+      tctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.data), rgba.width, rgba.height), 0, 0)
       const cw = Math.min(T, W - x), ch = Math.min(T, H - y)
       octx.drawImage(tmp, (x - x0) * S, (y - y0) * S, cw * S, ch * S, x * S, y * S, cw * S, ch * S)
       done++
