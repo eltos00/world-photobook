@@ -1,186 +1,149 @@
 <template>
-  <!-- 收合時只有一個小按鈕；展開時手機是底部抽屜、電腦是右側面板。面板內的觸控不會傳到檢視器（不影響縮放、拖曳、翻頁） -->
-  <button v-if="!open" class="pp-tab ui" :class="{ busy }" @pointerdown.stop @click.stop="toggle(true)">
-    <span class="dot" :class="busy ? 'run' : vision?.ok ? 'ok' : ''" />人物資訊<span class="muted tiny">{{ persona.fields.display.value }}</span>
+  <button v-if="!open" class="pp-tab ui" aria-expanded="false" @pointerdown.stop @click.stop="toggle(true)">
+    人物資訊
   </button>
-  <aside v-else class="pp" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop>
-    <div class="pp-head">
-      <b class="serif gold">人物資訊</b>
-      <span class="muted tiny">{{ status }}</span>
-      <span class="spacer" />
-      <button class="chip" @click="editing = !editing">{{ editing ? '完成' : '編輯' }}</button>
-      <button class="chip" aria-label="收合" @click="toggle(false)">收合</button>
-    </div>
-    <div v-if="persona.minor" class="pp-warn">網頁文字顯示可能是未成年人物，已隱藏所有身形資訊。</div>
+  <aside v-else class="pp" aria-label="人物資訊" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop @keydown.stop>
+    <header class="pp-head">
+      <div class="pp-title">
+        <h2 class="serif gold">{{ show('name') }}</h2>
+        <span class="muted tiny" role="status">圖片理解 · {{ status }}</span>
+      </div>
+      <button class="chip" aria-expanded="true" @click="toggle(false)">收合</button>
+    </header>
     <div class="pp-body">
-      <template v-if="!editing">
-        <div v-for="r in ROWS" :key="r.k" class="pp-row">
-          <span class="lab">{{ r.label }}</span>
-          <span class="val" :class="{ unk: F(r.k).src === 'none' }">
-            <a v-if="r.k === 'source' && F(r.k).src !== 'none'" :href="F(r.k).value" target="_blank" rel="noopener noreferrer" class="gold link">{{ F(r.k).note || F(r.k).value }}</a>
-            <template v-else>{{ F(r.k).value }}</template>
-          </span>
-          <span class="src" :class="F(r.k).src">{{ SRC_LABEL[F(r.k).src] }}</span>
-          <span v-if="F(r.k).note && r.k !== 'source'" class="note">{{ F(r.k).note }}</span>
+      <div v-for="(group, i) in groups" :key="i" class="pp-grid" :class="{ four: group.length === 4 }">
+        <div v-for="item in group" :key="item.key">
+          <span class="lab">{{ item.label }}</span>
+          <span class="value">{{ show(item.key) }}</span>
         </div>
-        <details class="pp-more">
-          <summary class="muted tiny">本機 AI 視覺分析細節</summary>
-          <div v-for="r in AI_ROWS" :key="r.k" class="pp-row">
-            <span class="lab">{{ r.label }}</span><span class="val" :class="{ unk: F(r.k).src === 'none' }">{{ F(r.k).value }}</span>
-            <span class="src" :class="F(r.k).src">{{ SRC_LABEL[F(r.k).src] }}</span>
-            <span v-if="F(r.k).note" class="note">{{ F(r.k).note }}</span>
-          </div>
-          <div v-if="vision?.clothing?.length || vision?.scene?.length" class="note">
-            候選：{{ [...(vision?.clothing || []), ...(vision?.scene || [])].map((x) => `${x.label} ${Math.round(x.p * 100)}%`).join('、') }}
-          </div>
-          <div class="note">模型：MediaPipe Pose Landmarker lite（姿勢）＋ MobileNetV2（服裝、場景）；在你的裝置上運算，不消耗任何搜尋 API 額度。<template v-if="vision?.ms"> 本張耗時 {{ (vision.ms / 1000).toFixed(1) }} 秒。</template></div>
-          <button class="chip" :disabled="busy" @click="run(true)">重新分析</button>
-        </details>
-        <BodySizePanel v-if="!persona.minor" :key="photoSession" />
-        <!-- 擴充分析模組（web/src/image-analysis）預留區：有登錄模組時才顯示 -->
-        <details v-if="visibleIaMods.length" class="pp-more">
-          <summary class="muted tiny">擴充分析模組（{{ visibleIaMods.length }}）</summary>
-          <div v-for="m in visibleIaMods" :key="m.id" class="note">
-            <b>{{ m.label }}</b> v{{ m.version }}：<template v-if="iaRes[m.id]">{{ iaRes[m.id].ok ? `完成（${(iaRes[m.id].ms / 1000).toFixed(1)} 秒）` : iaRes[m.id].error }}</template><template v-else>尚無結果</template>
-          </div>
-        </details>
-      </template>
-      <form v-else class="pp-form" @submit.prevent="save">
-        <label v-for="r in EDIT" :key="r.k" class="pp-in">
-          <span class="lab">{{ r.label }}</span>
-          <select v-if="r.k === 'cup'" v-model="form.cup" class="input small">
-            <option value="">（不填）</option><option v-for="c in [...JP_CUPS, 'K 以上']" :key="c" :value="c">{{ c }}</option>
-          </select>
-          <input v-else v-model="form[r.k]" class="input small" :inputmode="r.num ? 'decimal' : undefined" :placeholder="r.ph || (F(r.k)?.src !== 'none' ? F(r.k)?.value : '')" />
-          <button v-if="form[r.k]" type="button" class="x" :aria-label="'清除' + r.label" @click="form[r.k] = ''">✕</button>
-        </label>
-        <div v-if="calcCup" class="note gold">依胸圍與下胸圍換算日規罩杯：{{ calcCup }}（JIS：兩者差 10 cm＝A，每 2.5 cm 一級）</div>
-        <label class="check small"><input v-model="form.consent" type="checkbox" />身形數字是本人同意提供的皮尺實測資料</label>
-        <div class="note">只存在這支裝置。空白欄位會改回原始網頁或 AI 的資料。不從照片推測任何人的身形尺寸或年齡。</div>
-        <div class="row gap">
-          <button class="btn small primary">儲存</button>
-          <button type="button" class="btn small" @click="clearAll">清除我輸入的全部資料</button>
+      </div>
+      <p v-if="persona.minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
+      <details class="pp-more">
+        <summary>視覺分析細節</summary>
+        <img v-if="outlineUrl && !persona.minor" :src="outlineUrl" alt="目前照片的可見人物輪廓" class="pp-outline" />
+        <div v-for="item in visualRows" :key="item.key" class="pp-detail">
+          <span class="lab">{{ item.label }}</span><span>{{ show(item.key) }}</span>
         </div>
-      </form>
+        <p v-if="error" class="muted tiny">{{ error }}</p>
+      </details>
+      <details class="pp-more">
+        <summary>資料來源</summary>
+        <div class="pp-detail"><span class="lab">公開人物資料</span><span>{{ persona.publicStatus }}</span></div>
+        <div class="pp-detail"><span class="lab">尺寸資料</span><span>{{ persona.sizeStatus }}</span></div>
+        <a v-if="origin" :href="origin" target="_blank" rel="noopener noreferrer" class="gold">開啟原始來源 ↗</a>
+        <div v-for="item in sourceRows" :key="item.key" class="pp-detail">
+          <span class="lab">{{ item.label }}</span><span>{{ sourceLabel(item.key) }}</span>
+        </div>
+      </details>
+      <details v-if="!persona.minor" :key="photoSession" class="pp-more" @toggle="updateTool">
+        <summary>進階尺寸工具</summary>
+        <BodySizePanel v-if="toolOpen" />
+      </details>
     </div>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { buildPersona, getUser, jpCup, JP_CUPS, setUser, SRC_LABEL, USER_KEYS, type Field, type UserData, type Vision, getVision, forgetVision, photoKey } from '../persona'
-import { analyze } from '../vision'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import BodySizePanel from '../image-analysis/BodySizePanel.vue'
-import { bodyModuleId } from '../image-analysis/modules/body-outline'
-import { listModules, cached as iaCached, type AnalysisResult } from '../image-analysis'
+import { analyzeBrowse, cachedBrowse, type BrowseResult } from '../image-analysis/browse-vision'
+import { browsePersona, sizeKeys } from '../image-analysis/browse-persona'
+import { sourceUrl } from '../image-analysis/sizes'
 
 const props = defineProps<{ photo: any; src: string; loaded: boolean }>()
-const ROWS = [
-  { k: 'name', label: '人物姓名' }, { k: 'display', label: '展示名稱' }, { k: 'nationality', label: '國籍' }, { k: 'country', label: '作品來源國家' },
-  { k: 'age', label: '年齡' }, { k: 'height', label: '身高' }, { k: 'bust', label: '胸圍' }, { k: 'waist', label: '腰圍' }, { k: 'hip', label: '臀圍' },
-  { k: 'cup', label: '日規罩杯' }, { k: 'clothing', label: '服裝類型' }, { k: 'style', label: '攝影風格' }, { k: 'quality', label: '照片畫質' }, { k: 'source', label: '原始來源網址' },
+const groups = [
+  [{ key: 'age', label: '年齡' }, { key: 'height', label: '身高' }],
+  [{ key: 'bust', label: '胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '日規罩杯' }],
+  [{ key: 'clothing', label: '服裝風格' }, { key: 'style', label: '攝影風格' }],
 ]
-const AI_ROWS = [{ k: 'angle', label: '攝影角度' }, { k: 'pose', label: '人體姿勢' }, { k: 'composition', label: '照片構圖' }]
-const EDIT: { k: typeof USER_KEYS[number]; label: string; num?: boolean; ph?: string }[] = [
-  { k: 'name', label: '人物姓名' }, { k: 'display', label: '展示名稱' }, { k: 'nationality', label: '國籍' }, { k: 'country', label: '作品來源國家' },
-  { k: 'age', label: '年齡（歲）', num: true }, { k: 'height', label: '身高 cm', num: true }, { k: 'bust', label: '胸圍 cm', num: true }, { k: 'under', label: '下胸圍 cm', num: true, ph: '用來換算罩杯' },
-  { k: 'waist', label: '腰圍 cm', num: true }, { k: 'hip', label: '臀圍 cm', num: true }, { k: 'cup', label: '日規罩杯' }, { k: 'clothing', label: '服裝類型' },
-  { k: 'style', label: '攝影風格' }, { k: 'quality', label: '照片畫質' }, { k: 'source', label: '原始來源網址', ph: 'https://…' },
-]
-
+const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'angle', label: '攝影角度' }, { key: 'quality', label: '畫質' }]
+const sourceRows = [{ key: 'name', label: '人物名稱' }, ...groups.flat(), ...visualRows]
 const open = ref((() => { try { return localStorage.getItem('wp-persona-open') === '1' } catch { return false } })())
-function toggle(v: boolean) { open.value = v; try { localStorage.setItem('wp-persona-open', v ? '1' : '0') } catch { /* 略過 */ } if (v) schedule(0) }
-const editing = ref(false)
-const vision = ref<Vision | null>(null)
-const busy = ref(false)
+const toolOpen = ref(false)
 const photoSession = ref(0)
-watch(() => props.photo, () => { photoSession.value++ })
-const rev = ref(0) // 使用者資料變更後重新組合欄位
-// 擴充模組結果：目前只讀取已保存的結果（模組的執行流程由 image-analysis 模組自行負責）
-const visibleIaMods = listModules().filter((module) => module.id !== bodyModuleId)
-const iaRes = computed<Record<string, AnalysisResult>>(() => {
-  void rev.value
-  const out: Record<string, AnalysisResult> = {}
-  const k = photoKey(props.photo)
-  for (const m of visibleIaMods) { const r = iaCached(k, m); if (r) out[m.id] = r }
-  return out
-})
-const extra = computed(() => Object.assign({}, ...Object.values(iaRes.value).filter((r) => r.ok).map((r) => r.fields)))
-const persona = computed(() => { void rev.value; return buildPersona(props.photo, vision.value, extra.value) })
-const F = (k: string): Field => persona.value.fields[k] || { value: '未確認', src: 'none' }
-const status = computed(() => busy.value ? '本機 AI 分析中…' : vision.value ? (vision.value.ok ? `已分析・${(vision.value.ms / 1000).toFixed(1)} 秒` : vision.value.error || '無法分析') : '等待分析')
+const busy = ref(false)
+const failure = ref('')
+const outlineUrl = ref('')
+const result = shallowRef<BrowseResult>()
+const subject = computed(() => browsePersona(props.photo, null))
+const persona = computed(() => browsePersona(props.photo, result.value?.vision ?? null))
+const origin = computed(() => sourceUrl(props.photo?.page_url || ''))
 
-// 非同步分析：照片載入完成並停留 0.7 秒後才開始（快速翻頁時不會排隊運算）；同一張照片只分析一次
-let timer = 0
-let token = 0
-function schedule(delay = 700) {
-  clearTimeout(timer)
-  const p = props.photo
-  vision.value = getVision(p)
-  if (vision.value || !props.loaded || !props.src) return
-  timer = window.setTimeout(() => run(false), delay)
+function toggle(next: boolean) {
+  open.value = next
+  toolOpen.value = false
+  try { localStorage.setItem('wp-persona-open', next ? '1' : '0') } catch { /* 略過 */ }
 }
-async function run(force: boolean) {
-  const p = props.photo, src = props.src, my = ++token
-  if (force) forgetVision(p)
-  busy.value = true
-  const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, o?: any) => void)
-  await new Promise<void>((r) => (idle ? idle(() => r(), { timeout: 1200 }) : setTimeout(r, 0)))
-  const v = await analyze(p, src)
-  if (my !== token) return
-  vision.value = v; busy.value = false
+function updateTool(event: Event) { toolOpen.value = (event.currentTarget as HTMLDetailsElement).open }
+const show = (key: string) => persona.value.fields[key].src === 'none' ? '—' : persona.value.fields[key].value
+function sourceLabel(key: string) {
+  const field = persona.value.fields[key]
+  switch (field.src) {
+    case 'official': return '官方公開資料'
+    case 'page': return '原始來源公開資料'
+    case 'user': return key === 'cup' ? '由本人實測換算' : sizeKeys.some((size) => size === key) ? '本人實測' : '使用者提供'
+    case 'ai': return '本機視覺估算'
+    default: return '未知'
+  }
 }
-watch(() => [props.photo, props.loaded, props.src] as const, () => { token++; busy.value = false; editing.value = false; schedule() }, { immediate: true })
-onBeforeUnmount(() => { clearTimeout(timer); token++ })
-
-// 編輯
-const form = reactive<UserData & Record<string, any>>({})
-watch(editing, (on) => {
-  if (!on) return
-  const u = getUser(props.photo, persona.value.names[0])?.data || {}
-  for (const k of USER_KEYS) form[k] = u[k] || ''
-  form.consent = !!u.consent
+const error = computed(() => failure.value || result.value?.vision.error ||
+  (result.value?.vision.clsError ? '服裝或場景分類暫不可用' : ''))
+const status = computed(() => {
+  if (busy.value) return '正在分析'
+  if (failure.value) return '分析失敗'
+  const current = result.value
+  if (!current) return '等待分析'
+  if (!current.vision.ok && current.vision.quality.level === '無法判斷') return '分析失敗'
+  if (!current.vision.ok || current.vision.clsError || current.outlineMissing) return '部分資料無法取得'
+  return '分析完成'
 })
-const calcCup = computed(() => jpCup(Number(form.bust) || 0, Number(form.under) || 0))
-function save() {
-  setUser(props.photo, { ...form })
-  rev.value++; editing.value = false
+function setResult(next?: BrowseResult) {
+  if (outlineUrl.value) URL.revokeObjectURL(outlineUrl.value)
+  outlineUrl.value = next?.outline ? URL.createObjectURL(next.outline) : ''
+  result.value = next
 }
-function clearAll() {
-  if (!confirm('清除你為這張照片輸入的全部資料？')) return
-  setUser(props.photo, null); rev.value++; editing.value = false
-}
+
+watch(() => props.photo, () => { photoSession.value++; toolOpen.value = false }, { flush: 'sync' })
+watch(() => [props.photo, props.src, props.loaded, subject.value.minor] as const, ([, src, loaded, minor], _, cleanup) => {
+  busy.value = false
+  failure.value = ''
+  setResult(src && loaded ? cachedBrowse(src, minor) : undefined)
+  if (result.value || !src || !loaded) return
+  const job = new AbortController()
+  const timer = window.setTimeout(async () => {
+    busy.value = true
+    try {
+      const value = await analyzeBrowse(src, minor, job.signal)
+      if (!job.signal.aborted) setResult(value)
+    } catch {
+      if (!job.signal.aborted) failure.value = '圖片或本機模型暫不可用'
+    } finally {
+      if (!job.signal.aborted) busy.value = false
+    }
+  }, 240)
+  cleanup(() => { clearTimeout(timer); job.abort() })
+}, { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => setResult())
 </script>
 
 <style scoped>
-.pp-tab { position: absolute; left: 12px; bottom: 96px; z-index: 6; display: flex; align-items: center; gap: 6px; max-width: 70vw; padding: 6px 12px; border-radius: 999px;
-  background: rgba(10, 10, 12, .72); border: 1px solid rgba(212, 175, 55, .55); color: #e9c46a; font-size: 13px; backdrop-filter: blur(6px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pp-tab .muted { overflow: hidden; text-overflow: ellipsis; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: #666; flex: none; }
-.dot.ok { background: #e9c46a; } .dot.run { background: #e9c46a; animation: pulse 1s infinite; }
-@keyframes pulse { 50% { opacity: .3 } }
-.pp { position: absolute; z-index: 7; left: 0; right: 0; bottom: 0; max-height: 58vh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .94);
-  border-top: 1px solid rgba(212, 175, 55, .5); border-radius: 16px 16px 0 0; backdrop-filter: blur(10px); touch-action: pan-y; color: #eee; }
-@media (min-width: 900px) {
-  .pp { left: auto; top: 64px; right: 0; bottom: 0; width: 340px; max-height: none; border-top: 0; border-left: 1px solid rgba(212, 175, 55, .5); border-radius: 0; }
-  .pp-tab { left: auto; right: 16px; bottom: 96px; }
+.pp-tab { position: absolute; left: 12px; bottom: 96px; z-index: 6; padding: 6px 12px; border-radius: 999px; background: #100e0be8; border: 1px solid #b19147; color: #e9c46a; }
+.pp { position: absolute; z-index: 7; inset: auto 0 0; max-height: 45vh; max-height: 45dvh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .96); border-top: 1px solid #8f753c; border-radius: 16px 16px 0 0; color: #eee; touch-action: pan-y; font-size: 13px; }
+.pp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px 7px; border-bottom: 1px solid #4c3f26; }
+.pp-title { min-width: 0; }
+.pp-title h2 { font-size: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-body { min-height: 0; overflow-y: auto; padding: 0 14px max(8px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+.pp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 6px 0; border-bottom: 1px solid #332a1c; }
+.pp-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pp-grid span { display: block; overflow-wrap: anywhere; }
+.lab { color: #c9b17b; font-size: 11px; }
+.value { font-variant-numeric: tabular-nums; }
+.pp-more { border-bottom: 1px solid #332a1c; }
+.pp-more > summary { padding: 6px 0; cursor: pointer; color: #e9c46a; }
+.pp-detail { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.pp-outline { display: block; width: auto; max-width: 100%; height: 130px; margin: 4px auto; }
+@media (min-width: 900px) and (hover: hover) {
+  .pp { inset: 64px 0 auto auto; width: 340px; max-height: calc(100dvh - 84px); border-left: 1px solid #8f753c; border-radius: 0 0 0 12px; }
+  .pp-tab { left: auto; right: 16px; }
 }
-.pp-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid rgba(212, 175, 55, .2); }
-.pp-body { overflow-y: auto; padding: 6px 14px 18px; overscroll-behavior: contain; }
-.pp-row { display: grid; grid-template-columns: 92px 1fr auto; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); align-items: baseline; font-size: 14px; }
-.lab { color: #b9a46a; font-size: 12.5px; }
-.val { word-break: break-all; } .val.unk { color: #777; }
-.link { text-decoration: none; }
-.src { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid #555; color: #aaa; white-space: nowrap; }
-.src.official { border-color: #e9c46a; color: #e9c46a; } .src.page { border-color: #c9a227; color: #d8c27a; }
-.src.ai { border-color: #7aa7d8; color: #9cc2ea; } .src.user { border-color: #8fcf9a; color: #a9e0b2; } .src.none { border-color: #444; color: #777; }
-.note { grid-column: 2 / -1; font-size: 11.5px; color: #8d8d8d; margin-top: 2px; }
-.pp-warn { margin: 8px 14px 0; padding: 8px 10px; border: 1px solid #a33; border-radius: 8px; color: #f0a0a0; font-size: 13px; }
-.pp-more { margin-top: 10px; } .pp-more summary { cursor: pointer; padding: 6px 0; }
-.pp-form { display: grid; gap: 8px; padding-top: 6px; }
-.pp-in { display: grid; grid-template-columns: 92px 1fr 28px; align-items: center; gap: 8px; }
-.pp-in .input { width: 100%; min-width: 0; }
-.x { background: none; border: 0; color: #999; font-size: 14px; }
-.gap { gap: 8px; }
-.gold { color: #e9c46a; }
 </style>

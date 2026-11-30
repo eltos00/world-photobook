@@ -105,3 +105,24 @@ node /tmp/wp-test-body-size.mjs
 
 `web/src/vision.worker.ts`：MediaPipe Pose Landmarker lite ＋ MobileNetV2 ＋ 畫質計算。
 在 Chrome（桌機）實測：首張含模型載入約 2.4 秒、之後約 0.2 秒；主執行緒長任務 0 次、最長畫格間隔 17 ms。
+
+## 6. V2 瀏覽面板與本機視覺
+
+一般瀏覽直接讀取檢視器目前載入的圖片。原站圖片受 CORS 限制時顯示失敗狀態。切換圖片、圖片來源或關閉檢視器時會中止請求並終止 Worker。瀏覽快取最多 16 筆，依圖片實際網址和未成年狀態區分，保留至本次頁面工作階段。進階尺寸工具預設收合，展開後才載入表單。收合工具、收合人物面板及換照片會清除進階輸入。
+
+- **圖片理解**沿用 Pose Landmarker Lite、MobileNetV2 與畫質管線。可見輪廓沿用 Selfie Segmenter，只在未標記疑似未成年且偵測到一位人物時顯示。一般瀏覽只產生輪廓 PNG，圍度、比例、罩杯、身高及年齡不由圖片填入。
+- **公開資料**讀取照片已帶入的原始標題、描述及標籤，並保留原始來源連結。未新增原始頁擷取或跨站搜尋。已公開的欄位保留來源標記，無可靠資料顯示「—」。
+- **尺寸資料**優先使用可歸屬的公開數值，再使用該照片中已記錄本人同意的皮尺資料。日規罩杯須有日規來源資訊或可用的本人量測；校準估算保留在進階工具。三個狀態分開顯示。
+- **執行資源**仍使用本專案既有權重，新增模型和套件為零。ONNX Runtime Web 1.31.1 的靜態執行檔沿用既有 jsDelivr 來源。Worker 阻擋遙測和其他外部 fetch；原圖由瀏覽器直接向顯示來源讀取，推論在本機執行。
+
+### 多模態模型評估
+
+現有 MobileNetV2 是固定類別分類器，搭配姿勢、前景遮罩及像素特徵可產生欄位。現行文字助手亦無法看圖。自由描述與視覺問答需要另接多模態模型。本次只查核候選模型的官方資料和公開匯出權重，未整合或下載候選模型。大小為指定量化組合的主要 ONNX 權重加總，未含執行檔、Tokenizer、解碼暫存及 GPU 記憶體。
+
+| 模型 | 權重與授權 | 手機瀏覽器評估 |
+|---|---|---|
+| [SmolVLM2 500M](https://huggingface.co/HuggingFaceTB/SmolVLM2-500M-Video-Instruct/tree/main/onnx) | q4 約 485 MB，Apache-2.0 | 可做圖像描述、問答，也能處理影片。有 ONNX 匯出，下載與記憶體成本仍高於目前瀏覽管線，手機 WebGPU 未實測。 |
+| [Qwen3-VL 2B](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) | [社群 WebGPU q4f16 匯出](https://huggingface.co/huggingworld/Qwen3-VL-2B-Instruct-ONNX)約 1.37 GB，兩方模型卡皆標 Apache-2.0 | 支援多語視覺問答與圖片文字理解。此匯出有 Transformers.js WebGPU 用法，權重下載及 GPU 記憶體需求偏高，手機未實測。 |
+| [Florence-2-base](https://huggingface.co/onnx-community/Florence-2-base) | q4 約 333 MB（合併解碼器、詞嵌入、編碼器及視覺編碼器），MIT | 有 Transformers.js WebGPU 示範，支援描述、物件及區域任務。是三款中權重較小的描述模型，手機未實測。 |
+
+[手機版面截圖](assets/persona-panel-v2-mobile.webp)取自桌面 Chromium 的 Pixel 7 模擬視窗，使用合成測試照片和人物資料。
