@@ -61,6 +61,16 @@
           <button type="button" class="btn small" @click="logout">登出</button>
         </template>
       </form>
+      <div v-if="dupEmail" class="dup-mask" @click.self="dupEmail = ''">
+        <div class="dup-card panel" role="alertdialog" aria-modal="true">
+          <h2 class="serif">此信箱已經註冊過</h2>
+          <p><b>{{ dupEmail }}</b> 已經有帳號了，不需要再註冊一次。</p>
+          <p class="muted">請直接用原本的密碼登入；忘記密碼的話可以寄送重設信。</p>
+          <button type="button" class="btn primary" style="width:100%" @click="dupGo('login')">前往登入</button>
+          <button type="button" class="btn small" style="width:100%" @click="dupGo('forgot')">忘記密碼</button>
+          <button type="button" class="btn ghost small" @click="dupEmail = ''">改用其他信箱</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -98,6 +108,8 @@ const info = ref('')
 const busy = ref(false)
 const recovering = ref(false)
 const cooldown = ref(0)
+const dupEmail = ref('')
+function dupGo(m: 'login' | 'forgot') { dupEmail.value = ''; switchMode(m); pw.value = '' }
 function switchMode(m: 'login' | 'signup' | 'forgot') { mode.value = m; loginErr.value = ''; info.value = '' }
 function authMessage(m: string) {
   if (/Invalid login/i.test(m)) return '電子郵件或密碼錯誤'
@@ -147,8 +159,13 @@ async function submit() {
       const { error } = await sb.auth.signInWithPassword({ email: email.value, password: pw.value })
       if (error) throw error
     } else {
-      const { data, error } = await sb.auth.signUp({ email: email.value, password: pw.value })
-      if (error) throw error
+      const { data, error } = await sb.auth.signUp({ email: email.value.trim(), password: pw.value })
+      if (error) {
+        if (/already registered|already exists/i.test(error.message)) { dupEmail.value = email.value.trim(); return }
+        throw error
+      }
+      // 為防止帳號探測，Supabase 對已註冊信箱不回傳錯誤，而是回傳沒有任何登入身分的使用者
+      if (data.user && (data.user.identities?.length ?? 0) === 0) { dupEmail.value = email.value.trim(); return }
       if (!data.session) { info.value = '已寄出確認信，請到信箱點選連結後再回來登入。'; mode.value = 'login'; return }
     }
     if (await refreshAuth()) await boot()
@@ -195,6 +212,10 @@ onMounted(async () => {
 .login-card { width: min(380px, 100%); display: grid; gap: 14px; justify-items: center; text-align: center; padding: 34px 28px; }
 .login-card h1 { margin: 0; letter-spacing: .2em; font-weight: 500; }
 .login-card p { margin: 0; }
+.dup-mask { position: fixed; inset: 0; z-index: 260; background: rgba(0,0,0,.65); display: grid; place-items: center; padding: 20px; }
+.dup-card { width: min(340px, 100%); display: grid; gap: 12px; justify-items: center; text-align: center; padding: 26px 22px; }
+.dup-card h2 { margin: 0; font-weight: 500; font-size: 20px; }
+.dup-card p { margin: 0; word-break: break-all; }
 .err { color: #f0a399; font-size: 13px; }
 .ok { color: #a8dbb4; font-size: 13px; }
 </style>
