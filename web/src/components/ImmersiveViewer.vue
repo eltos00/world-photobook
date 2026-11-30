@@ -151,7 +151,7 @@ async function srClick() {
   srBusy.value = true; srPct.value = 0; srDetail.value = ''; srMsg.value = `準備 AI 高清化 ×${key === 'x4' ? 4 : 2}…`
   try {
     const prog = (m: any) => {
-      if (m.type === 'download') { srMsg.value = `下載 AI 模型（只需一次）${m.total ? Math.round(m.loaded / m.total * 100) + '%' : ''}`; srPct.value = m.total ? Math.round(m.loaded / m.total * 100) : 0 }
+      if (m.type === 'download') { srMsg.value = `${m.cached ? '從手機載入 AI 模型（已下載過，不耗流量）' : '第一次使用，下載 AI 模型（之後不用再下載）'} ${m.total ? Math.round(m.loaded / m.total * 100) + '%' : ''}`; srPct.value = m.total ? Math.round(m.loaded / m.total * 100) : 0 }
       else if (m.type === 'stage') srMsg.value = m.text
       else if (m.type === 'progress') { srPct.value = Math.round(m.done / m.total * 100); srMsg.value = `AI 高清化 ${m.done}／${m.total} 塊${m.eta ? `，約剩 ${m.eta} 秒` : ''}` }
     }

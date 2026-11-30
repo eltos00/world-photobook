@@ -21,13 +21,22 @@ async function getPipe(key: string, device: string, f16: boolean, safe = false) 
     lib.env.useBrowserCache = true
   }
   const m = MODELS[key]
+  // 已下載過的模型存在瀏覽器快取裡，這時只是從手機讀取，不是重新下載（transformers.js 讀快取時也會回報進度）
+  let cached = false
+  try {
+    for (const name of await caches.keys()) {
+      if (!/transformers/i.test(name)) continue
+      const c = await caches.open(name)
+      if ((await c.keys()).some((r) => r.url.includes(m.id) && r.url.includes('.onnx'))) { cached = true; break }
+    }
+  } catch { /* 無法檢查快取 */ }
   // WebGPU：支援 fp16 就用 fp16（較小較快），否則 fp32；WASM：x2 用 fp32（8 MB）、x4 用 8-bit 量化（約 22 MB）
   const dtype = safe ? 'fp32' : device === 'webgpu' ? (f16 ? 'fp16' : 'fp32') : key === 'x2' ? 'fp32' : 'q8'
   const p = await lib.pipeline('image-to-image', m.id, {
     device, dtype,
     // 安全模式：關閉記憶體重複使用與圖形最佳化（較慢但最穩定）
     session_options: safe ? { enableMemPattern: false, enableCpuMemArena: false, graphOptimizationLevel: 'disabled' } : { enableMemPattern: false },
-    progress_callback: (e: any) => { if (e.status === 'progress') post({ type: 'download', loaded: e.loaded || 0, total: e.total || 0, file: e.file || '' }) },
+    progress_callback: (e: any) => { if (e.status === 'progress') post({ type: 'download', cached, loaded: e.loaded || 0, total: e.total || 0, file: e.file || '' }) },
   })
   pipes.set(k, p)
   return p
