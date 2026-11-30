@@ -56,6 +56,7 @@
       <button v-if="srBusy" class="chip" @click="srCancel">取消</button>
       <button v-else class="chip" @click="srMsg = ''; srDetail = ''">關閉</button>
     </div>
+    <PersonaPanel v-if="personaOn && cur" :photo="cur" :src="src" :loaded="loaded" />
     <slot />
   </div>
 </template>
@@ -64,6 +65,8 @@
 // 沉浸式檢視器：全螢幕到螢幕邊緣、操作介面 3 秒內自動淡出、1–30 倍縮放、慣性漂移與邊界回彈、跟手翻頁
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import PersonaPanel from './PersonaPanel.vue'
+import { personaEnabled } from '../persona'
 import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, upscale } from '../sr'
 import { findSr, saveSr } from '../srstore'
@@ -81,6 +84,7 @@ const W = ref(innerWidth), H = ref(innerHeight)
 const z = reactive({ s: 1, x: 0, y: 0 })
 const trackX = ref(0), pullY = ref(0)
 const loaded = ref(false)
+const personaOn = personaEnabled()
 const tier = ref(0)
 const hi = ref(false)
 const ui = ref(true)

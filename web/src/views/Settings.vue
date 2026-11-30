@@ -90,6 +90,13 @@
     </section>
 
     <section class="panel">
+      <h2 class="serif">AI 寫真人物資訊</h2>
+      <label class="check"><input type="checkbox" :checked="personaOn" @change="setPersona(($event.target as HTMLInputElement).checked)" />在照片檢視器顯示「人物資訊」面板（預設收合）</label>
+      <p class="muted small">姓名、年齡、身高、三圍只取自原始網頁文字或你自己輸入的資料；服裝、攝影風格、姿勢、構圖與畫質由本機 AI 在你的裝置上分析（MediaPipe Pose ＋ MobileNetV2，首次使用約下載 35 MB，不消耗任何搜尋 API 額度）。不做人臉辨識、不以外貌推測年齡、國籍或身形尺寸。</p>
+      <button class="btn small" @click="clearPersona">清除本機分析紀錄</button>
+    </section>
+
+    <section class="panel">
       <h2 class="serif">AI 輔助（選配）</h2>
       <p class="small">推薦改用免費的 <router-link to="/ai" class="gold">本機 AI 助手</router-link>：模型直接在手機上執行，不需金鑰也不收費。下方雲端 API 設定可留空。</p>
       <p class="muted small">雲端無法連到你電腦上的 Ollama；請使用可從網際網路存取的 OpenAI 相容 API。AI 不是必要功能。只用於翻譯標題、擴充搜尋詞、整理別名；AI 產生的內容一律標記為待確認，不會建立人物、網址或來源資料。</p>
@@ -144,7 +151,11 @@ import Icon from '../components/Icon.vue'
 import { api, get, post, put, searchEngine } from '../api'
 import { sb } from '../sb'
 import { useApp } from '../stores/app'
+import { personaEnabled, setPersonaEnabled } from '../persona'
 const app = useApp()
+const personaOn = ref(personaEnabled())
+function setPersona(on: boolean) { setPersonaEnabled(on); personaOn.value = on; app.toast(on ? '已啟用（重新打開照片後生效）' : '已停用') }
+function clearPersona() { try { localStorage.removeItem('wp-persona-vision') } catch { /* 略過 */ } app.toast('已清除本機 AI 分析紀錄（你輸入的人物資料保留）') }
 const s = reactive<any>({})
 const themes = [
   { key: 'blackgold', label: '黑金', bg: '#0b0b0d', fg: '#c9a96e' },
