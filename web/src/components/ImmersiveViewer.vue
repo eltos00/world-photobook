@@ -21,6 +21,9 @@
         <div class="muted tiny">{{ subtitle || `${idx + 1} / ${photos.length}` }}</div>
       </div>
       <span class="spacer" />
+      <button v-if="srAvail" class="chip" :class="{ on: aiOn && !!aiRes[idx], dim: !!srWhy }" :title="srWhy || 'AI 高清化（在你的裝置上處理，不上傳）'" @click="srClick">
+        {{ srBusy ? '處理中' : aiRes[idx] ? (aiOn ? 'AI 高清' : '原圖') : 'AI 高清' }}
+      </button>
       <button class="chip" :class="{ on: fill === 'cover' }" title="填滿螢幕邊緣" @click="toggleFill">{{ fill === 'cover' ? '填滿' : '完整' }}</button>
       <button class="icon-btn" :title="playing ? '暫停' : '幻燈片'" @click="playing = !playing"><Icon :name="playing ? 'pause' : 'play'" /></button>
       <select v-if="playing" v-model.number="speed" class="speed" aria-label="幻燈片速度" @focus="hold = true" @blur="hold = false; poke()">
@@ -33,7 +36,7 @@
     <div class="ui bottom" @pointerdown.stop="poke">
       <div class="meta">
         <span class="q" :class="qualityClass">{{ qualityLabel }}</span>
-        <span v-if="cur.width"> · 原圖 {{ cur.width }}×{{ cur.height }}</span><span v-else> · 解析度待確認</span>
+        <span v-if="shownDim"> · {{ shownDim }}</span><span v-else-if="cur.width"> · 原圖 {{ cur.width }}×{{ cur.height }}</span><span v-else> · 解析度待確認</span>
         <span> · {{ Math.round(z.s * 100) }}%</span>
         <span v-if="cur.author"> · 攝影：{{ cur.author }}</span>
         <span v-if="cur.license"> · {{ cur.license }}</span>
@@ -44,6 +47,12 @@
         <input class="range" type="range" min="0" :max="photos.length - 1" :value="idx" @input="jump(Number(($event.target as HTMLInputElement).value))" />
       </div>
     </div>
+    <div v-if="srMsg" class="srbox ui-click" @pointerdown.stop>
+      <span>{{ srMsg }}</span>
+      <div v-if="srPct >= 0" class="bar"><i :style="{ width: srPct + '%' }" /></div>
+      <button v-if="srBusy" class="chip" @click="srCancel">取消</button>
+      <button v-else class="chip" @click="srMsg = ''">關閉</button>
+    </div>
     <slot />
   </div>
 </template>
@@ -52,6 +61,8 @@
 // 沉浸式檢視器：全螢幕到螢幕邊緣、操作介面 3 秒內自動淡出、1–30 倍縮放、慣性漂移與邊界回彈、跟手翻頁
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import { findLarger } from '../hires'
+import { cancelUpscale, corsBlocked, pickScale, upscale } from '../sr'
 
 const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void }>()
@@ -100,9 +111,53 @@ function tiers(p: any, high = false): { url: string; label: string; kind: string
   return out.filter((t, i, a) => t.url && a.findIndex((x) => x.url === t.url) === i)
 }
 const list = computed(() => tiers(cur.value, hi.value))
-const src = computed(() => list.value[Math.min(tier.value, list.value.length)]?.url || '')
-const qualityLabel = computed(() => list.value[tier.value]?.label || '僅原站瀏覽')
-const qualityClass = computed(() => list.value[tier.value]?.kind || 'none')
+const baseSrc = computed(() => list.value[Math.min(tier.value, list.value.length)]?.url || '')
+// ── 高清化：(1) 原站大圖自動升級 (2) 本機 AI 超解析度（只處理來源允許顯示的照片）
+const upg = reactive<Record<number, { url: string; w: number; h: number }>>({})
+const aiRes = reactive<Record<number, { url: string; w: number; h: number; scale: number }>>({})
+const aiOn = ref(true)
+const srBusy = ref(false), srMsg = ref(''), srPct = ref(-1)
+const tried = new Set<number>()
+const src = computed(() => (aiOn.value && aiRes[idx.value]?.url) || (tier.value === 0 && upg[idx.value]?.url) || baseSrc.value)
+const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? `AI 高清化 ×${aiRes[idx.value].scale}（非原圖）` : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
+const qualityClass = computed(() => aiOn.value && aiRes[idx.value] ? 'ai' : tier.value === 0 && upg[idx.value] ? 'full' : list.value[tier.value]?.kind || 'none')
+const shownDim = computed(() => nat.w ? `${nat.w}×${nat.h}` : '')
+const srAvail = computed(() => !!cur.value.display && !!baseSrc.value)
+const srWhy = computed(() => {
+  const u = upg[idx.value]?.url || baseSrc.value
+  if (corsBlocked(u)) return '這個網站不允許瀏覽器讀取圖片資料，無法 AI 處理'
+  if (nat.w && Math.max(nat.w, nat.h) >= 2000 && !aiRes[idx.value]) return '已是高畫質（長邊 ≥ 2000px），不需要 AI 放大'
+  return ''
+})
+async function tryUpgrade() {
+  const i = idx.value
+  if (tried.has(i) || !cur.value.display || tier.value !== 0 || upg[i] || aiRes[i]) return
+  tried.add(i)
+  const r = await findLarger(baseSrc.value, nat.w)
+  if (r) upg[i] = r
+}
+async function srClick() {
+  const i = idx.value
+  if (srBusy.value) return
+  if (aiRes[i]) { aiOn.value = !aiOn.value; return }
+  if (srWhy.value) { srMsg.value = srWhy.value; srPct.value = -1; return }
+  const key = pickScale(Math.max(nat.w, nat.h))
+  if (!key) { srMsg.value = '圖片尚未載入完成'; return }
+  srBusy.value = true; srPct.value = 0; srMsg.value = `準備 AI 高清化 ×${key === 'x4' ? 4 : 2}…`
+  try {
+    const r = await upscale(upg[i]?.url || baseSrc.value, key, (m) => {
+      if (m.type === 'download') { srMsg.value = `下載 AI 模型（只需一次）${m.total ? Math.round(m.loaded / m.total * 100) + '%' : ''}`; srPct.value = m.total ? Math.round(m.loaded / m.total * 100) : 0 }
+      else if (m.type === 'stage') srMsg.value = m.text
+      else if (m.type === 'progress') { srPct.value = Math.round(m.done / m.total * 100); srMsg.value = `AI 高清化 ${m.done}／${m.total} 塊${m.eta ? `，約剩 ${m.eta} 秒` : ''}` }
+    })
+    aiRes[i] = { ...r, scale: key === 'x4' ? 4 : 2 }; aiOn.value = true
+    srMsg.value = i === idx.value ? '' : `第 ${i + 1} 張已完成 AI 高清化`
+  } catch (e: any) {
+    srPct.value = -1
+    srMsg.value = e.kind === 'cancel' ? '' : e.message
+  } finally { srBusy.value = false }
+}
+function srCancel() { cancelUpscale(); srBusy.value = false; srMsg.value = '' }
 const slides = computed(() => [-1, 0, 1].map((off) => {
   const i = idx.value + off
   const p = props.photos[i]
@@ -114,6 +169,7 @@ function onLoad() {
   loaded.value = true
   const im = imgBox.el; if (im) { nat.w = im.naturalWidth; nat.h = im.naturalHeight }
   preload()
+  tryUpgrade()
 }
 function onError() { if (tier.value < list.value.length) tier.value++ }
 watch(idx, () => { tier.value = 0; hi.value = false; loaded.value = false; z.s = 1; z.x = 0; z.y = 0; nat.w = 0; emit('index', idx.value) })
@@ -396,7 +452,7 @@ onMounted(() => {
   root.value?.focus()
   document.addEventListener('keydown', onKey)
   addEventListener('resize', onResize)
-  if (localStorage.getItem('wp-auto-fs') !== '0') enterFs()
+  if (localStorage.getItem('wp-auto-fs') === '1') enterFs()
   poke()
 })
 onBeforeUnmount(() => {
@@ -404,6 +460,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey); removeEventListener('resize', onResize)
   for (const im of pre.values()) im.src = ''
   pre.clear()
+  if (srBusy.value) cancelUpscale()
+  for (const r of Object.values(aiRes)) URL.revokeObjectURL(r.url)
 })
 </script>
 
@@ -429,6 +487,12 @@ onBeforeUnmount(() => {
 .range { flex: 1; accent-color: var(--gold, #d4b46a); }
 .q.full { color: #9be59b; } .q.preview { color: #e5d79b; } .q.thumb { color: #e5a59b; }
 .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #555; background: #0006; color: #ddd; }
+.chip.dim { opacity: .45; }
+.q.ai { color: #9bd3e5; }
+.srbox { position: absolute; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; border-radius: 14px; background: #000c; border: 1px solid #c9a85c55; font-size: 13px; color: #eee; max-width: 92vw; flex-wrap: wrap; justify-content: center; }
+.srbox .bar { width: 120px; height: 4px; border-radius: 2px; background: #333; overflow: hidden; }
+.srbox .bar i { display: block; height: 100%; background: var(--gold, #d4b46a); transition: width .3s; }
 .chip.on { border-color: var(--gold, #d4b46a); color: var(--gold, #d4b46a); }
 .speed { background: #0008; color: #ddd; border: 1px solid #555; border-radius: 8px; padding: 3px; }
 </style>
