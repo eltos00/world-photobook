@@ -14,6 +14,7 @@
         <span>{{ t.label }}</span>
       </router-link>
     </nav>
+    <InstallPrompt />
     <transition-group name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </transition-group>
@@ -69,6 +70,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
+import InstallPrompt from './components/InstallPrompt.vue'
 import { useApp } from './stores/app'
 import { authState, get, refreshAuth } from './api'
 import { sb } from './sb'

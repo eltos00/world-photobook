@@ -1,3 +1,4 @@
+import './install'
 import './authhash'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
