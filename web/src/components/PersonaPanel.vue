@@ -23,6 +23,16 @@
           <span class="src" :class="F(r.k).src">{{ SRC_LABEL[F(r.k).src] }}</span>
           <span v-if="F(r.k).note && r.k !== 'source'" class="note">{{ F(r.k).note }}</span>
         </div>
+        <!-- 圖片內容理解（Qwen3.5-0.8B）：設定頁選擇模型後才出現；翻頁會立即中止 -->
+        <div v-if="capState.model" class="pp-cap">
+          <div class="row" style="gap:8px;align-items:center">
+            <span class="lab">圖片描述</span><span class="src ai">本機 AI 視覺估算</span><span class="spacer" />
+            <button v-if="!caption && !capBusy" class="chip" @click="runCaption">描述這張照片</button>
+            <button v-if="capBusy" class="chip" @click="stopCaption">停止</button>
+          </div>
+          <div v-if="caption" class="cap-text">{{ caption.text }}</div>
+          <div class="note">{{ capMsg || (caption ? `Qwen3.5-0.8B・${(caption.ms / 1000).toFixed(1)} 秒・只描述畫面內容，不判斷身分與年齡` : '') }}</div>
+        </div>
         <details class="pp-more">
           <summary class="muted tiny">本機 AI 視覺分析細節</summary>
           <div v-for="r in AI_ROWS" :key="r.k" class="pp-row">
@@ -70,6 +80,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { buildPersona, getUser, jpCup, JP_CUPS, setUser, SRC_LABEL, USER_KEYS, type Field, type UserData, type Vision, getVision, forgetVision, photoKey } from '../persona'
 import { analyze } from '../vision'
+import { capState, capProgress, describe, getCaption } from '../caption'
 import BodySizePanel from '../image-analysis/BodySizePanel.vue'
 import { bodyModuleId } from '../image-analysis/modules/body-outline'
 import { listModules, cached as iaCached, type AnalysisResult } from '../image-analysis'
@@ -130,8 +141,32 @@ async function run(force: boolean) {
   if (my !== token) return
   vision.value = v; busy.value = false
 }
+// ── 圖片描述（Qwen3.5-0.8B）──
+const caption = ref<{ text: string; ms: number } | null>(null)
+const capBusy = ref(false)
+const capMsg = ref('')
+let capCtl: AbortController | null = null
+let capTimer = 0
+function stopCaption() { capCtl?.abort(); capCtl = null; capBusy.value = false; capMsg.value = '' }
+async function runCaption() {
+  if (!capState.model || capBusy.value || !props.src) return
+  stopCaption()
+  const ctl = new AbortController(); capCtl = ctl
+  capBusy.value = true
+  capMsg.value = capState.status === 'ready' ? '本機 AI 描述中…' : '載入 Qwen3.5-0.8B（第一次需下載約 650～720 MB）…'
+  const tick = window.setInterval(() => { if (capState.status === 'loading') capMsg.value = `下載／載入模型 ${capProgress()}%…`; else if (capBusy.value) capMsg.value = '本機 AI 描述中…' }, 700)
+  try { const v = await describe(props.photo, props.src, ctl.signal); if (capCtl === ctl) caption.value = v; if (capCtl === ctl) capMsg.value = '' }
+  catch (e: any) { if (capCtl === ctl && !ctl.signal.aborted) capMsg.value = e.message }
+  finally { clearInterval(tick); if (capCtl === ctl) { capBusy.value = false; capCtl = null } }
+}
+watch(() => [props.photo, props.loaded, props.src] as const, () => {
+  stopCaption(); clearTimeout(capTimer)
+  caption.value = capState.model ? getCaption(props.photo) : null
+  // 自動描述：照片載入完成並停留 1.5 秒、面板展開時才開始（快速翻頁不會排隊）
+  if (capState.model && capState.auto && !caption.value && props.loaded && open.value) capTimer = window.setTimeout(runCaption, 1500)
+}, { immediate: true })
 watch(() => [props.photo, props.loaded, props.src] as const, () => { token++; busy.value = false; editing.value = false; schedule() }, { immediate: true })
-onBeforeUnmount(() => { clearTimeout(timer); token++ })
+onBeforeUnmount(() => { clearTimeout(timer); token++; stopCaption(); clearTimeout(capTimer) })
 
 // 編輯
 const form = reactive<UserData & Record<string, any>>({})
@@ -176,6 +211,8 @@ function clearAll() {
 .src.ai { border-color: #7aa7d8; color: #9cc2ea; } .src.user { border-color: #8fcf9a; color: #a9e0b2; } .src.none { border-color: #444; color: #777; }
 .note { grid-column: 2 / -1; font-size: 11.5px; color: #8d8d8d; margin-top: 2px; }
 .pp-warn { margin: 8px 14px 0; padding: 8px 10px; border: 1px solid #a33; border-radius: 8px; color: #f0a0a0; font-size: 13px; }
+.pp-cap { margin-top: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+.cap-text { margin: 6px 0 2px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .pp-more { margin-top: 10px; } .pp-more summary { cursor: pointer; padding: 6px 0; }
 .pp-form { display: grid; gap: 8px; padding-top: 6px; }
 .pp-in { display: grid; grid-template-columns: 92px 1fr 28px; align-items: center; gap: 8px; }

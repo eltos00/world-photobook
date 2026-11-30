@@ -1,0 +1,55 @@
+// 搜尋歷史：每次圖片搜尋的完整結果存在這支裝置（IndexedDB），重新打開不必再次呼叫任何搜尋 API、不消耗額度。
+// 只保存搜尋結果本身（標題、網址、縮圖網址、尺寸、授權），不下載或保存任何圖片檔。
+export interface HistoryEntry {
+  id: number
+  at: number            // 搜尋時間
+  label: string         // 關鍵字或主題
+  mode: string          // 搜尋模式說明
+  engines: string[]
+  count: number         // 照片數
+  apiCalls: number      // 當時消耗的 API 次數
+  cover: string         // 第一張縮圖網址
+  res: any              // 完整結果（items、totals、per_engine…）
+}
+export interface HistoryMeta extends Omit<HistoryEntry, 'res'> {}
+
+const DB = 'wp-search-history', STORE = 'runs', MAX = 150
+let dbp: Promise<IDBDatabase> | null = null
+function db() {
+  dbp ||= new Promise((ok, fail) => {
+    const r = indexedDB.open(DB, 1)
+    r.onupgradeneeded = () => { const s = r.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true }); s.createIndex('at', 'at') }
+    r.onsuccess = () => ok(r.result)
+    r.onerror = () => fail(r.error)
+  })
+  return dbp
+}
+const req = <T>(r: IDBRequest<T>) => new Promise<T>((ok, fail) => { r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error) })
+const store = async (mode: IDBTransactionMode) => (await db()).transaction(STORE, mode).objectStore(STORE)
+
+/** 保存一次搜尋（沒有照片的搜尋不保存）；超過上限時刪除最舊的紀錄 */
+export async function saveSearch(e: Omit<HistoryEntry, 'id' | 'at' | 'count' | 'cover' | 'apiCalls'>): Promise<number | null> {
+  const items = e.res?.items || []
+  if (!items.length) return null
+  try {
+    // 深拷貝成純資料（移除 Vue 代理），才能存進 IndexedDB
+    const res = JSON.parse(JSON.stringify(e.res))
+    const entry = { ...e, res, at: Date.now(), count: items.length, apiCalls: Number(e.res?.totals?.api_calls || 0), cover: items[0]?.thumb_url || '' }
+    const id = await req((await store('readwrite')).add(entry)) as number
+    const all = await listSearches()
+    if (all.length > MAX) { const s = await store('readwrite'); for (const x of all.slice(MAX)) s.delete(x.id) }
+    return id
+  } catch { return null } // 空間不足或瀏覽器不支援時略過，不影響搜尋
+}
+/** 列出歷史（新到舊，不含完整結果，讀取較快） */
+export async function listSearches(): Promise<HistoryMeta[]> {
+  try {
+    const all = await req((await store('readonly')).getAll()) as HistoryEntry[]
+    return all.map(({ res, ...m }) => m).sort((a, b) => b.at - a.at)
+  } catch { return [] }
+}
+export async function getSearch(id: number): Promise<HistoryEntry | null> {
+  try { return (await req((await store('readonly')).get(id))) as HistoryEntry || null } catch { return null }
+}
+export async function deleteSearch(id: number) { try { await req((await store('readwrite')).delete(id)) } catch { /* 略過 */ } }
+export async function clearSearches() { try { await req((await store('readwrite')).clear()) } catch { /* 略過 */ } }

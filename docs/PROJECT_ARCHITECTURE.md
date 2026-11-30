@@ -51,8 +51,9 @@ supabase/
 | 人體姿勢 | MediaPipe Pose Landmarker lite（@mediapipe/tasks-vision 1.2.3） | 5.8 MB（＋wasm 15 MB） | Web Worker，CPU | 33 個骨架點 → 景別、朝向、姿勢、角度傾向、構圖、人數 |
 | 服裝／場景 | MobileNetV2（ONNX model zoo，ImageNet 1000 類） | 14 MB | onnxruntime-web WASM（Worker） | 比基尼、泳裝、禮服、和服…；海灘、山景、花園… |
 | 畫質 | 直接計算（拉普拉斯變異數、亮度、飽和度） | — | Worker | 清晰度、曝光、色調 |
+| 圖片內容理解（選配） | onnx-community/Qwen3.5-0.8B-ONNX-OPT（Apache-2.0） | q4f16 約 645 MB／q4 約 715 MB（Hugging Face 下載後快取） | Transformers.js 4.3.2，WebGPU（無則 WASM），`caption.worker.ts` | 繁體中文描述場景、服裝、姿勢、光線、構圖；設定頁選擇，預設不使用 |
 
-**目前沒有**：多模態視覺語言模型（圖片描述、圖片問答）、圖文嵌入（相似圖片、自然語言搜圖）。候選評估見 `docs/CODEX_HANDOFF.md` 第 6 節。
+**目前沒有**：圖文嵌入（相似圖片、自然語言搜圖）。候選評估見 `docs/CODEX_HANDOFF.md` 第 6 節。
 
 ## 4. 圖片資料流
 
@@ -76,6 +77,8 @@ supabase/
 - `localStorage['wp-ia-results']`：擴充模組結果（最多 600 筆，`<photoKey>|<moduleId>`）
 - `localStorage['wp-persona']`：面板啟用（'0' 為停用）；`'wp-persona-open'`：展開狀態
 - IndexedDB `wp-sr`：AI 超高清成果
+- IndexedDB `wp-search-history`：圖片搜尋歷史（最多 150 次，完整結果；重新打開不消耗額度）
+- `localStorage['wp-caption']`：Qwen3.5 圖片描述（最多 300 筆）；`'wp-vlm'`、`'wp-vlm-auto'`：模型選擇與自動描述
 
 ## 5. 資料庫（Supabase，schema `public`，前綴 `wp_`）
 
