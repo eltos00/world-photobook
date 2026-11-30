@@ -43,7 +43,13 @@ export interface Hit {
   album_key?: string; album_title?: string; flickr_id?: string;
   grade: "A" | "B" | "C"; // A 站內完整展示、B 授權縮圖＋原站、C 僅資訊與連結（縮圖來自搜尋服務）
 }
-export interface EngineResult { hits: Hit[]; calls: number; exhausted: boolean; note?: string }
+export interface EngineResult { hits: Hit[]; calls: number; exhausted: boolean; note?: string; old?: number }
+
+// 近期優先：只收最近 N 年的照片（0＝不限）；日期不明的照片保留但排序較後
+export function cutoffYear(cfg: any) { const y = Number(cfg?.recent_years) || 0; return y > 0 ? new Date().getUTCFullYear() - y : 0; }
+const isOld = (d: string | undefined, cut: number) => cut > 0 && /^\d{4}/.test(d || "") && Number(String(d).slice(0, 4)) < cut;
+// Openverse 沒有日期欄位：近期模式下排除博物館、圖書館、典藏機構等以舊照片為主的來源
+const GLAM = /museum|smithsonian|librar|europeana|nypl|rijks|metropolitan|brooklyn|cleveland|archive|digitalt|statens|thorvaldsen|science|nasa|biodiversity|phylopic|geograph|wellcome|getty|gallery/i;
 
 const strip = (s: string) => (s || "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
 const ext = (u: string) => (u.match(/\.(jpe?g|png|webp|gif|tiff?|avif)(?:$|\?)/i)?.[1] || "").toLowerCase().replace("jpeg", "jpg");
@@ -66,7 +72,9 @@ async function commons(q: string, page: number, cfg: any): Promise<EngineResult>
       description: v("ImageDescription").slice(0, 500), author: v("Artist").slice(0, 160), license: v("LicenseShortName"),
       tags: v("Categories").split("|").filter(Boolean).slice(0, 40), published_at: /^\d{4}/.test(d) ? d : "", fmt: ext(ii.url), sha1: ii.sha1 || "", grade: "A" });
   }
-  return { hits, calls: 1, exhausted: !j.continue };
+  const cut = cutoffYear(cfg);
+  const kept = hits.filter((h) => !isOld(h.published_at, cut));
+  return { hits: kept, calls: 1, exhausted: !j.continue, old: hits.length - kept.length };
 }
 
 async function openverse(q: string, page: number, cfg: any): Promise<EngineResult> {
@@ -74,15 +82,19 @@ async function openverse(q: string, page: number, cfg: any): Promise<EngineResul
   const r = await safeFetch("https://api.openverse.org/v1/images/", { robots: false, minIntervalMs: 3100, retries: 1,
     params: { q, page_size: "20", page: String(page + 1), mature: "false" }, headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {} });
   const j = r.json();
-  const hits: Hit[] = (j.results || []).map((x: any) => ({ engine: "openverse", image_url: x.url, thumb_url: x.thumbnail || "", page_url: x.foreign_landing_url || "",
+  const cut = cutoffYear(cfg);
+  const all = j.results || [];
+  const res = cut ? all.filter((x: any) => !GLAM.test(`${x.source || ""} ${x.provider || ""}`)) : all;
+  const hits: Hit[] = res.map((x: any) => ({ engine: "openverse", image_url: x.url, thumb_url: x.thumbnail || "", page_url: x.foreign_landing_url || "",
     width: x.width || undefined, height: x.height || undefined, title: x.title || "", author: x.creator || "", license: `CC ${String(x.license || "").toUpperCase()} ${x.license_version || ""}`.trim(),
     tags: (x.tags || []).map((t: any) => t.name).slice(0, 30), fmt: (x.filetype || ext(x.url || "")).toLowerCase(), grade: "A" as const }));
-  return { hits, calls: 1, exhausted: page + 1 >= (j.page_count || 0) };
+  return { hits, calls: 1, exhausted: page + 1 >= (j.page_count || 0), old: all.length - res.length };
 }
 
-async function internetArchive(q: string, page: number): Promise<EngineResult> {
+async function internetArchive(q: string, page: number, cfg: any = {}): Promise<EngineResult> {
   const rows = 50;
-  const r = await safeFetch("https://archive.org/advancedsearch.php", { robots: false, params: { q: `(${q}) AND mediatype:image`, rows: String(rows), page: String(page + 1),
+  const cut = cutoffYear(cfg);
+  const r = await safeFetch("https://archive.org/advancedsearch.php", { robots: false, params: { q: `(${q}) AND mediatype:image${cut ? ` AND date:[${cut}-01-01 TO 9999-12-31]` : ""}`, rows: String(rows), page: String(page + 1),
     output: "json", "fl[]": ["identifier", "title", "date", "creator", "licenseurl", "description", "subject"] } });
   const first = (v: any) => (Array.isArray(v) ? v[0] : v);
   const docs = r.json().response?.docs || [];
@@ -121,6 +133,8 @@ async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> 
   const params: Record<string, string> = { text: q, per_page: "100", page: String(page + 1), media: "photos", content_type: "1", safe_search: "1",
     sort: "relevance", extras: FLICKR_EXTRAS };
   if (cfg.cc_only) params.license = "1,2,3,4,5,6,7,8,9,10";
+  const cut = cutoffYear(cfg);
+  if (cut) params.min_taken_date = `${cut}-01-01`;
   const j = await flickrCall(cfg, "flickr.photos.search", params);
   const hits: Hit[] = (j.photos?.photo || []).map((p: any) => {
     const b = flickrBest(p);
@@ -131,7 +145,8 @@ async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> 
       license: lic || "All rights reserved", tags: String(p.tags || "").split(" ").filter(Boolean).slice(0, 30), published_at: String(p.datetaken || "").slice(0, 10),
       fmt: ext(b.url), grade: lic ? "A" : "B", album_key: `flickr:${p.owner}`, album_title: p.ownername ? `${p.ownername}（Flickr）` : "Flickr 攝影師", flickr_id: String(p.id) } as Hit;
   }).filter((h: Hit) => h.image_url);
-  return { hits, calls: 1, exhausted: page + 1 >= (j.photos?.pages || 0) };
+  const kept = hits.filter((h) => !isOld(h.published_at, cut));
+  return { hits: kept, calls: 1, exhausted: page + 1 >= (j.photos?.pages || 0), old: hits.length - kept.length };
 }
 // 官方尺寸 API：取得攝影者允許的最大尺寸（搜尋結果沒有大圖時才呼叫）
 export async function flickrSizes(cfg: any, id: string) {
@@ -157,7 +172,7 @@ async function searxng(q: string, page: number, cfg: any): Promise<EngineResult>
 }
 
 export const RUNNERS: Record<string, (q: string, page: number, cfg: any) => Promise<EngineResult>> = {
-  commons, openverse, internet_archive: (q, p) => internetArchive(q, p), flickr, searxng,
+  commons, openverse, internet_archive: (q, p, c) => internetArchive(q, p, c), flickr, searxng,
 };
 
 // ------------------------------------------------------------ 多語言搜尋矩陣（零輸入：國家 × 攝影類型）
@@ -213,10 +228,17 @@ export async function engineConfigs() {
   const { data: rows } = await db().from("wp_engines").select("*").order("sort");
   const { data: priv } = await db().from("wp_private").select("key,value").in("key", ["flickr_key", "brave_key", "openverse_token"]);
   const { data: disc } = await db().from("wp_settings").select("value").eq("key", "discovery").maybeSingle();
+  const prefs = await searchPrefs();
   const secret = Object.fromEntries((priv || []).map((p: any) => [p.key, p.value]));
   const cfg: Record<string, any> = { flickr: { key: secret.flickr_key || "" }, brave_images: { key: secret.brave_key || "" },
     openverse: { token: secret.openverse_token || "" }, searxng: { url: disc?.value?.searxng_url || "" }, commons: {}, internet_archive: {} };
-  return (rows || []).map((r: any) => ({ ...r, cfg: cfg[r.key] || {}, ready: !r.needs_key || !!(cfg[r.key]?.key || cfg[r.key]?.url) }));
+  return (rows || []).map((r: any) => ({ ...r, cfg: { ...(cfg[r.key] || {}), recent_years: prefs.recent_years }, ready: !r.needs_key || !!(cfg[r.key]?.key || cfg[r.key]?.url) }));
+}
+// 搜尋偏好：預設只找最近 5 年
+export async function searchPrefs(): Promise<{ recent_years: number }> {
+  const { data } = await db().from("wp_settings").select("value").eq("key", "search_prefs").maybeSingle();
+  const y = Number(data?.value?.recent_years);
+  return { recent_years: Number.isFinite(y) && data?.value ? Math.max(0, Math.min(50, y)) : 5 };
 }
 
 export async function recordEngine(key: string, ok: boolean, results: number, edges: number[], err = "") {
@@ -329,6 +351,7 @@ export async function engineSearch(p: { country: string; theme: string; depth?: 
         pages[k] = pg + 1;
         if (r.exhausted || !r.hits.length) done.add(k);
         if (r.note) st.note = r.note;
+        if (r.old) bumpEx("超過近期年份範圍的舊照片", r.old);
         candidates += r.hits.length; st.candidates += r.hits.length;
         const edges = r.hits.map((h) => Math.max(h.width || 0, h.height || 0)).filter(Boolean);
         if (r.calls) await recordEngine(e.key, true, r.hits.length, edges);

@@ -40,7 +40,7 @@ function hostOf(u: string) { try { return new URL(u).hostname.replace(/^www\./, 
 export interface Item {
   id: string; key: string; engine: string; engines: string[]; title: string; page_url: string; host: string; source_kind: string;
   thumb_url: string; preview_url: string; image_url: string; width: number | null; height: number | null; size_known: boolean;
-  display: boolean; grade: string; license: string; author: string; themes: string[]; brand: string; album_key: string; album_title: string; score: number;
+  display: boolean; grade: string; license: string; author: string; themes: string[]; brand: string; album_key: string; album_title: string; score: number; date: string;
 }
 
 function fromHit(h: Hit, d: any, theme: string): Item {
@@ -52,18 +52,21 @@ function fromHit(h: Hit, d: any, theme: string): Item {
     : h.engine === "commons" && h.tags?.length ? { key: "commons:" + h.tags[0], title: h.tags[0] }
     : h.author ? { key: `${h.engine}:${h.author}`, title: `${h.author}` } : { key: "", title: "" };
   const display = h.grade === "A";
-  const score = (themes.length ? 30 : 0) + (theme && themes.includes(STORE_THEME[theme] || theme) ? 15 : 0) + Math.min(edge, 6000) / 6000 * 35 + (display ? 12 : 0) + 6;
+  // 近期加分：今年 +15，每早一年 −2；日期不明不加分
+  const yr = /^\d{4}/.test(h.published_at || "") ? Number(h.published_at!.slice(0, 4)) : 0;
+  const recent = yr ? Math.max(0, 15 - (new Date().getUTCFullYear() - yr) * 2) : 0;
+  const score = (themes.length ? 30 : 0) + (theme && themes.includes(STORE_THEME[theme] || theme) ? 15 : 0) + Math.min(edge, 6000) / 6000 * 35 + (display ? 12 : 0) + 6 + recent;
   return { id: `${h.engine}:${h.image_url || h.page_url}`, key: sameKey(h.page_url, h.image_url), engine: h.engine, engines: [h.engine], title: h.title || "", page_url: h.page_url,
     host, source_kind: SOCIAL.test(host) ? "social" : "web", thumb_url: h.thumb_url || "", preview_url: h.preview_url || "", image_url: h.image_url || "",
     width: h.width || null, height: h.height || null, size_known: !!edge, display, grade: h.grade, license: h.license || "", author: h.author || "",
-    themes, brand: brandOf(`${text} ${host}`), album_key: album.key, album_title: album.title, score: Math.round(score * 10) / 10 };
+    themes, brand: brandOf(`${text} ${host}`), album_key: album.key, album_title: album.title, score: Math.round(score * 10) / 10, date: h.published_at || "" };
 }
 function fromBrave(b: any): Item {
   const text = `${b.title} ${b.host} ${b.page_url}`;
   return { id: b.id, key: sameKey(b.image_url, b.page_url), engine: "brave_images", engines: ["brave_images"], title: b.title, page_url: b.page_url, host: b.host,
     source_kind: b.source_kind, thumb_url: b.thumb_url, preview_url: "", image_url: b.image_url, width: b.width, height: b.height, size_known: b.size_known,
     display: false, grade: "C", license: "未授權／僅供原站觀看", author: "", themes: b.themes, brand: brandOf(text), album_key: b.host ? "site:" + b.host : "",
-    album_title: b.host || "", score: b.score };
+    album_title: b.host || "", score: b.score, date: "" };
 }
 // 同一張圖：保留可站內觀看且解析度最高的版本，合併來源清單
 function better(a: Item, b: Item) {
@@ -72,6 +75,7 @@ function better(a: Item, b: Item) {
   keep.engines = [...new Set([...keep.engines, ...other.engines])];
   keep.themes = [...new Set([...keep.themes, ...other.themes])];
   if (!keep.brand) keep.brand = other.brand;
+  if (!keep.date) keep.date = other.date;
   return keep;
 }
 
@@ -108,7 +112,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   const free = configs.filter((e: any) => M.engines.includes(e.key) && allowed.has(e.key) && e.enabled && RUNNERS[e.key]);
   const useBrave = M.brave !== "never" && allowed.has("brave_images") && !!configs.find((e: any) => e.key === "brave_images" && e.enabled);
   const stats: Record<string, any> = {};
-  const st = (k: string, name = "") => (stats[k] ||= { name, calls: 0, ok: 0, errors: 0, ms: 0, raw: 0, kept: 0, valid: 0, hires: 0, status: "used", note: "" });
+  const st = (k: string, name = "") => (stats[k] ||= { name, calls: 0, ok: 0, errors: 0, ms: 0, raw: 0, kept: 0, valid: 0, hires: 0, old: 0, status: "used", note: "" });
   const items = new Map<string, Item>();
   const errors: { engine: string; message: string }[] = [];
   const hidden = { nsfw: 0, minor: 0 };
@@ -148,7 +152,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     const t1 = Date.now();
     try {
       const r = await RUNNERS[job.e.key](job.q, job.page, cfgOf(job.e));
-      calls += r.calls; s.calls += r.calls; s.ok += r.calls ? 1 : 0; s.ms += Date.now() - t1; s.raw += r.hits.length;
+      calls += r.calls; s.calls += r.calls; s.ok += r.calls ? 1 : 0; s.ms += Date.now() - t1; s.raw += r.hits.length; s.old += r.old || 0;
       if (r.note) s.note = r.note;
       await recordEngine(job.e.key, true, r.hits.length, r.hits.map((h) => edgeOf(h)).filter(Boolean));
       await usageBump(job.e.key, r.calls, r.hits.length, 0);
@@ -162,7 +166,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
         await storeHits(r.hits.filter((h) => h.grade !== "C"), { run_id: run.id, country: region === "global" ? "global" : region, theme: STORE_THEME[theme] || theme, query: job.q, adult_source: false }).catch(() => null);
       }
       // 還有新結果、而且相關度不太低，才翻下一頁
-      if (!r.exhausted && r.hits.length && fresh > 0 && !(r.hits.length >= 10 && relevant / r.hits.length < 0.25)) queue.push({ ...job, page: job.page + 1 });
+      if (!r.exhausted && (r.hits.length || r.old) && (fresh > 0 || (r.old || 0) > 0) && !(r.hits.length >= 10 && relevant / r.hits.length < 0.25)) queue.push({ ...job, page: job.page + 1 });
     } catch (err) {
       const fe = err as FetchError;
       calls++; s.calls++; s.errors++; s.ms += Date.now() - t1;
@@ -222,6 +226,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     filtered_by_size: all.length - out.length, hires_1080: out.filter((x) => edgeOf(x) >= 1920).length, hires_2048: out.filter((x) => edgeOf(x) >= 2048).length,
     hires_3840: out.filter((x) => edgeOf(x) >= 3840).length, size_unknown: out.filter((x) => !x.size_known).length, inline: out.filter((x) => x.display).length,
     link_only: out.filter((x) => !x.display).length, hidden_nsfw: hidden.nsfw, hidden_minor_hint: hidden.minor,
+    hidden_old: Object.values(stats).reduce((a: number, s: any) => a + (s.old || 0), 0), recent_years: configs[0]?.cfg?.recent_years ?? 0,
     brave_cost_usd_est: Math.round((stats.brave_images?.calls || 0) * 0.005 * 1000) / 1000, elapsed_ms: Date.now() - t0,
   };
   if (run) await db().from("wp_search_runs").update({ status: "done", finished_at: new Date().toISOString(), elapsed_ms: totals.elapsed_ms, totals, per_engine: stats,

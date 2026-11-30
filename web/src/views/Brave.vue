@@ -20,6 +20,9 @@
         <select v-model.number="minEdge" class="input small">
           <option :value="0">全部畫質</option><option :value="1080">長邊 1080 以上</option><option :value="2048">長邊 2048 以上</option><option :value="3840">長邊 3840 以上</option>
         </select>
+        <select v-model.number="recentYears" class="input small" title="只找這段時間內拍攝／發布的照片" @change="savePrefs">
+          <option :value="1">最近 1 年</option><option :value="3">最近 3 年</option><option :value="5">最近 5 年</option><option :value="10">最近 10 年</option><option :value="0">不限年份</option>
+        </select>
         <button class="btn primary" :disabled="busy" @click="search">{{ busy ? `搜尋中… ${elapsed}s` : '搜尋' }}</button>
       </div>
       <div class="engines">
@@ -33,7 +36,7 @@
     <div v-if="err" class="notice warn small">{{ err }}</div>
     <div v-if="res" class="panel small stat">
       <div>{{ res.mode_label }}：API 請求 <b>{{ t.api_calls }}</b>/{{ t.max_calls }} 次 · 候選 {{ t.candidates }} · 去重後 {{ t.deduped }} · 顯示 <b>{{ t.shown }}</b> 張 · 耗時 {{ (t.elapsed_ms / 1000).toFixed(1) }} 秒</div>
-      <div class="muted">長邊 ≥1080：{{ t.hires_1080 }} · ≥2048：{{ t.hires_2048 }} · ≥3840：{{ t.hires_3840 }} · 解析度待確認 {{ t.size_unknown }} · 站內大圖 {{ t.inline }} · 僅原站 {{ t.link_only }}<span v-if="t.filtered_by_size"> · 因畫質篩選隱藏 {{ t.filtered_by_size }}</span><span v-if="t.hidden_nsfw || t.hidden_minor_hint"> · 已排除：裸露 {{ t.hidden_nsfw }}、未成年線索 {{ t.hidden_minor_hint }}</span><span v-if="t.brave_cost_usd_est"> · Brave 估計 ${{ t.brave_cost_usd_est }}</span></div>
+      <div class="muted">長邊 ≥1080：{{ t.hires_1080 }} · ≥2048：{{ t.hires_2048 }} · ≥3840：{{ t.hires_3840 }} · 解析度待確認 {{ t.size_unknown }} · 站內大圖 {{ t.inline }} · 僅原站 {{ t.link_only }}<span v-if="t.filtered_by_size"> · 因畫質篩選隱藏 {{ t.filtered_by_size }}</span><span v-if="t.hidden_old"> · 已排除 {{ t.recent_years }} 年前的舊照片 {{ t.hidden_old }}</span><span v-if="t.hidden_nsfw || t.hidden_minor_hint"> · 已排除：裸露 {{ t.hidden_nsfw }}、未成年線索 {{ t.hidden_minor_hint }}</span><span v-if="t.brave_cost_usd_est"> · Brave 估計 ${{ t.brave_cost_usd_est }}</span></div>
       <div class="pe">
         <span v-for="(s, k) in res.per_engine" :key="k" class="pill" :class="s.status">{{ s.name || k }}：{{ statusText(s) }}</span>
       </div>
@@ -57,7 +60,7 @@
       <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
         <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
         <span class="badge" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
-        <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}</span>
+        <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}<template v-if="p.date"> · {{ p.date.slice(0, 4) }}</template></span>
         <span class="src">{{ engineName(p.engine) }}<template v-if="p.engines.length > 1"> +{{ p.engines.length - 1 }}</template></span>
       </button>
     </div>
@@ -132,7 +135,7 @@ const MODES: Record<string, string> = { free: '免費搜尋', union: '聯合搜�
 const MODE_ENGINES: Record<string, string[]> = { free: ['flickr', 'commons', 'openverse'], union: ['flickr', 'commons', 'openverse', 'internet_archive', 'brave_images'],
   hq: ['flickr', 'commons', 'openverse', 'brave_images'], flickr: ['flickr'], brave: ['brave_images'] }
 const MODE_HINT: Record<string, string> = {
-  free: '只使用已確認免費且可用的來源（Flickr 只取創用 CC 授權），不消耗 Brave 額度。',
+  free: '只使用已確認免費且可用的來源（Flickr 只取創用 CC 授權），不消耗 Brave 額度。預設只找最近 5 年的照片。',
   union: '先用免費來源，結果不足目標時才用 Brave 補充，總請求數不超過上限。',
   hq: '優先長邊 2048 以上的攝影作品；Flickr 以官方尺寸 API 取得攝影者允許的最大尺寸。',
   flickr: '專門探索 Flickr 上公開的專業攝影作品，依攝影者自動整理成來源相簿。',
@@ -156,6 +159,7 @@ const region = ref('global')
 const target = ref(200)
 const maxCalls = ref(Number(localStorage.getItem('wp-ms-max') || 20))
 const minEdge = ref(0)
+const recentYears = ref(5)
 const busy = ref(false)
 const elapsed = ref(0)
 const testing = ref(false)
@@ -220,8 +224,11 @@ async function load() {
   st.value = b.usage; errs.value = b.errors; themes.value = b.themes; regions.value = b.regions
   capM.value = b.usage.monthly_cap; capD.value = b.usage.daily_cap
   engineList.value = s.engines.filter((e: any) => e.key !== 'searxng')
+  if (s.prefs) recentYears.value = s.prefs.recent_years
   if (!pick.value.length) setMode(mode.value)
 }
+// 近期優先：存到雲端，所有搜尋（含來源自動更新）共用
+async function savePrefs() { await searchEngine('search_prefs_save', { recent_years: recentYears.value }); app.toast(recentYears.value ? `只找最近 ${recentYears.value} 年的照片` : '不限年份') }
 async function setCfg(p: any) { const r = await searchEngine('brave_config', p); st.value = r.usage; app.toast('已更新'); load() }
 async function toggle(e: any) { await searchEngine('engine_toggle', { key: e.key, enabled: !e.enabled }); await load(); setMode(mode.value) }
 async function test(k: 'brave' | 'flickr') {

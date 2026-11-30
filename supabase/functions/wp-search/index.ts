@@ -1,7 +1,7 @@
 // 世界寫真館搜尋引擎服務：多引擎圖片搜尋、引擎管理、搜尋診斷
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
-import { buildQueries, engineConfigs, engineSearch } from "./engines.ts";
+import { buildQueries, engineConfigs, engineSearch, searchPrefs } from "./engines.ts";
 import { repairAll, sourceDetect, sourceRun, sourcesStats, sourcesTick, sourceTestAll, layerBrave } from "./sources2.ts";
 import { dictionary } from "./text.ts";
 import { engineStats, flickrTest, MODES, multiSearch } from "./multi.ts";
@@ -48,8 +48,14 @@ Deno.serve(async (req) => {
       case "sources_repair_all": return json(await repairAll({ dry_run: b.dry_run !== false, brave: !!b.brave, ids: b.ids }));
       case "sources_tick": return json(await sourcesTick());
       case "multi_search": return json(await multiSearch(b, Date.now() + 125000));
-      case "engine_stats": return json({ engines: await engineStats(), modes: Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.label])) });
+      case "engine_stats": return json({ engines: await engineStats(), prefs: await searchPrefs(), modes: Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.label])) });
       case "flickr_test": return json(await flickrTest());
+      case "search_prefs": return json(await searchPrefs());
+      case "search_prefs_save": {
+        const y = Math.max(0, Math.min(50, Number(b.recent_years) || 0));
+        await db().from("wp_settings").upsert({ key: "search_prefs", value: { recent_years: y } });
+        return json({ ok: true, recent_years: y });
+      }
       case "engine_search": return json(await engineSearch(b, Date.now() + 140000));
       case "engine_queries": return json({ queries: buildQueries(String(b.country || "global"), String(b.theme || "swimsuit"), String(b.depth || "deep")) });
       case "engines_status": return json({ engines: (await engineConfigs()).map(({ cfg, ...e }: any) => ({ ...e,
