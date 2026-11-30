@@ -43,7 +43,7 @@ export function pickScale(edge: number): SrKey | null {
   return edge <= 700 ? 'x4' : 'x2'
 }
 
-export async function upscale(url: string, key: SrKey, onProgress: (m: any) => void): Promise<{ url: string; w: number; h: number }> {
+export async function upscale(url: string, key: SrKey, onProgress: (m: any) => void, ultra = false): Promise<{ url: string; w: number; h: number }> {
   let blob: Blob
   try {
     const r = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' })
@@ -58,7 +58,7 @@ export async function upscale(url: string, key: SrKey, onProgress: (m: any) => v
   const id = ++seq
   return new Promise((resolve, reject) => {
     waiting.set(id, { onProgress, reject, resolve: (m: any) => resolve({ url: URL.createObjectURL(m.blob), w: m.w, h: m.h }) })
-    getWorker().postMessage({ id, blob, scale: key === 'x4' ? 4 : 2, device: g.device })
+    getWorker().postMessage(ultra ? { id, blob, scale: 4, device: g.device, model: 'ultra', maxIn: 1024 } : { id, blob, scale: key === 'x4' ? 4 : 2, device: g.device, model: 'fast' })
   })
 }
 

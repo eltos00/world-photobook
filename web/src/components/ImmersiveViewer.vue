@@ -22,8 +22,8 @@
       </div>
       <span class="spacer" />
       <button v-for="a in actions || []" :key="a.key" class="chip" @click="emit('action', a.key, idx)">{{ a.label }}</button>
-      <button v-if="srAvail" class="chip" :class="{ on: aiOn && !!aiRes[idx], dim: !!srWhy }" :title="srWhy || 'AI 高清化（在你的裝置上處理，不上傳）'" @click="srClick">
-        {{ srBusy ? '處理中' : aiRes[idx] ? (aiOn ? 'AI 高清' : '原圖') : 'AI 高清' }}
+      <button v-if="srAvail" class="chip" :class="{ on: aiOn && !!aiRes[idx], dim: !!srWhy }" :title="srWhy || 'AI 超高清：修復模糊與壓縮雜訊並放大（在你的裝置上處理，不上傳）'" @click="srClick">
+        {{ srBusy ? '處理中' : aiRes[idx] ? (aiOn ? 'AI 超高清' : '原圖') : 'AI 超高清' }}
       </button>
       <button class="chip" :class="{ on: fill === 'cover' }" title="填滿螢幕邊緣" @click="toggleFill">{{ fill === 'cover' ? '填滿' : '完整' }}</button>
       <button class="icon-btn" :title="playing ? '暫停' : '幻燈片'" @click="playing = !playing"><Icon :name="playing ? 'pause' : 'play'" /></button>
@@ -64,7 +64,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { findLarger } from '../hires'
-import { cancelUpscale, corsBlocked, pickScale, upscale } from '../sr'
+import { cancelUpscale, corsBlocked, upscale } from '../sr'
 
 const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[] }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number): void }>()
@@ -123,7 +123,7 @@ const aiOn = ref(true)
 const srBusy = ref(false), srMsg = ref(''), srPct = ref(-1), srDetail = ref('')
 const tried = new Set<number>()
 const src = computed(() => (aiOn.value && aiRes[idx.value]?.url) || (tier.value === 0 && upg[idx.value]?.url) || baseSrc.value)
-const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? `AI 高清化 ×${aiRes[idx.value].scale}（非原圖）` : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
+const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? `AI 超高清（非原圖）` : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
 const qualityClass = computed(() => aiOn.value && aiRes[idx.value] ? 'ai' : tier.value === 0 && upg[idx.value] ? 'full' : list.value[tier.value]?.kind || 'none')
 const shownDim = computed(() => nat.w ? `${nat.w}×${nat.h}` : '')
 // AI 只處理畫面上正在顯示的那張圖（未授權照片就是來源縮圖），在本機放大，不另外抓原圖
@@ -131,7 +131,7 @@ const srAvail = computed(() => !!baseSrc.value)
 const srWhy = computed(() => {
   const u = upg[idx.value]?.url || baseSrc.value
   if (corsBlocked(u) && (!cur.value.thumb_url || corsBlocked(cur.value.thumb_url))) return '這個網站不允許瀏覽器讀取圖片資料，無法 AI 處理'
-  if (nat.w && Math.max(nat.w, nat.h) >= 2000 && !aiRes[idx.value]) return '已是高畫質（長邊 ≥ 2000px），不需要 AI 放大'
+  if (nat.w && Math.max(nat.w, nat.h) >= 4096 && !aiRes[idx.value]) return '已是超高畫質（長邊 ≥ 4096px），不需要 AI 處理'
   return ''
 })
 async function tryUpgrade() {
@@ -146,30 +146,38 @@ async function srClick() {
   if (srBusy.value) return
   if (aiRes[i]) { aiOn.value = !aiOn.value; return }
   if (srWhy.value) { srMsg.value = srWhy.value; srPct.value = -1; return }
-  const key = pickScale(Math.max(nat.w, nat.h))
-  if (!key) { srMsg.value = '圖片尚未載入完成'; return }
-  srBusy.value = true; srPct.value = 0; srDetail.value = ''; srMsg.value = `準備 AI 高清化 ×${key === 'x4' ? 4 : 2}…`
+  if (!nat.w) { srMsg.value = '圖片尚未載入完成'; return }
+  srBusy.value = true; srPct.value = 0; srDetail.value = ''; srMsg.value = '準備 AI 超高清…'
   try {
     const prog = (m: any) => {
       if (m.type === 'download') { srMsg.value = `${m.cached ? '從手機載入 AI 模型（已下載過，不耗流量）' : '第一次使用，下載 AI 模型（之後不用再下載）'} ${m.total ? Math.round(m.loaded / m.total * 100) + '%' : ''}`; srPct.value = m.total ? Math.round(m.loaded / m.total * 100) : 0 }
       else if (m.type === 'stage') srMsg.value = m.text
-      else if (m.type === 'progress') { srPct.value = Math.round(m.done / m.total * 100); srMsg.value = `AI 高清化 ${m.done}／${m.total} 塊${m.eta ? `，約剩 ${m.eta} 秒` : ''}` }
+      else if (m.type === 'progress') { srPct.value = Math.round(m.done / m.total * 100); srMsg.value = `AI 超高清修復中 ${m.done}／${m.total} 塊${m.eta ? `，約剩 ${m.eta} 秒` : ''}` }
     }
     const first = upg[i]?.url || baseSrc.value
+    // 超高清：強力修復模型（先縮到長邊 1024 再放大 4 倍修復，輸出最高約 4096px）；失敗時自動改用快速模型
+    const run = async (u: string) => {
+      try { return await upscale(u, 'x4', prog, true) }
+      catch (e: any) {
+        if (e.kind !== 'model') throw e
+        srMsg.value = '強力模型無法在這支手機執行，改用快速模型…'
+        return await upscale(u, Math.max(nat.w, nat.h) <= 700 ? 'x4' : 'x2', prog)
+      }
+    }
     let r
-    try { r = await upscale(first, key, prog) }
+    try { r = await run(first) }
     catch (e: any) {
-      // 原站不允許讀取圖片資料時，改用來源縮圖做 AI 放大（倍率依縮圖大小重新決定）
+      // 原站不允許讀取圖片資料時，改用來源縮圖
       const th = props.photos[i]?.thumb_url
       if (e.kind !== 'cors' || !th || th === first) throw e
-      srMsg.value = '原站不允許讀取，改用來源縮圖做 AI 高清…'
-      r = await upscale(th, 'x4', prog)
+      srMsg.value = '原站不允許讀取，改用來源縮圖做 AI 超高清…'
+      r = await run(th)
     }
-    aiRes[i] = { ...r, scale: key === 'x4' ? 4 : 2 }; aiOn.value = true
-    srMsg.value = i === idx.value ? '' : `第 ${i + 1} 張已完成 AI 高清化`
+    aiRes[i] = { ...r, scale: 4 }; aiOn.value = true
+    srMsg.value = i === idx.value ? '' : `第 ${i + 1} 張已完成 AI 超高清`
   } catch (e: any) {
     srPct.value = -1
-    if (e.kind === 'model') { srMsg.value = 'AI 處理失敗，這張照片目前無法高清化。'; srDetail.value = e.message }
+    if (e.kind === 'model') { srMsg.value = 'AI 處理失敗，這張照片目前無法超高清化。'; srDetail.value = e.message }
     else srMsg.value = e.kind === 'cancel' ? '' : e.message
   } finally { srBusy.value = false }
 }

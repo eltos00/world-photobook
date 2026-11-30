@@ -2,7 +2,11 @@
 // 直接使用 onnxruntime-web（WebGPU，不支援時用 WASM）；大圖切成固定大小的小塊逐塊放大後再接回，邊緣重疊以消除接縫。
 const ORT_VER = '1.31.1'
 const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`
-const MODEL_URL = 'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/main/realesr-general-x4v3.onnx'
+// fast：realesr-general-x4v3（4.6 MB，快）；ultra：RealESRGAN_x4plus（64 MB，強力修復模糊與壓縮雜訊，較慢）
+const MODEL_URLS: Record<string, string> = {
+  fast: 'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/main/realesr-general-x4v3.onnx',
+  ultra: 'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/main/realesrgan-x4plus.onnx',
+}
 const CACHE = 'wp-sr-models'
 const NATIVE = 4 // 模型固定放大 4 倍；要 2 倍時把 4 倍結果高品質縮小，比直接 2 倍更銳利
 const T = 128, O = 8, P = T + 2 * O // 每塊核心 128、四周重疊 8，輸入固定 144×144
@@ -11,7 +15,7 @@ let ort: any = null
 const sessions = new Map<string, any>()
 const post = (m: any) => (self as any).postMessage(m)
 
-async function modelBytes(id: number): Promise<Uint8Array> {
+async function modelBytes(id: number, MODEL_URL: string): Promise<Uint8Array> {
   let cache: Cache | null = null
   try { cache = await caches.open(CACHE) } catch { cache = null }
   const hit = cache ? await cache.match(MODEL_URL) : undefined
@@ -38,31 +42,37 @@ async function modelBytes(id: number): Promise<Uint8Array> {
   return buf
 }
 
-async function getSession(device: string, id: number) {
-  if (sessions.has(device)) return sessions.get(device)
+async function getSession(device: string, id: number, model: string) {
+  const key = `${model}|${device}`
+  if (sessions.has(key)) return sessions.get(key)
   if (!ort) {
     ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs')
     ort.env.wasm.wasmPaths = ORT_BASE
     ort.env.logLevel = 'error'
   }
-  const bytes = await modelBytes(id)
+  const bytes = await modelBytes(id, MODEL_URLS[model] || MODEL_URLS.fast)
   post({ type: 'stage', id, text: device === 'webgpu' ? '啟動 AI（GPU 加速）…' : '啟動 AI（CPU 模式）…' })
   const s = await ort.InferenceSession.create(bytes, { executionProviders: device === 'webgpu' ? ['webgpu', 'wasm'] : ['wasm'], graphOptimizationLevel: 'all' })
-  sessions.set(device, s)
+  sessions.set(key, s)
   return s
 }
 
 self.onmessage = async (e: MessageEvent) => {
-  const { id, blob, scale, device } = e.data
+  const { id, blob, scale, device, maxIn } = e.data
+  const model = e.data.model === 'ultra' ? 'ultra' : 'fast'
   try {
     post({ type: 'stage', id, text: '載入 AI 模型…' })
     let dev = device === 'webgpu' ? 'webgpu' : 'wasm'
     let sess
-    try { sess = await getSession(dev, id) } catch (err) {
+    try { sess = await getSession(dev, id, model) } catch (err) {
       if (dev !== 'webgpu') throw err
-      dev = 'wasm'; sess = await getSession(dev, id)
+      dev = 'wasm'; sess = await getSession(dev, id, model)
     }
-    const bmp = await createImageBitmap(blob)
+    const raw = await createImageBitmap(blob)
+    // 超高清：先把大圖縮到長邊 maxIn，讓模糊程度落在模型擅長的範圍，再放大 4 倍修復
+    const k = maxIn && Math.max(raw.width, raw.height) > maxIn ? maxIn / Math.max(raw.width, raw.height) : 1
+    const bmp = k < 1 ? await createImageBitmap(raw, { resizeWidth: Math.round(raw.width * k), resizeHeight: Math.round(raw.height * k), resizeQuality: 'high' }) : raw
+    if (k < 1) raw.close()
     const W = bmp.width, H = bmp.height, S = scale as number
     const Wp = Math.max(W, P), Hp = Math.max(H, P)
     const src = new OffscreenCanvas(Wp, Hp)
@@ -96,7 +106,7 @@ self.onmessage = async (e: MessageEvent) => {
         if (dev !== 'webgpu') throw err
         // GPU 執行失敗：改用 CPU 繼續（只切換一次）
         post({ type: 'stage', id, text: 'GPU 不相容，改用 CPU 繼續…' })
-        dev = 'wasm'; sess = await getSession(dev, id)
+        dev = 'wasm'; sess = await getSession(dev, id, model)
         res = await sess.run({ [sess.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, P, P]) })
       }
       const t = res[sess.outputNames[0]] || res[Object.keys(res)[0]]
