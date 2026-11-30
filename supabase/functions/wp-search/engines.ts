@@ -164,8 +164,8 @@ const THEME_TERMS: Record<string, Record<string, string[]>> = {
     ko: ["비키니 화보 해변", "휴양지 수영복 화보"], zh: ["海灘 泳裝 寫真", "度假 比基尼 模特兒"], th: ["นางแบบ ชุดว่ายน้ำ ชายหาด"], pt: ["ensaio biquíni praia modelo"] },
   portfolio: { en: ["model portfolio photoshoot", "model test shoot"], ja: ["モデル 撮影会"], ko: ["모델 촬영회"], zh: ["模特兒 外拍", "外拍 寫真"] },
 };
-// 一律排除：裸露、色情、偷拍／偷窺（非自願影像）等內容，以及古董目錄、插畫、典藏掃描等非攝影寫真
-const NSFW_RE = /\b(nude|nudes|nudity|naked|topless|bottomless|erotic|erotica|porn|porno|pornographic|nsfw|xxx|hentai|fetish|bdsm|bondage|stripper|striptease|nudie|boobs|tits|voyeur|voyeurism|peeping|upskirt|downblouse|hidden ?cam(era)?|spycam|creepshot|leaked|onlyfans)\b|ヌード|裸|エロ|盗撮|노출|누드|야동|몰카|偷拍|走光|裸體|裸照|色情|露點|เปลือย/i;
+// 可疑關鍵字（只用於統計；實際標記待審由資料庫觸發器處理）
+const NSFW_RE = /\b(nude|nudes|nudity|naked|topless|bottomless|erotic|erotica|porn|porno|pornographic|nsfw|xxx|hentai|fetish|bdsm|bondage|stripper|striptease|nudie|boobs|tits|voyeur|voyeurism|peeping|upskirt|downblouse|hidden ?cam(era)?|spycam|creepshot|leaked|onlyfans)\b|ヌード|全裸|半裸|盗撮|エロ|누드|노출사진|야동|몰카|偷拍|走光|裸體|裸照|裸露|色情|露點|เปลือย/i;
 const ARCHIVE_RE = /\b(gallica|engravings?|illustrations?|drawings?|paintings?|lithograph|postcards?|catalogue|catalog|artworks?|sketch|cartoon|comic|mannequins?|dress forms?)\b|National Library|Library of Congress|Bibliothèque/i;
 const COMMONS_NEG = " -nude -naked -topless -nudity -erotic -erotica -porn -painting -drawing -illustration -engraving -mannequin";
 const PERSON_RE = /(\b(models?|actress|idols?|gravure|bikinis?|swimsuits?|swimwear|lingerie|cheerleaders?|race ?queens?|grid ?girls?|showgirls?|portraits?|wom[ae]n|girls?|pageant|runway|catwalk|photoshoot|cosplay(er)?|miss)\b)|モデル|アイドル|グラビア|水着|ビキニ|女優|レースクイーン|コスプレ|모델|화보|비키니|수영복|배우|치어리더|레이싱|模特|寫真|写真|女星|泳裝|比基尼|內衣|啦啦隊|นางแบบ|biqu[ií]ni|modelo/i;

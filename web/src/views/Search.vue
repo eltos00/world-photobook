@@ -34,11 +34,11 @@
         <div v-if="!lastRes.name.in_db" class="row">
           <template v-if="lastRes.name.female && lastRes.name.adult">
             <span class="muted small">資料庫尚未收錄此人物。</span>
-            <button class="btn primary small" :disabled="adding" @click="addPerson(lastRes.name.qid)">{{ adding ? '收錄中（約 1 分鐘）…' : '收錄並蒐集公開照片與寫真集資料' }}</button>
+            <button class="btn primary small" :disabled="adding" @click="addPerson(lastRes.name.qid)">{{ adding ? '正在自動收錄並蒐集她的公開照片（約 1 分鐘）…' : '重新收錄並蒐集公開照片' }}</button>
           </template>
           <span v-else class="muted small">{{ lastRes.name.adult === false ? '依公開資料未滿 18 歲，依規定不收錄。' : lastRes.name.adult === undefined ? '無法以公開出生日期確認成年，依規定不自動收錄。' : '此人物不在收錄範圍。' }}</span>
         </div>
-        <router-link v-else-if="lastRes.name.local_id" class="btn small" :to="`/person/${lastRes.name.local_id}`">查看人物頁</router-link>
+        <router-link v-else-if="lastRes.name.local_id" class="btn small primary" :to="`/person/${lastRes.name.local_id}`">查看她的照片與寫真集</router-link>
       </div>
       <div v-if="showExpand && expansion" class="panel expand">
         <div class="muted" style="font-size:13px">送往外部來源的搜尋詞：</div>
@@ -188,6 +188,13 @@ async function addPerson(qid: string) {
     router.push(`/person/${r.person_id}`)
   } catch (e: any) { app.toast(e.message, 'error') } finally { adding.value = false }
 }
+// 搜尋到資料庫裡還沒有的明星：符合收錄條件（Wikidata 女性、公開出生日期確認成年）就自動收錄並蒐集公開照片，不必再按按鈕
+const autoTried = new Set<string>()
+watch(() => lastRes.value?.name, (nm: any) => {
+  if (!nm || nm.in_db || !nm.qid || !nm.female || !nm.adult || autoTried.has(nm.qid) || adding.value) return
+  autoTried.add(nm.qid)
+  addPerson(nm.qid)
+})
 const parsed = computed(() => lastRes.value?.parsed)
 const groupedExt = computed(() => {
   const m: Record<string, any[]> = {}
