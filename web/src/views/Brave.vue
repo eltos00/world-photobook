@@ -373,7 +373,11 @@ async function search() {
     else res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
       min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
     seedInput.value = ''
-    if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
+    if (!res.value.items.length) {
+      // 說清楚原因：額度用完、引擎停用、或來源本身沒有結果
+      const why = Object.values(res.value.per_engine || {}).filter((x: any) => x?.status === 'failed' && x.note).map((x: any) => `${x.name}：${x.note}`)
+      err.value = why.length ? `這次沒有照片，原因：${why.join('；')}。可到「設定 → API 設定中心」調整上限或加入 Google Serper 金鑰（免費 2,500 次），或等每日額度於早上 8:00 重置。` : '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
+    }
   } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
 }
 // Unsplash 公開收藏集：搜尋收藏集 → 點開載入收藏集照片（依官方網址直接顯示並標示攝影師）
