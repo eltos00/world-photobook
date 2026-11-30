@@ -12,7 +12,23 @@
       <div class="field"><span class="muted small">攝影主題</span>
         <div class="chips"><button v-for="(l, k) in themes" :key="k" class="chip" :class="{ on: theme === k }" @click="theme = String(k)">{{ l }}</button></div>
       </div>
-      <input v-if="theme === 'custom'" v-model="custom" class="input" placeholder="自訂關鍵字，例如 swimwear campaign 2026、水着 撮影" @keydown.enter="search" />
+      <div class="kw">
+        <div class="kwbox">
+          <input v-model="custom" class="input" enterkeyhint="search" placeholder="輸入關鍵字（選填），例如：台灣啦啦隊、水着 撮影、swimwear campaign 2026" @keydown.enter="search" />
+          <button v-if="custom" class="clear" aria-label="清除關鍵字" @click="custom = ''">×</button>
+        </div>
+        <label v-if="custom.trim() && theme !== 'custom'" class="check small"><input v-model="withTheme" type="checkbox" />同時加上主題「{{ themes[theme] }}」</label>
+        <div class="muted tiny">實際搜尋：<b class="gold">{{ finalQ || '（依主題自動產生多國語言關鍵字）' }}</b></div>
+        <div class="chips hint">
+          <span class="muted tiny">輔助提示</span>
+          <button v-for="h in hints" :key="h" class="chip" @click="addWord(h)">{{ h }}</button>
+        </div>
+        <div v-if="history.length" class="chips hint">
+          <span class="muted tiny">最近搜尋</span>
+          <button v-for="h in history" :key="h" class="chip" @click="custom = h">{{ h }}</button>
+          <button class="chip ghost" @click="clearHistory">清除</button>
+        </div>
+      </div>
       <div class="row filters">
         <select v-model="region" class="input small"><option v-for="(r, k) in regions" :key="k" :value="k">{{ r.label }}</option></select>
         <select v-model.number="target" class="input small"><option v-for="t in [50, 100, 200, 500, 1000]" :key="t" :value="t">目標 {{ t }} 張</option></select>
@@ -184,7 +200,28 @@ const mode = ref(localStorage.getItem('wp-ms-mode2') || 'brave')
 const pick = ref<string[]>([])
 const LS = (k: string, d: string) => localStorage.getItem('wp-ms-' + k) ?? d
 const theme = ref(LS('theme', 'swimwear'))
-const custom = ref(String(route.query.q || ''))
+const custom = ref(String(route.query.q || localStorage.getItem('wp-ms-kw') || ''))
+watch(custom, (v) => localStorage.setItem('wp-ms-kw', v))
+const withTheme = ref(LS('withtheme', '1') === '1')
+watch(withTheme, (v) => localStorage.setItem('wp-ms-withtheme', v ? '1' : '0'))
+const history = ref<string[]>(JSON.parse(localStorage.getItem('wp-ms-hist') || '[]'))
+function clearHistory() { history.value = []; localStorage.removeItem('wp-ms-hist') }
+// 實際送出的關鍵字：輸入的字＋（可選）主題名稱；留空就由後端依主題與地區自動產生多國語言關鍵字
+const finalQ = computed(() => {
+  const k = custom.value.trim()
+  if (!k) return ''
+  const t = theme.value !== 'custom' && withTheme.value ? themes.value[theme.value] || '' : ''
+  return t && !k.includes(t) ? `${k} ${t}` : k
+})
+// 輔助提示：依目前地區給當地語言的常用攝影字詞，點一下加入關鍵字
+const HINTS: Record<string, string[]> = {
+  jp: ['水着', 'グラビア', '撮影', 'オフショット', 'ルックブック', '写真集', '公式'],
+  kr: ['화보', '수영복', '비키니', '룩북', '촬영', '공식'],
+  tw: ['寫真', '泳裝', '形象照', '攝影', '官方', '活動', '比基尼'],
+  global: ['photoshoot', 'lookbook', 'campaign', 'editorial', 'swimwear', 'official', 'behind the scenes'],
+}
+const hints = computed(() => [...(HINTS[region.value] || []), ...(region.value === 'global' ? [] : HINTS.global.slice(0, 3)), String(new Date().getFullYear())])
+function addWord(w: string) { const k = custom.value.trim(); if (!k.split(/\s+/).includes(w)) custom.value = k ? `${k} ${w}` : w }
 const region = ref(LS('region', 'global'))
 const target = ref(Number(LS('target', '200')))
 const maxCalls = ref(Number(localStorage.getItem('wp-ms-max') || 20))
@@ -213,7 +250,7 @@ const braveText = computed(() => !st.value.key_set ? '未設定金鑰' : !st.val
 const edge = (p: any) => Math.max(p.width || 0, p.height || 0)
 const resLabel = (p: any) => { const e = edge(p); return e >= 3840 ? '4K' : e >= 2048 ? '2K' : e >= 1080 ? '1080+' : `${e}px` }
 const engineName = (k: string) => ENGINE_ZH[k] || k
-const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(((theme.value === 'custom' ? custom.value.trim() : '') || themes.value[theme.value] || '泳裝') + ' -cosplay -動漫 -anime')}`)
+const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent((finalQ.value || themes.value[theme.value] || '泳裝') + ' -cosplay -動漫 -anime')}`)
 const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
 const tpe = (iso: string) => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 function statusText(s: any) {
@@ -288,13 +325,14 @@ async function test(k: 'brave' | 'flickr') {
 }
 let tick = 0
 async function search() {
-  if (theme.value === 'custom' && !custom.value.trim()) { app.toast('請輸入自訂關鍵字'); return }
+  if (theme.value === 'custom' && !custom.value.trim()) { app.toast('請輸入關鍵字'); return }
+  if (finalQ.value) { history.value = [finalQ.value, ...history.value.filter((h) => h !== finalQ.value)].slice(0, 8); localStorage.setItem('wp-ms-hist', JSON.stringify(history.value)) }
   if (!pick.value.length) { app.toast('請至少勾選一個可用的搜尋引擎'); return }
   busy.value = true; err.value = ''; elapsed.value = 0; group.value = ''
   tick = window.setInterval(() => elapsed.value++, 1000)
   try {
     res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
-      min_edge: minEdge.value, engines: pick.value, q: theme.value === 'custom' ? custom.value : '', seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
+      min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
     seedInput.value = ''
     if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
   } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
@@ -341,7 +379,7 @@ async function relatedSearch(q: string) {
     if (!rel.value.items.length) relErr.value = '沒有找到相關圖片，可點下方其他關鍵字再試。'
   } catch (e: any) { relErr.value = e.message } finally { relBusy.value = false; load() }
 }
-onMounted(() => { if (custom.value) theme.value = 'custom'; load().catch((e) => { err.value = e.message }) })
+onMounted(() => { if (route.query.q && theme.value === 'custom') withTheme.value = false; load().catch((e) => { err.value = e.message }) })
 </script>
 
 <style scoped>
@@ -351,6 +389,13 @@ section.panel, details.panel { display: grid; grid-template-columns: minmax(0, 1
 .msearch { max-width: 100%; overflow-x: hidden; }
 .msearch > * { min-width: 0; }
 .filters select, .filters .input { max-width: 100%; }
+.kw { display: grid; gap: 6px; }
+.kwbox { position: relative; }
+.kwbox .input { width: 100%; padding-right: 40px; font-size: 15px; }
+.clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border-radius: 50%; border: 0; background: #333; color: #ddd; font-size: 18px; line-height: 1; }
+.hint { align-items: center; }
+.hint .chip { padding: 4px 10px; font-size: 12.5px; }
+.chip.ghost { opacity: .6; }
 .relhead { gap: 10px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 summary { cursor: pointer; }
