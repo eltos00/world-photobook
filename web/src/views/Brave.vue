@@ -24,6 +24,7 @@
           <option :value="1">只找最近 1 年</option><option :value="2">最多往回 2 年</option><option :value="3">最多往回 3 年</option><option :value="5">最多往回 5 年</option><option :value="10">最多往回 10 年</option><option :value="0">不夠時不限年份</option>
         </select>
         <button class="btn primary" :disabled="busy" @click="search">{{ busy ? `搜尋中… ${elapsed}s` : '搜尋' }}</button>
+        <a class="btn" :href="googleUrl" target="_blank" rel="noopener noreferrer">用 Google 搜圖</a>
       </div>
       <div class="row filters">
         <label class="small">搜尋碼 <input v-model="seedInput" class="input small seed" placeholder="留空＝每次隨機" maxlength="32" /></label>
@@ -138,15 +139,15 @@ import { useApp } from '../stores/app'
 
 const app = useApp()
 const route = useRoute()
-const MODES: Record<string, string> = { free: '免費搜尋', union: '聯合搜尋', hq: '高畫質搜尋', flickr: 'Flickr 搜尋', brave: 'Brave 搜尋' }
+const MODES: Record<string, string> = { brave: 'Brave 搜尋（推薦）', union: '聯合搜尋', free: '免費搜尋', hq: '高畫質搜尋', flickr: 'Flickr 搜尋' }
 const MODE_ENGINES: Record<string, string[]> = { free: ['flickr', 'commons', 'openverse'], union: ['flickr', 'commons', 'openverse', 'internet_archive', 'brave_images'],
   hq: ['flickr', 'commons', 'openverse', 'brave_images'], flickr: ['flickr'], brave: ['brave_images'] }
 const MODE_HINT: Record<string, string> = {
   free: '只使用已確認免費且可用的來源（Flickr 只取創用 CC 授權），不消耗 Brave 額度。預設只找最近 5 年的照片。',
-  union: '先用免費來源，結果不足目標時才用 Brave 補充，總請求數不超過上限。',
+  union: '先用 Brave 搜整個網路，再用免費來源補充，總請求數不超過上限。',
   hq: '優先長邊 2048 以上的攝影作品；Flickr 以官方尺寸 API 取得攝影者允許的最大尺寸。',
   flickr: '專門探索 Flickr 上公開的專業攝影作品，依攝影者自動整理成來源相簿。',
-  brave: '直接使用 Brave 圖片搜尋 API（每次請求最多 200 筆，沒有分頁）。',
+  brave: '最快、結果最接近 Google 搜圖：搜整個網路，1 次請求最多 200 張，同一網站不洗版。',
 }
 const GROUPS = [{ k: 'all', n: '全部' }, { k: 'theme', n: '依主題' }, { k: 'brand', n: '依品牌' }, { k: 'album', n: '依來源相簿' }] as const
 const THEME_ZH: Record<string, string> = { bikini: '比基尼', swimsuit: '泳裝', lingerie: '內衣', beach: '海灘', gravure: '日系寫真', cheerleader: '啦啦隊', race_queen: '賽車模特兒',
@@ -158,7 +159,7 @@ const errs = ref<any[]>([])
 const themes = ref<Record<string, string>>({})
 const regions = ref<Record<string, any>>({})
 const engineList = ref<any[]>([])
-const mode = ref(localStorage.getItem('wp-ms-mode') || 'union')
+const mode = ref(localStorage.getItem('wp-ms-mode2') || 'brave')
 const pick = ref<string[]>([])
 const theme = ref('swimwear')
 const custom = ref(String(route.query.q || ''))
@@ -190,6 +191,7 @@ const braveText = computed(() => !st.value.key_set ? '未設定金鑰' : !st.val
 const edge = (p: any) => Math.max(p.width || 0, p.height || 0)
 const resLabel = (p: any) => { const e = edge(p); return e >= 3840 ? '4K' : e >= 2048 ? '2K' : e >= 1080 ? '1080+' : `${e}px` }
 const engineName = (k: string) => ENGINE_ZH[k] || k
+const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(((theme.value === 'custom' ? custom.value.trim() : '') || themes.value[theme.value] || '泳裝') + ' -cosplay -動漫 -anime')}`)
 const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
 const tpe = (iso: string) => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 function statusText(s: any) {
@@ -223,7 +225,7 @@ const shown = computed(() => {
 })
 
 function setMode(m: string) {
-  mode.value = m; localStorage.setItem('wp-ms-mode', m)
+  mode.value = m; localStorage.setItem('wp-ms-mode2', m)
   pick.value = MODE_ENGINES[m].filter((k) => engineList.value.find((e) => e.key === k && e.ready && e.enabled))
   if (m === 'hq' && minEdge.value < 2048) minEdge.value = 2048
 }

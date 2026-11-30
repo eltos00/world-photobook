@@ -159,7 +159,7 @@ export async function braveCall(q: string, opt: { country?: string; lang?: strin
 
 // ------------------------------------------------------------ 結果解析與排序（以照片為核心，不查人物姓名）
 export const NSFW = /\b(nude|nudes|nudity|naked|topless|porn\w*|nsfw|xxx|hentai|onlyfans|leaked|voyeur\w*|upskirt|hidden ?cam\w*|spycam|creepshot)\b|ヌード|全裸|盗撮|누드|몰카|偷拍|走光|裸體|裸照|色情|露點/i;
-export const MINOR = /\b(teens?|teenage\w*|preteens?|kids?|child\w*|schoolgirls?|school ?girls?|high ?school|junior idol|under ?1\d|minors?|\d{1,2} ?yrs?|age[- ]?groups?|juniors?|youth|u-?1\d)\b|女子高生|中学生|高校生|小学生|ジュニアアイドル|여고생|중학생|고등학생|미성년|中學生|高中生|國中生|未成年/i;
+export const MINOR = /\b(teens?|teenage\w*|preteens?|kids?|child\w*|schoolgirls?|school ?girls?|high ?school|junior idol|under ?1\d|minors?|\d{1,2} ?yrs?|age[- ]?groups?|juniors?|youth|u-?1\d)\b|女子高生|中学生|高校生|小学生|ジュニアアイドル|여고생|중학생|고등학생|미성년|中學生|高中生|國中生|未成年|國中|高中|國小|學生妹|少女/i;
 export const SOCIAL = /(^|\.)(instagram\.com|facebook\.com|fb\.com|threads\.net|x\.com|twitter\.com|pinterest\.[a-z.]+|tiktok\.com)$/i;
 export const RELIABLE = /(^|\.)(vogue|harpersbazaar|elle|gq|si\.com|victoriassecret|calzedonia|intimissimi|triumph|wacoal|aerie|seafolly|wikimedia|flickr|getty|shutterstock|reuters|apnews|nikkei|yahoo|naver|daum)\./i;
 

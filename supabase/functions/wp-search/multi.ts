@@ -6,11 +6,11 @@ import { ART, dictionary, themesOf } from "./text.ts";
 import { engineConfigs, flickrCall, flickrSizes, type Hit, isOldDate, recordEngine, RUNNERS, storeHits } from "./engines.ts";
 import { BraveError, braveCall, MINOR, NSFW, parseResults, queriesFor, REGIONS, RELIABLE, SOCIAL, termsDict, THEME_LABEL } from "./brave.ts";
 
-export const MODES: Record<string, { label: string; engines: string[]; brave: "never" | "supplement" | "only"; minEdge: number }> = {
+export const MODES: Record<string, { label: string; engines: string[]; brave: "never" | "supplement" | "only" | "first"; minEdge: number }> = {
   free: { label: "免費搜尋", engines: ["flickr", "commons", "openverse"], brave: "never", minEdge: 0 },
   brave: { label: "Brave 搜尋", engines: [], brave: "only", minEdge: 0 },
   flickr: { label: "Flickr 搜尋", engines: ["flickr"], brave: "never", minEdge: 0 },
-  union: { label: "聯合搜尋", engines: ["flickr", "commons", "openverse", "internet_archive"], brave: "supplement", minEdge: 0 },
+  union: { label: "聯合搜尋", engines: ["flickr", "commons", "openverse", "internet_archive"], brave: "first", minEdge: 0 },
   hq: { label: "高畫質搜尋", engines: ["flickr", "commons", "openverse"], brave: "supplement", minEdge: 2048 },
 };
 const STORE_THEME: Record<string, string> = { swimwear: "swimsuit", bikini: "bikini", lingerie: "lingerie", fashion: "fashion", beach: "resort", resort: "resort", portfolio: "portfolio", magazine: "fashion" };
@@ -162,6 +162,31 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     else if (!e.enabled) s.status = "disabled";
     else if (!e.ready) { s.status = "not_configured"; s.note = "尚未設定金鑰"; }
   }
+  // Brave：整個網路的圖片（跟 Google 搜圖同類），聯合搜尋時先跑，免費來源再補
+  async function runBrave() {
+    const s = st("brave_images", "Brave 圖片搜尋 API");
+    s.status = "used";
+    const bq = custom ? [{ q: custom, lang: REGIONS[region].lang }] : qs;
+    for (const { q, lang } of bq) {
+      if (calls >= maxCalls || validCount() >= want || Date.now() > deadline - 12000) break;
+      const t1 = Date.now();
+      try {
+        const res = await braveCall(q, { country: REGIONS[region].country, lang, count: 200 });
+        calls++; s.calls++; s.ok++; s.ms += Date.now() - t1; s.raw += res.results.length;
+        const parsed = parseResults(res.results, d, theme, q);
+        hidden.nsfw += parsed.nsfw; hidden.minor += parsed.minor;
+        for (const b of shuffle(parsed.items, rnd)) if (add(fromBrave(b))) s.kept++;
+      } catch (err) {
+        const be = err as BraveError;
+        s.errors++; s.ms += Date.now() - t1;
+        if (be.status) { calls++; s.calls++; }
+        errors.push({ engine: "brave_images", message: be.message });
+        if (["invalid_key", "forbidden", "quota", "rate_limit", "disabled", "no_key", "daily_cap", "monthly_cap"].includes(be.kind)) { s.status = be.kind === "no_key" ? "not_configured" : "failed"; break; }
+      }
+    }
+  }
+
+  if (useBrave && (M.brave === "only" || M.brave === "first")) await runBrave();
   const active = free.filter((e: any) => e.ready);
   // 隨機性：起始頁、Flickr 排序方式依搜尋碼決定，每次搜尋看到不同的結果
   const offsets: Record<string, number> = { commons: Math.floor(rnd() * 4), openverse: Math.floor(rnd() * 4), flickr: Math.floor(rnd() * 5) };
@@ -181,7 +206,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     for (let i = 0; i < maxQ; i++) for (const e of eng) { const q = perEngineQs[e.key][i]; if (q) queue.push({ e, q, page: 0, min, max }); }
   };
   enqueue(active.map((e: any) => e.key), winMin);
-  const freeBudget = M.brave === "supplement" && useBrave ? Math.max(1, maxCalls - Math.min(3, Math.ceil(maxCalls / 4))) : maxCalls;
+  const freeBudget = M.brave === "only" ? 0 : M.brave === "supplement" && useBrave ? Math.max(1, maxCalls - Math.min(3, Math.ceil(maxCalls / 4))) : maxCalls;
   const dead = new Set<string>();
   const timeLeft = () => Date.now() < deadline - 20000;
   while (calls < freeBudget && timeLeft() && validCount() < want) {
@@ -250,45 +275,20 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
     }
   }
 
-  if (useBrave && (M.brave === "only" || validCount() < want)) {
-    const s = st("brave_images", "Brave 圖片搜尋 API");
-    s.status = "used";
-    const bq = custom ? [{ q: custom, lang: REGIONS[region].lang }] : qs;
-    for (const { q, lang } of bq) {
-      if (calls >= maxCalls || validCount() >= want || Date.now() > deadline - 12000) break;
-      const t1 = Date.now();
-      try {
-        const res = await braveCall(q, { country: REGIONS[region].country, lang, count: 200 });
-        calls++; s.calls++; s.ok++; s.ms += Date.now() - t1; s.raw += res.results.length;
-        const parsed = parseResults(res.results, d, theme, q);
-        hidden.nsfw += parsed.nsfw; hidden.minor += parsed.minor;
-        for (const b of shuffle(parsed.items, rnd)) if (add(fromBrave(b))) s.kept++;
-      } catch (err) {
-        const be = err as BraveError;
-        s.errors++; s.ms += Date.now() - t1;
-        if (be.status) { calls++; s.calls++; }
-        errors.push({ engine: "brave_images", message: be.message });
-        if (["invalid_key", "forbidden", "quota", "rate_limit", "disabled", "no_key", "daily_cap", "monthly_cap"].includes(be.kind)) { s.status = be.kind === "no_key" ? "not_configured" : "failed"; break; }
-      }
-    }
-  }
+  if (useBrave && M.brave === "supplement" && validCount() < want) await runBrave();
 
-  let all = [...items.values()];
-  // 排除之前搜尋已經看過的照片（紀錄在雲端，可在搜尋頁清除）
-  if (excludeSeen && all.length) {
-    const seen = new Set<string>();
-    const keys = all.map((x) => "shown:" + x.key);
-    for (let i = 0; i < keys.length; i += 200) {
-      const { data } = await db().from("wp_seen").select("key").in("key", keys.slice(i, i + 200));
-      for (const r of data || []) seen.add(r.key);
-    }
-    const before = all.length;
-    all = all.filter((x) => !seen.has("shown:" + x.key));
-    hidden.seen = before - all.length;
-  }
+  const all = [...items.values()];
   // 同分時依搜尋碼打散，避免每次順序都一樣
   const jitter = new Map(all.map((x) => [x.key, rnd() * 6]));
-  const out = all.filter(pass).sort((a, b) => (minEdge ? edgeOf(b) - edgeOf(a) : 0) || (b.score + jitter.get(b.key)!) - (a.score + jitter.get(a.key)!)).slice(0, target);
+  const sorted = all.filter(pass).sort((a, b) => (minEdge ? edgeOf(b) - edgeOf(a) : 0) || (b.score + jitter.get(b.key)!) - (a.score + jitter.get(a.key)!));
+  // 同一網站不洗版：依分數輪流從各網站取，每輪每站最多 2 張
+  const byHost = new Map<string, Item[]>();
+  for (const x of sorted) { const h = x.host || x.engine; if (!byHost.has(h)) byHost.set(h, []); byHost.get(h)!.push(x); }
+  const out: Item[] = [];
+  while (out.length < target && byHost.size) {
+    for (const [h, list] of byHost) { out.push(...list.splice(0, 2)); if (!list.length) byHost.delete(h); if (out.length >= target) break; }
+  }
+  out.length = Math.min(out.length, target);
   if (excludeSeen && out.length) {
     const rows = out.map((x) => ({ key: "shown:" + x.key, kind: "shown" }));
     for (let i = 0; i < rows.length; i += 500) await db().from("wp_seen").upsert(rows.slice(i, i + 500), { onConflict: "key", ignoreDuplicates: true });
