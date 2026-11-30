@@ -137,7 +137,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
 import Icon from '../components/Icon.vue'
@@ -206,11 +206,20 @@ const groupedExt = computed(() => {
   return Object.entries(m).map(([query, links]) => ({ query, links }))
 })
 function submit() { router.replace({ query: q.value.trim() ? { q: q.value.trim() } : {} }) }
+const pics = ref<Record<string, { url: string; w: number | null }[]>>({})
 watch(() => route.query.q, v => {
   if (route.name !== 'search') return
   q.value = String(v || '')
   active.value = q.value
   liveRes.value = null; disc.value = null; tab.value = 'local'
+  // 同一個搜尋字：還原上次的分頁與結果（網站重新整理後也保留），不用重新搜尋
+  try {
+    const st0 = JSON.parse(sessionStorage.getItem('wp-search-state') || 'null')
+    if (st0 && st0.q === active.value && active.value) {
+      tab.value = st0.tab || 'local'; disc.value = st0.disc || null; liveRes.value = st0.liveRes || null; pics.value = st0.pics || {}
+      setTimeout(() => window.scrollTo(0, st0.y || 0), 150)
+    }
+  } catch { /* 略過 */ }
   if (active.value) {
     reset()
     get('/dictionary/expand', { q: active.value }).then(r => (expansion.value = r)).catch(() => {})
@@ -226,7 +235,6 @@ async function discover() {
   try { disc.value = await get('/discover', { q: active.value }); loadPics() } catch (e: any) { app.toast(e.message, 'error') } finally { discBusy.value = false }
 }
 // 每個搜尋結果實際開啟公開網頁（遵守 robots.txt、不登入不繞過）取出頁面上的照片；圖片直接從原站載入，不經過我們的伺服器
-const pics = ref<Record<string, { url: string; w: number | null }[]>>({})
 const picDone = ref(0)
 const picLoading = ref(false)
 const withPics = computed(() => (disc.value?.results || []).filter((r: any) => pics.value[r.url]?.length))
@@ -255,6 +263,15 @@ const viewer = ref<{ photos: any[]; start: number; title: string } | null>(null)
 function openPics(r: any, i: number) {
   viewer.value = { start: i, title: clean(r.title), photos: pics.value[r.url].map((x) => ({ image_url: x.url, thumb_url: x.url, page_url: r.url, title: clean(r.title), width: x.w, height: null, display: true })) }
 }
+function saveSearchState() {
+  if (route.name !== 'search' || !active.value) return
+  try { sessionStorage.setItem('wp-search-state', JSON.stringify({ q: active.value, tab: tab.value, disc: disc.value, liveRes: liveRes.value, pics: pics.value, y: window.scrollY })) } catch { /* 略過 */ }
+}
+watch([tab, disc, liveRes, pics], saveSearchState)
+let scT = 0
+const onSc = () => { clearTimeout(scT); scT = window.setTimeout(saveSearchState, 300) }
+addEventListener('scroll', onSc, { passive: true })
+onBeforeUnmount(() => removeEventListener('scroll', onSc))
 function openImport(u: string) { if (u?.startsWith('http')) dialogUrl.value = u; else app.toast('請輸入完整網址', 'error') }
 function onImported(r: any) { dialogUrl.value = ''; if (r?.album?.id) router.push(`/album/${r.album.id}`) }
 </script>

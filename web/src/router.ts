@@ -31,7 +31,8 @@ export const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
   // 回到保留畫面的頁面時（例如搜尋結果），恢復到上次離開的捲動位置
-  scrollBehavior(to, _from, saved) {
+  scrollBehavior(to, from, saved) {
+    if (to.fullPath === from.fullPath) return false // 同一頁（例如關閉照片檢視的返回），不要捲動
     const pos = saved || scrollMemo.get(to.fullPath)
     if (pos) return new Promise(r => setTimeout(() => r(pos), 60))
     return { top: 0 }

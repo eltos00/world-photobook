@@ -456,7 +456,18 @@ function enterFs() {
   if (!document.fullscreenElement && el?.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
 }
 function toggleFs() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else enterFs() }
-function close() { playing.value = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); emit('close', idx.value) }
+// 手機「返回」鍵：先關閉照片檢視，而不是離開整個搜尋頁（開啟時多推一筆同網址的歷史紀錄）
+let pushed = false, closing = false
+function onPop() { if (closing) return; pushed = false; close() }
+function close() {
+  if (closing) return
+  closing = true
+  playing.value = false
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  removeEventListener('popstate', onPop)
+  if (pushed && history.state?.wpViewer) history.back()
+  emit('close', idx.value)
+}
 function onResize() { W.value = innerWidth; H.value = innerHeight; settle(0) }
 
 let timer: number | undefined
@@ -471,6 +482,7 @@ onMounted(() => {
   document.addEventListener('keydown', onKey)
   addEventListener('resize', onResize)
   if (localStorage.getItem('wp-auto-fs') === '1') enterFs()
+  try { history.pushState({ ...history.state, wpViewer: true }, ''); pushed = true; addEventListener('popstate', onPop) } catch { /* 不支援時維持原行為 */ }
   poke()
 })
 onBeforeUnmount(() => {
@@ -479,6 +491,8 @@ onBeforeUnmount(() => {
   for (const im of pre.values()) im.src = ''
   pre.clear()
   if (srBusy.value) cancelUpscale()
+  removeEventListener('popstate', onPop)
+  if (pushed && !closing && history.state?.wpViewer) { closing = true; history.back() }
   for (const r of Object.values(aiRes)) URL.revokeObjectURL(r.url)
 })
 </script>

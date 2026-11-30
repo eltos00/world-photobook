@@ -28,7 +28,6 @@ function getWorker() {
   worker = new Worker(new URL('./sr.worker.ts', import.meta.url), { type: 'module' })
   worker.onmessage = (e) => {
     const m = e.data
-    if (m.type === 'download') { for (const w of waiting.values()) w.onProgress(m); return }
     const w = waiting.get(m.id)
     if (!w) return
     if (m.type === 'result') { waiting.delete(m.id); w.resolve(m) }
@@ -59,7 +58,7 @@ export async function upscale(url: string, key: SrKey, onProgress: (m: any) => v
   const id = ++seq
   return new Promise((resolve, reject) => {
     waiting.set(id, { onProgress, reject, resolve: (m: any) => resolve({ url: URL.createObjectURL(m.blob), w: m.w, h: m.h }) })
-    getWorker().postMessage({ id, blob, key, device: g.device, f16: g.f16 })
+    getWorker().postMessage({ id, blob, scale: key === 'x4' ? 4 : 2, device: g.device })
   })
 }
 

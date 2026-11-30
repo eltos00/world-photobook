@@ -167,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { searchEngine } from '../api'
@@ -379,6 +379,27 @@ async function relatedSearch(q: string) {
     if (!rel.value.items.length) relErr.value = '沒有找到相關圖片，可點下方其他關鍵字再試。'
   } catch (e: any) { relErr.value = e.message } finally { relBusy.value = false; load() }
 }
+// 搜尋結果保存在這個瀏覽器分頁（關閉分頁才清除）：切到別頁、看完照片返回、網站自動更新重新整理後，都回到原本的結果與捲動位置
+const SS = 'wp-brave-state'
+function saveState() {
+  try { sessionStorage.setItem(SS, JSON.stringify({ res: res.value, rel: rel.value, relQ: relQ.value, relKeys: relKeys.value, groupBy: groupBy.value, group: group.value, y: window.scrollY })) } catch { /* 空間不足時略過 */ }
+}
+try {
+  const st0 = JSON.parse(sessionStorage.getItem(SS) || 'null')
+  if (st0?.res) {
+    res.value = st0.res; rel.value = st0.rel; relQ.value = st0.relQ || ''; relKeys.value = st0.relKeys || []; groupBy.value = st0.groupBy || 'all'; group.value = st0.group || ''
+    nextTick(() => setTimeout(() => window.scrollTo(0, st0.y || 0), 120))
+  }
+} catch { /* 略過 */ }
+watch([res, rel, groupBy, group], saveState)
+let active = true
+const onScroll = () => { if (active) saveState() }
+let scrollT = 0
+const onScrollThrottled = () => { clearTimeout(scrollT); scrollT = window.setTimeout(onScroll, 300) }
+addEventListener('scroll', onScrollThrottled, { passive: true })
+onActivated(() => { active = true })
+onDeactivated(() => { saveState(); active = false })
+onBeforeUnmount(() => removeEventListener('scroll', onScrollThrottled))
 onMounted(() => { if (route.query.q && theme.value === 'custom') withTheme.value = false; load().catch((e) => { err.value = e.message }) })
 </script>
 

@@ -1,104 +1,121 @@
-// 高清化（二）：本機 AI 超解析度。在使用者自己的瀏覽器內執行 Swin2SR（開源模型），不上傳任何圖片。
-// 大圖切成小塊逐塊放大後再接回（避免手機記憶體不足），邊緣重疊以消除接縫。
-const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2'
-let lib: any = null
-const pipes = new Map<string, any>()
+// 高清化（二）：本機 AI 超解析度。在使用者自己的瀏覽器內執行 Real-ESRGAN（realesr-general-x4v3，開源 BSD-3，4.6 MB），不上傳任何圖片。
+// 直接使用 onnxruntime-web（WebGPU，不支援時用 WASM）；大圖切成固定大小的小塊逐塊放大後再接回，邊緣重疊以消除接縫。
+const ORT_VER = '1.31.1'
+const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`
+const MODEL_URL = 'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/main/realesr-general-x4v3.onnx'
+const CACHE = 'wp-sr-models'
+const NATIVE = 4 // 模型固定放大 4 倍；要 2 倍時把 4 倍結果高品質縮小，比直接 2 倍更銳利
+const T = 128, O = 8, P = T + 2 * O // 每塊核心 128、四周重疊 8，輸入固定 144×144
+
+let ort: any = null
+const sessions = new Map<string, any>()
 const post = (m: any) => (self as any).postMessage(m)
 
-const MODELS: Record<string, { id: string; scale: number; tile: number }> = {
-  // 每塊輸入大小 = 模型匯出時的 image_size（64／48），模型內部的記憶體規劃才會對得上
-  x2: { id: 'Xenova/swin2SR-lightweight-x2-64', scale: 2, tile: 48 },
-  x4: { id: 'Xenova/swin2SR-compressed-sr-x4-48', scale: 4, tile: 32 },
-}
-const OVERLAP = 8
-
-async function getPipe(key: string, device: string, f16: boolean, safe = false) {
-  const k = `${key}|${device}|${safe}`
-  if (pipes.has(k)) return pipes.get(k)
-  if (!lib) {
-    lib = await import(/* @vite-ignore */ LIB)
-    lib.env.allowLocalModels = false
-    lib.env.useBrowserCache = true
+async function modelBytes(id: number): Promise<Uint8Array> {
+  let cache: Cache | null = null
+  try { cache = await caches.open(CACHE) } catch { cache = null }
+  const hit = cache ? await cache.match(MODEL_URL) : undefined
+  if (hit) {
+    post({ type: 'download', id, cached: true, loaded: 1, total: 1 })
+    return new Uint8Array(await hit.arrayBuffer())
   }
-  const m = MODELS[key]
-  // 已下載過的模型存在瀏覽器快取裡，這時只是從手機讀取，不是重新下載（transformers.js 讀快取時也會回報進度）
-  let cached = false
-  try {
-    for (const name of await caches.keys()) {
-      if (!/transformers/i.test(name)) continue
-      const c = await caches.open(name)
-      if ((await c.keys()).some((r) => r.url.includes(m.id) && r.url.includes('.onnx'))) { cached = true; break }
-    }
-  } catch { /* 無法檢查快取 */ }
-  // WebGPU：支援 fp16 就用 fp16（較小較快），否則 fp32；WASM：x2 用 fp32（8 MB）、x4 用 8-bit 量化（約 22 MB）
-  const dtype = safe ? 'fp32' : device === 'webgpu' ? (f16 ? 'fp16' : 'fp32') : key === 'x2' ? 'fp32' : 'q8'
-  const p = await lib.pipeline('image-to-image', m.id, {
-    device, dtype,
-    // 安全模式：關閉記憶體重複使用與圖形最佳化（較慢但最穩定）
-    session_options: safe ? { enableMemPattern: false, enableCpuMemArena: false, graphOptimizationLevel: 'disabled' } : { enableMemPattern: false },
-    progress_callback: (e: any) => { if (e.status === 'progress') post({ type: 'download', cached, loaded: e.loaded || 0, total: e.total || 0, file: e.file || '' }) },
-  })
-  pipes.set(k, p)
-  return p
+  const r = await fetch(MODEL_URL)
+  if (!r.ok || !r.body) throw new Error(`模型下載失敗（HTTP ${r.status}）`)
+  const total = Number(r.headers.get('content-length') || 0)
+  const reader = r.body.getReader()
+  const parts: Uint8Array[] = []
+  let got = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value); got += value.length
+    post({ type: 'download', id, cached: false, loaded: got, total })
+  }
+  const buf = new Uint8Array(got)
+  let o = 0
+  for (const p of parts) { buf.set(p, o); o += p.length }
+  try { await cache?.put(MODEL_URL, new Response(buf, { headers: { 'content-type': 'application/octet-stream' } })) } catch { /* 快取空間不足時下次再下載 */ }
+  return buf
+}
+
+async function getSession(device: string, id: number) {
+  if (sessions.has(device)) return sessions.get(device)
+  if (!ort) {
+    ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs')
+    ort.env.wasm.wasmPaths = ORT_BASE
+    ort.env.logLevel = 'error'
+  }
+  const bytes = await modelBytes(id)
+  post({ type: 'stage', id, text: device === 'webgpu' ? '啟動 AI（GPU 加速）…' : '啟動 AI（CPU 模式）…' })
+  const s = await ort.InferenceSession.create(bytes, { executionProviders: device === 'webgpu' ? ['webgpu', 'wasm'] : ['wasm'], graphOptimizationLevel: 'all' })
+  sessions.set(device, s)
+  return s
 }
 
 self.onmessage = async (e: MessageEvent) => {
-  const { id, blob, key, device, f16 } = e.data
+  const { id, blob, scale, device } = e.data
   try {
-    const m = MODELS[key]
     post({ type: 'stage', id, text: '載入 AI 模型…' })
-    let pipe = await getPipe(key, device, f16)
-    let safe = false
+    let dev = device === 'webgpu' ? 'webgpu' : 'wasm'
+    let sess
+    try { sess = await getSession(dev, id) } catch (err) {
+      if (dev !== 'webgpu') throw err
+      dev = 'wasm'; sess = await getSession(dev, id)
+    }
     const bmp = await createImageBitmap(blob)
-    const W = bmp.width, H = bmp.height, S = m.scale
-    // 每塊輸入都固定為 P×P（AI 引擎會重複使用記憶體，尺寸不一致會失敗）；P 為 8 的倍數，符合模型視窗大小
-    const T = m.tile, O = OVERLAP, P = T + 2 * O
+    const W = bmp.width, H = bmp.height, S = scale as number
     const Wp = Math.max(W, P), Hp = Math.max(H, P)
     const src = new OffscreenCanvas(Wp, Hp)
     const sctx = src.getContext('2d', { willReadFrequently: true })!
     sctx.drawImage(bmp, 0, 0)
-    // 圖片小於一塊時，用最邊緣的像素延伸補滿，避免黑邊影響邊緣畫質
+    // 圖片小於一塊時，用最邊緣的像素延伸補滿
     if (Wp > W) sctx.drawImage(bmp, W - 1, 0, 1, H, W, 0, Wp - W, H)
     if (Hp > H) sctx.drawImage(src, 0, H - 1, Wp, 1, 0, H, Wp, Hp - H)
     bmp.close()
     const out = new OffscreenCanvas(W * S, H * S)
     const octx = out.getContext('2d')!
+    octx.imageSmoothingEnabled = true
+    octx.imageSmoothingQuality = 'high'
+    const tile = new OffscreenCanvas(P * NATIVE, P * NATIVE)
+    const tctx = tile.getContext('2d')!
     const xs: number[] = [], ys: number[] = []
     for (let x = 0; x < W; x += T) xs.push(x)
     for (let y = 0; y < H; y += T) ys.push(y)
     const total = xs.length * ys.length
+    const input = new Float32Array(3 * P * P)
+    const N = P * P
     let done = 0
     const t0 = Date.now()
-    const tmp = new OffscreenCanvas(P * S, P * S)
-    const tctx = tmp.getContext('2d')!
     for (const y of ys) for (const x of xs) {
-      // 取塊時四周多拿 O 像素（貼齊邊界時往內移），放大後只貼回中間，接縫就不會出現
       const x0 = Math.min(Math.max(0, x - O), Wp - P), y0 = Math.min(Math.max(0, y - O), Hp - P)
-      const d = sctx.getImageData(x0, y0, P, P)
-      const img = new lib.RawImage(new Uint8ClampedArray(d.data), P, P, 4).rgb()
-      let r
-      try { r = await pipe(img) }
+      const d = sctx.getImageData(x0, y0, P, P).data
+      for (let i = 0; i < N; i++) { input[i] = d[i * 4] / 255; input[N + i] = d[i * 4 + 1] / 255; input[2 * N + i] = d[i * 4 + 2] / 255 }
+      let res
+      try { res = await sess.run({ [sess.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, P, P]) }) }
       catch (err) {
-        if (safe) throw err
-        // 第一次失敗：改用 CPU（WASM）fp32 安全模式重試，之後全部用這個模式
-        safe = true
-        post({ type: 'stage', id, text: '改用相容模式重新處理…' })
-        pipe = await getPipe(key, 'wasm', false, true)
-        r = await pipe(img)
+        if (dev !== 'webgpu') throw err
+        // GPU 執行失敗：改用 CPU 繼續（只切換一次）
+        post({ type: 'stage', id, text: 'GPU 不相容，改用 CPU 繼續…' })
+        dev = 'wasm'; sess = await getSession(dev, id)
+        res = await sess.run({ [sess.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, P, P]) })
       }
-      const res = Array.isArray(r) ? r[0] : r
-      const rgba = res.rgba ? res.rgba() : res
-      tctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.data), rgba.width, rgba.height), 0, 0)
+      const t = res[sess.outputNames[0]] || res[Object.keys(res)[0]]
+      const od = t.data as Float32Array
+      const OW = t.dims[3], OH = t.dims[2], ON = OW * OH
+      const px = new Uint8ClampedArray(ON * 4)
+      for (let i = 0; i < ON; i++) {
+        px[i * 4] = od[i] * 255; px[i * 4 + 1] = od[ON + i] * 255; px[i * 4 + 2] = od[2 * ON + i] * 255; px[i * 4 + 3] = 255
+      }
+      tctx.putImageData(new ImageData(px, OW, OH), 0, 0)
       const cw = Math.min(T, W - x), ch = Math.min(T, H - y)
-      octx.drawImage(tmp, (x - x0) * S, (y - y0) * S, cw * S, ch * S, x * S, y * S, cw * S, ch * S)
+      octx.drawImage(tile, (x - x0) * NATIVE, (y - y0) * NATIVE, cw * NATIVE, ch * NATIVE, x * S, y * S, cw * S, ch * S)
       done++
-      const el = (Date.now() - t0) / 1000
-      post({ type: 'progress', id, done, total, eta: Math.round((el / done) * (total - done)) })
+      post({ type: 'progress', id, done, total, eta: Math.round(((Date.now() - t0) / 1000 / done) * (total - done)) })
     }
     const outBlob = await out.convertToBlob({ type: 'image/jpeg', quality: 0.93 })
-    post({ type: 'result', id, blob: outBlob, w: W * S, h: H * S })
+    post({ type: 'result', id, blob: outBlob, w: W * S, h: H * S, device: dev })
   } catch (err: any) {
-    post({ type: 'error', id, error: String(err?.message || err).slice(0, 300) })
+    post({ type: 'error', id, error: String(err?.message || err).slice(0, 400) })
   }
 }
 export {}
