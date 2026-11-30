@@ -41,7 +41,9 @@
         </select>
         <button class="btn primary" :disabled="busy" @click="search">{{ busy ? `搜尋中… ${elapsed}s` : '搜尋' }}</button>
         <button class="btn" :disabled="colBusy" @click="searchCollections">Unsplash 收藏集</button>
-        <a class="btn" :href="googleUrl" target="_blank" rel="noopener noreferrer">用 Google 搜圖</a>
+        <!-- 有 Google 圖片金鑰（Serper／SerpApi）時，結果直接顯示在下方；沒有時才開啟 Google 網頁 -->
+        <button v-if="googleReady" class="btn" :disabled="busy" @click="search(['google_images'])">用 Google 搜圖</button>
+        <a v-else class="btn" :href="googleUrl" target="_blank" rel="noopener noreferrer">用 Google 搜圖</a>
       </div>
       <div class="row filters">
         <label class="small">搜尋碼 <input v-model="seedInput" class="input small seed" placeholder="留空＝每次隨機" maxlength="32" /></label>
@@ -357,23 +359,33 @@ async function test(k: 'brave') {
   } catch (e: any) { testMsg.value = '測試失敗：' + e.message } finally { testing.value = false; load() }
 }
 let tick = 0
-async function search() {
+const googleReady = computed(() => !!engineList.value.find((e: any) => e.key === 'google_images' && e.ready && e.enabled))
+async function search(only?: unknown) {
+  const onlyGoogle = Array.isArray(only) && only.length > 0
   if (theme.value === 'custom' && !custom.value.trim()) { app.toast('請輸入關鍵字'); return }
   if (finalQ.value) { history.value = [finalQ.value, ...history.value.filter((h) => h !== finalQ.value)].slice(0, 8); localStorage.setItem('wp-ms-hist', JSON.stringify(history.value)) }
-  if (!pick.value.length) { app.toast('請至少勾選一個可用的搜尋引擎'); return }
+  if (!onlyGoogle && !pick.value.length) { app.toast('請至少勾選一個可用的搜尋引擎'); return }
   busy.value = true; err.value = ''; elapsed.value = 0; group.value = ''
   tick = window.setInterval(() => elapsed.value++, 1000)
   try {
     // 聯合／免費／高畫質：免費圖庫優先（wp-free），不足時由 Brave 補充；Brave 模式維持原本的全網搜尋
     // Brave 模式：只勾 Brave 且 Brave 可用時走原本的全網搜尋；其餘（含 Brave 停用或額度用完）自動改用聯合搜尋（Google 圖片＋其他已勾選來源）
-    const braveOnly = mode.value === 'brave' && pick.value.length === 1 && pick.value[0] === 'brave_images'
+    const braveOnly = !onlyGoogle && mode.value === 'brave' && pick.value.length === 1 && pick.value[0] === 'brave_images'
+    if (onlyGoogle) res.value = await freeCall('union', { mode: 'union', theme: theme.value, region: region.value, target: target.value, brave_calls: 0,
+      min_edge: minEdge.value, engines: only as string[], q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value, orientation: orientation.value })
+    else {
     if (mode.value === 'brave' && !braveOnly && !pick.value.includes('brave_images')) app.toast('Brave 目前不可用，已自動改用 Google 圖片等其他來源')
     if (!braveOnly) res.value = await freeCall('union', { mode: mode.value === 'brave' ? 'union' : mode.value, theme: theme.value, region: region.value, target: target.value, brave_calls: mode.value === 'free' ? 0 : maxCalls.value,
       min_edge: mode.value === 'hq' ? Math.max(2048, minEdge.value) : minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value, orientation: orientation.value })
     else res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
       min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
+    }
     seedInput.value = ''
-    if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
+    if (!res.value.items.length) {
+      // 說清楚原因：額度用完、引擎停用、或來源本身沒有結果
+      const why = Object.values(res.value.per_engine || {}).filter((x: any) => x?.status === 'failed' && x.note).map((x: any) => `${x.name}：${x.note}`)
+      err.value = why.length ? `這次沒有照片，原因：${why.join('；')}。可到「設定 → API 設定中心」調整上限或加入 Google Serper 金鑰（免費 2,500 次），或等每日額度於早上 8:00 重置。` : '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
+    }
   } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
 }
 // Unsplash 公開收藏集：搜尋收藏集 → 點開載入收藏集照片（依官方網址直接顯示並標示攝影師）
