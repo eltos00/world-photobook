@@ -26,7 +26,17 @@
             <button v-else class="btn small primary" @click="resumeRun()">繼續</button>
             <button class="btn small" @click="stopRun()">停止</button>
           </div>
-          <span v-else class="chip" :class="run.status">{{ STATUS[run.status] }}</span>
+          <span v-else class="chip" :class="run.offline && run.status === 'done' ? 'paused' : run.status">{{ run.offline && run.status === 'done' ? '已改用本機備援' : STATUS[run.status] }}</span>
+        </div>
+        <div v-if="run.engine || run.switches.length" class="engine">
+          <span class="muted tiny">搜尋來源</span>
+          <b class="gold">{{ run.engine || (run.offline ? '本機資料庫與已驗證來源' : '—') }}</b>
+          <span v-if="run.quota" class="muted tiny">今日剩餘 {{ run.quota.remaining.daily ?? '不限' }}・本月剩餘 {{ run.quota.remaining.monthly ?? '不限' }}<template v-if="run.quota.remaining.total != null">・免費額度剩餘 {{ run.quota.remaining.total }}</template></span>
+        </div>
+        <div v-if="run.switches.length" class="switching">
+          <span class="ing-dot" />正在切換搜尋來源：
+          <span v-for="(w, i) in run.switches" :key="i" class="sw">{{ w.from }}（{{ w.reason }}）</span>
+          → <b>{{ run.switches[run.switches.length - 1].to }}</b>
         </div>
         <ol class="steps">
           <li v-for="s in run.steps" :key="s.key" :class="s.state">
@@ -55,6 +65,18 @@
       </section>
 
       <p v-if="run.summary" class="summary">{{ run.summary }}</p>
+      <section v-if="run.fallback" class="fallback">
+        <b class="gold">備援：直接到 Google 搜尋，再手動匯入公開相簿</b>
+        <div class="gl">
+          <a v-for="g in run.fallback.google" :key="g.url" class="btn small" :href="g.url" target="_blank" rel="noopener noreferrer">Google：{{ g.q }}</a>
+        </div>
+        <div class="imp">
+          <input v-model="importUrl" class="input" placeholder="貼上公開相簿網址（https://…）" />
+          <button class="btn small primary" :disabled="!/^https?:\/\//.test(importUrl.trim())" @click="dialogUrl = importUrl.trim()">手動匯入</button>
+        </div>
+        <p v-if="run.fallback.resetAt" class="muted tiny">Brave 每日額度重置時間：{{ new Date(run.fallback.resetAt).toLocaleString('zh-TW', { hour12: false }) }}（台灣時間；每日 UTC 00:00 重置）。可到 <router-link to="/api-center" class="gold">API 設定中心</router-link> 設定 Google Serper 等備用來源。</p>
+      </section>
+      <ImportDialog :url="dialogUrl" @close="dialogUrl = ''" @done="dialogUrl = ''; importUrl = ''" />
       <p v-if="run.error" class="err">{{ run.error }}</p>
       <div v-if="Object.keys(run.excluded).length" class="excl muted tiny">已排除：<span v-for="(n, k) in run.excluded" :key="k">{{ k }} {{ n }}</span></div>
 
@@ -111,7 +133,10 @@
       <div class="modes">
         <button v-for="(n, m) in MODE_LABEL" :key="m" :class="{ on: mode === m }" @click="mode = m as Mode">{{ n }}</button>
         <label v-if="mode === 'custom'" class="small">上限 <input v-model.number="custom" class="num" type="number" min="1" max="50" /> 次</label>
-        <span v-if="agent.usage" class="muted tiny use">Brave 今日 {{ agent.usage.today }}／{{ agent.usage.daily_cap }}・本月 {{ agent.usage.month }}／{{ agent.usage.monthly_cap }}</span>
+        <span v-if="agent.usage?.providers" class="muted tiny use">
+          <template v-for="p in agent.usage.providers.filter((x: any) => x.enabled && x.has_key)" :key="p.key">{{ p.name }} 今日 {{ p.usage.today }}／{{ p.caps.daily || '不限' }}<template v-if="p.caps.total">・剩 {{ p.remaining.total }}</template>　</template>
+          <router-link to="/api-center" class="gold">額度設定</router-link>
+        </span>
       </div>
       <div class="box">
         <textarea v-model="input" rows="2" placeholder="告訴 AI 你想找什麼…" :disabled="running" @keydown.enter.exact.prevent="send" />
@@ -126,13 +151,16 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
+import ImportDialog from '../components/ImportDialog.vue'
 import { aiState } from '../ai'
 import { agent, cardAlbum, cardRegister, newRun, pauseRun, refreshUsage, resumeRun, runAgent, stopRun, type Card, type Mode, type Run } from '../agent'
 import { useApp } from '../stores/app'
 
 defineOptions({ name: 'Agent' })
 const app = useApp()
-const MODE_LABEL: Record<Mode, string> = { quick: '快速探索（3 次）', deep: '深度探索（10 次）', custom: '自訂探索' }
+const MODE_LABEL: Record<Mode, string> = { quick: '快速探索（合計 3 次）', deep: '深度探索（合計 10 次）', custom: '自訂探索' }
+const importUrl = ref('')
+const dialogUrl = ref('')
 const STATUS: Record<string, string> = { done: '完成', stopped: '已停止', error: '發生錯誤', running: '執行中', paused: '已暫停' }
 const QUICK = [
   { t: '尋找免費完整寫真集', p: '幫我尋找可以免費完整瀏覽的寫真集與公開攝影相簿，不需要登入，優先完整相簿' },
@@ -254,4 +282,13 @@ async function copyPlan() {
 .copy:disabled { opacity: .5; }
 .small { font-size: 13px; } .tiny { font-size: 12px; }
 @media (min-width: 900px) { .composer { bottom: 0; } }
+.engine { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin: 4px 0 8px; }
+.switching { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: #e9d29a; background: #2a2414; border: 1px solid #c9a85c44; border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
+.switching .sw { color: #bbb; }
+.ing-dot { width: 8px; height: 8px; border-radius: 50%; background: #e9c46a; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.fallback { display: grid; gap: 8px; border: 1px solid #c9a85c55; border-radius: 14px; padding: 12px; margin: 10px 0; }
+.fallback .gl { display: flex; gap: 6px; flex-wrap: wrap; }
+.fallback .imp { display: flex; gap: 6px; }
+.fallback .imp .input { flex: 1; min-width: 0; }
 </style>

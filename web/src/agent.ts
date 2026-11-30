@@ -2,7 +2,7 @@
 // 本機 AI（可選）只負責「理解需求 → 產生受限制的 JSON 計畫」；實際搜尋、網站檢查、畫質確認都由後端工具執行，
 // 結果全部來自工具回傳的真實資料，模型不能自行產生網站或成果。
 import { reactive } from 'vue'
-import { agentCall, freeCall } from './api'
+import { agentCall, freeCall, gwCall } from './api'
 import { aiChat, aiState } from './ai'
 
 export type Task = 'find' | 'discover' | 'images' | 'repair' | 'check' | 'organize' | 'library' | 'stock'
@@ -22,6 +22,9 @@ export interface Run {
   id: number; prompt: string; mode: Mode; maxCalls: number; plan: Plan | null; steps: Step[]; log: LogItem[]; cards: Card[]; queries: string[];
   stats: { sites: number; albums: number; photos: number; api: number; pages: number; ms: number }; excluded: Record<string, number>;
   status: 'running' | 'paused' | 'stopped' | 'done' | 'error'; summary: string; error: string; startedAt: number
+  // V3.2：目前使用的搜尋來源、剩餘額度、自動切換紀錄、離線備援
+  engine: string; quota: any; switches: { at: number; from: string; reason: string; to: string }[]; dead: string[]; done: string[]
+  offline: boolean; fallback: { google: { q: string; url: string }[]; resetAt: string } | null
 }
 
 export const agent = reactive({ runs: [] as Run[], usage: null as any })
@@ -133,13 +136,14 @@ async function waitIfPaused(run: Run) {
   if (control.stop) throw new Error('__stopped__')
   if (control.pause) { run.status = 'paused'; await new Promise<void>((r) => { control.resume = r }); run.status = 'running'; if (control.stop) throw new Error('__stopped__') }
 }
+const METERED = ['unsplash', 'pixabay', 'brave_images']
 async function tool(run: Run, name: string, args: any, summarize: (d: any) => string, via: 'agent' | 'free' = 'agent') {
   await waitIfPaused(run)
   const t0 = Date.now()
   const short = JSON.stringify(args, (k, v) => (k === 'images' || k === 'items' || k === 'photo_ids' ? `[${v.length}]` : typeof v === 'string' && v.length > 80 ? v.slice(0, 80) + '…' : v))
   let r: any
   try { r = await (via === 'free' ? freeCall : agentCall)('tool', { name, args }) } catch (e: any) { r = { ok: false, error: e.message } }
-  const api = r?.data?.api_calls || 0
+  const api = r?.data?.per_engine ? METERED.reduce((a, k) => a + (r.data.per_engine[k]?.calls || 0), 0) : r?.data?.api_calls || 0
   run.stats.api += api
   run.log.unshift({ tool: name, args: short, ok: !!r?.ok, ms: r?.ms ?? Date.now() - t0, summary: r?.ok ? summarize(r.data) : `失敗：${r?.error || '未知錯誤'}` })
   run.stats.ms = Date.now() - run.startedAt
@@ -167,6 +171,7 @@ export function newRun(prompt: string, mode: Mode, customCalls: number): Run {
   const run: Run = reactive({
     id: ++runSeq, prompt, mode, maxCalls: mode === 'custom' ? Math.max(1, Math.min(50, customCalls)) : MODE_CALLS[mode], plan: null, steps: [], log: [], cards: [], queries: [],
     stats: { sites: 0, albums: 0, photos: 0, api: 0, pages: 0, ms: 0 }, excluded: {}, status: 'running', summary: '', error: '', startedAt: Date.now(),
+    engine: '', quota: null, switches: [], dead: [], done: [], offline: false, fallback: null,
   }) as Run
   agent.runs.unshift(run)
   return run
@@ -174,7 +179,60 @@ export function newRun(prompt: string, mode: Mode, customCalls: number): Run {
 export function pauseRun() { control.pause = true }
 export function resumeRun() { control.pause = false; control.resume?.(); control.resume = null }
 export function stopRun() { control.stop = true; control.pause = false; control.resume?.(); control.resume = null }
-export async function refreshUsage() { try { agent.usage = await agentCall('usage') } catch { /* 略過 */ } }
+export async function refreshUsage() { try { agent.usage = await gwCall('status') } catch { /* 略過 */ } }
+
+// ── 搜尋閘道：總請求數（所有引擎合計）受模式上限控制；同一次探索不重複相同查詢；
+//    非 Brave 來源的結果在本分頁暫存 1 小時（Brave 方案沒有儲存權，不暫存）；額度不足時自動切換來源 ──
+const SW_REASON: Record<string, string> = { daily_cap: '已達今日上限', monthly_cap: '已達本月上限', total_cap: '免費額度已用完', no_key: '未設定金鑰', disabled: '已停用',
+  not_confirmed: '未確認為免費專案', quota: '官方額度不足', auth: '金鑰無效或無權限', network: '連線失敗', http: '服務暫時無法使用' }
+const SESSION_TTL = 3600e3
+function cacheGet(k: string) { try { const v = JSON.parse(sessionStorage.getItem('wp-gw:' + k) || 'null'); return v && Date.now() - v.at < SESSION_TTL ? v.d : null } catch { return null } }
+function cacheSet(k: string, d: any) { try { if (d.provider !== 'brave') sessionStorage.setItem('wp-gw:' + k, JSON.stringify({ at: Date.now(), d })) } catch { /* 空間不足略過 */ } }
+export async function gwSearch(run: Run, kind: 'web' | 'images' | 'context', args: any): Promise<any> {
+  await waitIfPaused(run)
+  const key = `${kind}|${args.q}|${args.country || ''}|${args.lang || ''}`
+  if (run.done.includes(key)) return { ok: true, duplicate: true, results: [], items: [], sources: [], api_calls: 0 }
+  run.done.push(key)
+  const hit = cacheGet(key)
+  if (hit) { run.log.unshift({ tool: `search_${kind}`, args: args.q, ok: true, ms: 0, summary: `使用本分頁 1 小時內的快取（${hit.name}，不消耗額度）` }); return { ...hit, cached: true, api_calls: 0 } }
+  if (run.stats.api >= run.maxCalls) return { ok: false, budget: true, api_calls: 0 }
+  const t0 = Date.now()
+  let r: any
+  try { r = await gwCall('search', { kind, ...args, exclude: run.dead }) } catch (e: any) { r = { ok: false, all_unavailable: true, switched: [{ provider: 'gateway', name: '搜尋閘道', reason: 'network', message: e.message }] } }
+  run.stats.api += r.api_calls || 0
+  for (const sw of r.switched || []) {
+    if (!run.dead.includes(sw.provider) && sw.reason !== 'network' && sw.reason !== 'http') run.dead.push(sw.provider)
+    if (!run.switches.some((x) => x.from === sw.name)) run.switches.push({ at: Date.now(), from: sw.name, reason: SW_REASON[sw.reason] || sw.message, to: r.ok ? r.name : '本機資料庫與已驗證來源' })
+  }
+  if (r.ok) { run.engine = r.name; run.quota = r.quota; cacheSet(key, r) }
+  const n = kind === 'web' ? r.results?.length : kind === 'images' ? r.items?.length : r.sources?.length
+  run.log.unshift({ tool: `search_${kind}`, args: args.q, ok: !!r.ok, ms: Date.now() - t0,
+    summary: r.ok ? `${r.name}：${n} 筆${r.switched?.length ? `（已自動切換，略過 ${r.switched.map((x: any) => x.name).join('、')}）` : ''}` : `外部搜尋來源皆不可用：${(r.switched || []).map((x: any) => `${x.name} ${SW_REASON[x.reason] || x.message}`).join('、')}` })
+  run.stats.ms = Date.now() - run.startedAt
+  if (!r.ok && r.all_unavailable) { run.offline = true; run.fallback ||= { google: [], resetAt: r.daily_reset_at || '' } }
+  return r
+}
+const SITE_HOME: Record<string, string> = { 'commons.wikimedia.org': 'https://commons.wikimedia.org/', 'archive.org': 'https://archive.org/details/image', 'api.openverse.org': 'https://openverse.org/' }
+function siteHome(u: string) { try { const h = new URL(u).hostname; return SITE_HOME[h] || new URL(u).origin + '/' } catch { return '' } }
+const switchNote = (run: Run) => run.switches.length ? `正在切換搜尋來源：${run.switches.map((x) => `${x.from}（${x.reason}）`).join('、')} → ${run.engine || '本機資料庫'}` : ''
+
+// ── 所有外部搜尋來源都不可用：改用本機資料庫及已驗證來源，並提供 Google 手動搜尋與匯入 ──
+async function offlineFallback(run: Run, plan: Plan, qs: { q: string }[]) {
+  run.fallback = { google: qs.slice(0, 4).map((x) => ({ q: x.q, url: `https://www.google.com/search?q=${encodeURIComponent(x.q)}` })), resetAt: run.fallback?.resetAt || '' }
+  const word = (WORD[plan.themes[0]] || {}).zh || plan.themes[0] || ''
+  const [src, ph] = await Promise.all([
+    tool(run, 'search_library', { what: 'sources', limit: 200 }, (d) => `${d.sources.length} 個已收錄來源`).catch(() => ({ sources: [] })),
+    tool(run, 'search_library', { what: 'photos', q: word, limit: 60 }, (d) => `${d.photos.length} 張已收錄照片`).catch(() => ({ photos: [] })),
+  ])
+  const ok = (src.sources || []).filter((s: any) => s.enabled && ['ok', 'ok_no_new'].includes(s.status))
+  run.cards = [
+    ...ok.filter((s: any) => s.site_url || s.base_url).slice(0, 12).map((s: any) => ({ id: 'src' + s.id, kind: 'source' as const, title: s.name, sub: '已驗證來源', url: siteHome(s.site_url || s.base_url), host: '', thumb: '', status: s.status, sourceId: s.id, evidence: [s.status_detail || '來源正常'] })),
+    ...(ph.photos || []).filter((x: any) => x.display_allowed && x.age_review !== 'pending').slice(0, 40).map((x: any) => ({ id: 'ph' + x.id, kind: 'image' as const, title: x.title, sub: x.group_title || '本機資料庫', url: x.page_url, host: '', thumb: x.thumb_url || x.image_url, edge: Math.max(x.width || 0, x.height || 0), quality: x.width ? `${x.width}×${x.height}` : '' })),
+  ]
+  run.stats.sites = ok.length
+  run.summary = `所有外部搜尋來源目前都無法使用（${run.switches.map((x) => `${x.from}：${x.reason}`).join('；')}）。已改用本機資料庫：${ok.length} 個已驗證來源、${(ph.photos || []).length} 張已收錄照片。` +
+    `你也可以用下方按鈕直接開啟 Google 搜尋，找到公開相簿後貼上網址手動匯入。${run.fallback.resetAt ? `Brave 每日額度將於 ${new Date(run.fallback.resetAt).toLocaleString('zh-TW', { hour12: false })} 重置。` : ''}`
+}
 
 const ex = (run: Run, k: string, n = 1) => { run.excluded[k] = (run.excluded[k] || 0) + n }
 const LEVEL_ORDER = 'ABCDEF'
@@ -225,9 +283,12 @@ async function taskFind(run: Run, plan: Plan) {
   let used = 0
   for (const q of qs) {
     if (used >= run.maxCalls) break
-    step(run, 'search', 'running', `第 ${used + 1}／${run.maxCalls} 次：${q.q}`)
+    if (run.stats.api >= run.maxCalls) break
+    step(run, 'search', 'running', `${run.engine ? `【${run.engine}】` : ''}第 ${run.stats.api + 1}／${run.maxCalls} 次：${q.q}${switchNote(run) ? `｜${switchNote(run)}` : ''}`)
     try {
-      const d = await tool(run, 'search_web', { q: q.q, country: q.country, lang: q.lang, count: 20 }, (d) => `${d.results.length} 筆（排除 ${Object.values(d.hidden || {}).reduce((a: number, b: any) => a + b, 0)}）`)
+      const d = await gwSearch(run, 'web', { q: q.q, country: q.country, lang: q.lang, count: 20 })
+      if (d.duplicate) continue
+      if (!d.ok) { if (d.all_unavailable) break; if (d.budget) break; continue }
       used++
       for (const [k, v] of Object.entries(d.hidden || {})) ex(run, k === 'repost' ? '轉載整理站' : k === 'minor' ? '疑似未成年' : k === 'art' ? '動漫／cosplay' : '裸露／外流', v as number)
       for (const r of d.results) {
@@ -238,12 +299,17 @@ async function taskFind(run: Run, plan: Plan) {
         results.set(r.url, { ...r, q: q.q })
       }
       run.stats.sites = new Set([...results.values()].map((x) => x.host)).size
-    } catch (e: any) {
-      if (/上限|金鑰|停用|denied|cap/.test(e.message + e.kind)) { step(run, 'search', 'error', e.message); throw e }
-      used++
-    }
+    } catch { used++ }
   }
-  step(run, 'search', 'done', `${used} 次搜尋，找到 ${results.size} 個網頁、${run.stats.sites} 個網站`)
+  if (run.offline && !results.size) {
+    step(run, 'search', 'done', `外部搜尋來源皆不可用，改用本機資料庫及已驗證來源｜${switchNote(run)}`)
+    for (const k of ['free', 'album', 'quality', 'exclude']) step(run, k, 'skipped', '外部搜尋暫停，略過')
+    step(run, 'organize', 'running')
+    await offlineFallback(run, plan, qs)
+    step(run, 'organize', 'done', `${run.cards.length} 筆本機結果`)
+    return
+  }
+  step(run, 'search', 'done', `${used} 次搜尋（${run.engine || '—'}），找到 ${results.size} 個網頁、${run.stats.sites} 個網站${switchNote(run) ? `｜${switchNote(run)}` : ''}`)
   // 依「像不像完整相簿」排序，並讓每個網站最多 2 頁進入檢查
   const ALBUM = /lookbook|gallery|album|collection|campaign|editorial|photoshoot|ギャラリー|写真|撮影|ルックブック|コレクション|화보|룩북|갤러리|相簿|寫真|攝影|形象|ensaio|galeria|แกลเลอรี่/i
   // 主題相關度：標題／說明／網址含有該主題的任一語言字詞；「什麼是 Lookbook」「製作方法」這類文章扣分
@@ -275,7 +341,8 @@ async function taskFind(run: Run, plan: Plan) {
     for (const b of blocked) {
       if (run.stats.api >= run.maxCalls) break
       try {
-        const c = await tool(run, 'get_web_context', { q: `${b.title} ${b.host}`.slice(0, 200), urls: 3 }, (d) => `${d.sources.length} 個來源片段`)
+        const c = await gwSearch(run, 'context', { q: `${b.title} ${b.host}`.slice(0, 200), urls: 3 })
+        if (!c.ok || !c.sources?.length) continue
         const s = c.sources.find((x: any) => x.host === b.host) || c.sources[0]
         if (s?.snippets?.length) b.ins.evidence = [...(b.ins.evidence || []), `LLM Context 摘要（僅供參考，未能直接確認）：${s.snippets[0].replace(/\s+/g, ' ').slice(0, 140)}`]
       } catch { /* 額度不足或失敗就略過 */ }
@@ -326,7 +393,7 @@ async function taskImages(run: Run, plan: Plan) {
   step(run, 'keywords', 'done', '依主題與地區產生多國語言關鍵字（Unsplash／Pixabay 以英文標籤為主）')
   step(run, 'search', 'running')
   const theme = STOCK_THEME[plan.themes[0]] || 'fashion'
-  const d = await tool(run, 'union_search', { theme, region: STOCK_REGION[plan.regions[0]] || 'global', q: plan.extra[0] || '', target: 200, brave_calls: Math.min(2, run.maxCalls), min_edge: plan.hq ? 2048 : 0 },
+  const d = await tool(run, 'union_search', { theme, region: STOCK_REGION[plan.regions[0]] || 'global', q: plan.extra[0] || '', target: 200, brave_calls: Math.max(0, Math.min(2, run.maxCalls - run.stats.api - 2)), min_edge: plan.hq ? 2048 : 0 },
     (d) => `${d.totals.shown} 張（Brave 補充 ${d.totals.brave_calls} 次）`, 'free')
   run.stats.photos = d.totals.shown; run.stats.sites = d.totals.photographers
   step(run, 'search', 'done', Object.entries(d.per_engine).map(([k, s]: any) => `${ENG_ZH[k] || k} ${s.valid || 0}`).join('、'))
@@ -372,7 +439,7 @@ async function taskStock(run: Run, plan: Plan) {
     }
     run.summary = `找到 ${d.collections.length} 個 Unsplash 公開收藏集（例如 ${d.collections.slice(0, 3).map((c: any) => `「${c.title}」${c.total_photos} 張`).join('、')}），已載入前 3 個收藏集共 ${items.length} 張。`
   } else if (src === 'union') {
-    const d = await tool(run, 'union_search', { theme, region, q: plan.extra[0] || '', target: 150, brave_calls: Math.min(2, run.maxCalls) }, (d) => `${d.totals.shown} 張（Brave 補充 ${d.totals.brave_calls} 次）`, 'free')
+    const d = await tool(run, 'union_search', { theme, region, q: plan.extra[0] || '', target: 150, brave_calls: Math.max(0, Math.min(2, run.maxCalls - run.stats.api - 2)) }, (d) => `${d.totals.shown} 張（Brave 補充 ${d.totals.brave_calls} 次）`, 'free')
     items = d.items
     const used = Object.entries(d.per_engine).filter(([, s]: any) => s.valid).map(([k, s]: any) => `${ENG_ZH[k] || k} ${s.valid}`).join('、')
     run.summary = `聯合搜尋找到 ${d.totals.shown} 張（${used || '無'}），長邊 ≥2048 的有 ${d.totals.hires_2048} 張，可站內瀏覽 ${d.totals.inline} 張；Brave 補充 ${d.totals.brave_calls} 次。`

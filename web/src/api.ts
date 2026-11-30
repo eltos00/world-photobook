@@ -436,3 +436,15 @@ export async function freeCall(action: string, body: any = {}) {
   if (data?.error && action !== 'tool') throw new ApiError(400, data.error)
   return data
 }
+
+// V3.2 搜尋閘道：多搜尋引擎自動切換＋原子化額度（Brave → Google Serper → SerpApi → Gemini）
+export async function gwCall(action: string, body: any = {}) {
+  const { data, error } = await sb.functions.invoke('wp-gw', { body: { action, ...body } })
+  if (error) {
+    let msg = error.message
+    try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
+    throw new ApiError(400, msg)
+  }
+  if (data?.error) throw new ApiError(400, data.error)
+  return data
+}
