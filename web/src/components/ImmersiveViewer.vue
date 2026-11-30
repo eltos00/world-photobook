@@ -60,7 +60,7 @@
 
 <script setup lang="ts">
 // 沉浸式檢視器：全螢幕到螢幕邊緣、操作介面 3 秒內自動淡出、1–30 倍縮放、慣性漂移與邊界回彈、跟手翻頁
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, pickScale, upscale } from '../sr'
@@ -123,7 +123,8 @@ const src = computed(() => (aiOn.value && aiRes[idx.value]?.url) || (tier.value 
 const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? `AI 高清化 ×${aiRes[idx.value].scale}（非原圖）` : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
 const qualityClass = computed(() => aiOn.value && aiRes[idx.value] ? 'ai' : tier.value === 0 && upg[idx.value] ? 'full' : list.value[tier.value]?.kind || 'none')
 const shownDim = computed(() => nat.w ? `${nat.w}×${nat.h}` : '')
-const srAvail = computed(() => !!cur.value.display && !!baseSrc.value)
+// AI 只處理畫面上正在顯示的那張圖（未授權照片就是來源縮圖），在本機放大，不另外抓原圖
+const srAvail = computed(() => !!baseSrc.value)
 const srWhy = computed(() => {
   const u = upg[idx.value]?.url || baseSrc.value
   if (corsBlocked(u)) return '這個網站不允許瀏覽器讀取圖片資料，無法 AI 處理'
@@ -173,6 +174,8 @@ function onLoad() {
   tryUpgrade()
 }
 function onError() { if (tier.value < list.value.length) tier.value++ }
+// 換頁時若圖片已在快取中（前後頁預載過），load 事件不會再觸發，需自行檢查，否則「載入中」會一直顯示
+watch(src, () => nextTick(() => { const im = imgBox.el; if (im && im.complete && im.naturalWidth) onLoad() }))
 watch(idx, () => { tier.value = 0; hi.value = false; loaded.value = false; z.s = 1; z.x = 0; z.y = 0; nat.w = 0; emit('index', idx.value) })
 // 放大超過 1.4 倍時，若來源允許則換成原圖，細節不會只是放大的模糊預覽
 watch(() => z.s > 1.4, (big) => { if (big && cur.value.display && !hi.value && src.value !== cur.value.image_url) { hi.value = true; tier.value = 0 } })
