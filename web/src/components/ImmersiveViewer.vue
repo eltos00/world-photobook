@@ -37,6 +37,7 @@
     <div class="ui bottom" @pointerdown.stop="poke">
       <div class="meta">
         <span class="q" :class="qualityClass">{{ qualityLabel }}</span>
+        <a v-if="origLink" class="chip openorig ui-click" :href="origLink" target="_blank" rel="noopener noreferrer" @pointerdown.stop>開啟原圖 ↗</a>
         <span v-if="shownDim"> · {{ shownDim }}</span><span v-else-if="cur.width"> · 原圖 {{ cur.width }}×{{ cur.height }}</span><span v-else> · 解析度待確認</span>
         <span> · {{ Math.round(z.s * 100) }}%</span>
         <span v-if="cur.author"> · 攝影：<a v-if="cur.author_url" :href="cur.author_url" target="_blank" rel="noopener noreferrer" class="gold">{{ cur.author }}</a><template v-else>{{ cur.author }}</template><template v-if="cur.engine === 'unsplash'"> on <a :href="'https://unsplash.com/?utm_source=world_photobook&utm_medium=referral'" target="_blank" rel="noopener noreferrer" class="gold">Unsplash</a></template><template v-else-if="cur.engine === 'pixabay'"> on Pixabay</template></span>
@@ -142,6 +143,13 @@ const tried = new Set<number>()
 const src = computed(() => (aiOn.value && aiRes[idx.value]?.url) || (tier.value === 0 && upg[idx.value]?.url) || baseSrc.value)
 const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? (aiRes[idx.value].saved ? 'AI 超高清・已保存（非原圖）' : 'AI 超高清（非原圖）') : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
 const qualityClass = computed(() => aiOn.value && aiRes[idx.value] ? 'ai' : tier.value === 0 && upg[idx.value] ? 'full' : list.value[tier.value]?.kind || 'none')
+// 原站不允許在本站顯示原圖時：提供「開啟原圖」，由你的瀏覽器在新分頁直接向原站開啟（不經本站伺服器、不下載保存）
+const origLink = computed(() => {
+  const p = cur.value
+  if (!p || p.display || !p.image_url || !/^https?:\/\//i.test(p.image_url)) return ''
+  if (p.age_review === 'pending' || p.age_review === 'rejected') return ''
+  return list.value[tier.value]?.kind === 'thumb' || (aiOn.value && aiRes[idx.value]) ? p.image_url : ''
+})
 const shownDim = computed(() => nat.w ? `${nat.w}×${nat.h}` : '')
 // AI 只處理畫面上正在顯示的那張圖（未授權照片就是來源縮圖），在本機放大，不另外抓原圖
 const srAvail = computed(() => !!baseSrc.value)
@@ -610,4 +618,5 @@ onBeforeUnmount(() => {
 .srbox .bar i { display: block; height: 100%; background: var(--gold, #d4b46a); transition: width .3s; }
 .chip.on { border-color: var(--gold, #d4b46a); color: var(--gold, #d4b46a); }
 .speed { background: #0008; color: #ddd; border: 1px solid #555; border-radius: 8px; padding: 3px; }
+.openorig { display: inline-block; margin: 0 6px; padding: 2px 10px; font-size: 12px; color: #e9c46a; border-color: #e9c46a; text-decoration: none; }
 </style>
