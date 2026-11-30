@@ -30,7 +30,7 @@
       <select v-if="playing" v-model.number="speed" class="speed" aria-label="幻燈片速度" @focus="hold = true" @blur="hold = false; poke()">
         <option v-for="x in [2, 3, 4, 6, 8]" :key="x" :value="x">{{ x }} 秒</option>
       </select>
-      <button class="icon-btn" title="全螢幕" @click="toggleFs"><Icon name="expand" /></button>
+      <button class="chip" title="傳到手機相簿，用 vivo 的 AI 高清編輯" :disabled="sharing" @click="toPhoneEditor">{{ sharing ? '準備中' : 'vivo 編輯' }}</button>
       <button v-if="menu" class="icon-btn" title="選單" @click="emit('menu')"><Icon name="menu" /></button>
     </div>
 
@@ -194,6 +194,42 @@ async function srClick() {
     if (e.kind === 'model') { srMsg.value = 'AI 處理失敗，這張照片目前無法超高清化。'; srDetail.value = e.message }
     else srMsg.value = e.kind === 'cancel' ? '' : e.message
   } finally { srBusy.value = false }
+}
+// 傳到手機內建相簿編輯（例如 vivo 相冊的 AI 修復）：網頁無法直接開啟別的 App 的編輯畫面，
+// 所以用系統分享選單把這張圖交給相簿；不支援分享時改為存到手機。優先使用已完成的 AI 超高清版本。
+const sharing = ref(false)
+async function toPhoneEditor() {
+  if (sharing.value) return
+  sharing.value = true
+  const p = cur.value
+  const cands = [aiOn.value && aiRes[idx.value]?.url, upg[idx.value]?.url, baseSrc.value, p.thumb_url].filter(Boolean) as string[]
+  let blob: Blob | null = null
+  for (const u of [...new Set(cands)]) {
+    try {
+      const r = await fetch(u, u.startsWith('blob:') ? {} : { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' })
+      if (r.ok) { blob = await r.blob(); if (blob.size > 1000) break }
+    } catch { /* 原站不允許讀取，試下一個 */ }
+  }
+  sharing.value = false
+  if (!blob) { srMsg.value = '這個網站不允許瀏覽器讀取圖片，無法傳到相簿。可按底部「原始來源」到原站長按圖片儲存。'; srPct.value = -1; return }
+  const ext = /png/.test(blob.type) ? 'png' : /webp/.test(blob.type) ? 'webp' : 'jpg'
+  const name = `world-photobook-${Date.now()}.${ext}`
+  const file = new File([blob], name, { type: blob.type || 'image/jpeg' })
+  const nav = navigator as any
+  if (nav.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file] })
+      srMsg.value = '在分享選單選「相冊」或「儲存到相冊」，再到 vivo 相冊打開這張照片 → 編輯 → AI 修復／超清。'; srPct.value = -1
+      setTimeout(() => { if (srMsg.value.startsWith('在分享選單')) srMsg.value = '' }, 6000)
+      return
+    } catch (e: any) { if (e?.name === 'AbortError') return }
+  }
+  // 不支援分享檔案：直接存到手機（下載資料夾，vivo 相冊會自動出現）
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(file); a.download = name
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+  srMsg.value = '已存到手機的「下載」資料夾，打開 vivo 相冊即可看到 → 編輯 → AI 修復／超清。'; srPct.value = -1
 }
 function srCancel() { cancelUpscale(); srBusy.value = false; srMsg.value = '' }
 const slides = computed(() => [-1, 0, 1].map((off) => {
