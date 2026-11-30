@@ -31,7 +31,8 @@ export function hiresCandidates(raw: string): string[] {
     add(u.href.replace(/\/s\d{2,4}(-[a-z0-9-]+)?\//, '/s0/').replace(/=[swh]\d{2,4}(-[a-z0-9-]+)*$/, '=s0'))
   }
   // Flickr 尺寸代碼：小圖 → 大圖（b = 1024，不需要私密碼）
-  if (/staticflickr\.com/.test(u.hostname)) add(u.href.replace(/_[sqtmnwzc]\.(jpg|png)$/, '_b.$1'))
+  // Flickr：不改寫尺寸代碼（尊重攝影者設定的尺寸與存取限制）
+  if (/staticflickr\.com|flickr\.com/.test(u.hostname)) return []
   // Shopify：_600x、_600x800、_small 等尺寸後綴
   if (/cdn\.shopify\.com|\/cdn\/shop\//.test(u.href)) {
     const v = new URL(u.href.replace(/_(\d+x\d*|\d*x\d+|pico|icon|thumb|small|compact|medium|large|grande)(@\dx)?(?=\.\w+(\?|$))/i, ''))

@@ -424,3 +424,14 @@ export async function refreshAuth() {
   authState.ready = true
   return !!st.is_owner
 }
+
+// Flickr 專屬探索（Brave site:flickr.com，不需要 Flickr Pro）
+export async function flickrSearch(body: any) {
+  const { data, error } = await sb.functions.invoke('wp-flickr', { body: { action: 'search', ...body } })
+  if (error) {
+    let msg = error.message
+    try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
+    throw new ApiError(400, msg)
+  }
+  return data
+}

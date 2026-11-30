@@ -67,6 +67,22 @@
       <div v-if="res.errors?.length" class="warn">{{ res.errors.map((e: any) => e.message).join('；') }}</div>
     </div>
 
+    <div v-if="res?.totals?.albums !== undefined" class="panel small stat">
+      <div>Flickr：攝影者 <b>{{ t.photographers }}</b> 位（可整理成寫真集 {{ t.photobook_groups }} 位）· 公開相簿 <b>{{ t.album_pages }}</b> 個 · 平均長邊 {{ t.avg_edge }}px · 最大 {{ t.max_edge }}px
+        · Brave 圖片 {{ t.img_calls }} 次＋網頁 {{ t.web_calls }} 次<span v-if="t.hidden_candid"> · 已排除偷拍 {{ t.hidden_candid }}</span><span v-if="t.hidden_tiny"> · 過小縮圖 {{ t.hidden_tiny }}</span></div>
+    </div>
+    <section v-if="res?.albums?.length" class="panel">
+      <b class="serif">Flickr 公開相簿與攝影者</b>
+      <p class="muted tiny">點開到 Flickr 原頁觀看（不在站內抓取相簿內容）。</p>
+      <div class="albums">
+        <a v-for="a in res.albums" :key="a.url" class="alb" :href="a.url" target="_blank" rel="noopener noreferrer">
+          <span class="ak">{{ ({ album: '相簿', gallery: '精選集', group: '群組', photographer: '攝影者' } as any)[a.kind] }}</span>
+          <span class="at">{{ a.title }}</span>
+          <span class="muted tiny">{{ a.owner }}<template v-if="a.photos"> · {{ a.photos }} 張</template></span>
+        </a>
+      </div>
+    </section>
+
     <div v-if="res?.items?.length" class="groups">
       <div class="seg">
         <button v-for="g in GROUPS" :key="g.k" :class="{ on: groupBy === g.k }" @click="groupBy = g.k; group = ''">{{ g.n }}</button>
@@ -171,26 +187,26 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { hasSr } from '../srstore'
-import { searchEngine } from '../api'
+import { flickrSearch, searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
 defineOptions({ name: 'Brave' })
 const app = useApp()
 const route = useRoute()
-const MODES: Record<string, string> = { brave: 'Brave 搜尋（推薦）', union: '聯合搜尋', free: '免費搜尋', hq: '高畫質搜尋', flickr: 'Flickr 搜尋' }
+const MODES: Record<string, string> = { brave: 'Brave 搜尋（推薦）', union: '聯合搜尋', free: '免費搜尋', hq: '高畫質搜尋', flickr: 'Flickr 探索' }
 const MODE_ENGINES: Record<string, string[]> = { free: ['flickr', 'commons', 'openverse'], union: ['flickr', 'commons', 'openverse', 'internet_archive', 'brave_images'],
-  hq: ['flickr', 'commons', 'openverse', 'brave_images'], flickr: ['flickr'], brave: ['brave_images'] }
+  hq: ['flickr', 'commons', 'openverse', 'brave_images'], flickr: ['flickr', 'brave_images'], brave: ['brave_images'] }
 const MODE_HINT: Record<string, string> = {
   free: '只使用已確認免費且可用的來源（Flickr 只取創用 CC 授權），不消耗 Brave 額度。預設只找最近 5 年的照片。',
   union: '先用 Brave 搜整個網路，再用免費來源補充，總請求數不超過上限。',
   hq: '優先長邊 2048 以上的攝影作品；Flickr 以官方尺寸 API 取得攝影者允許的最大尺寸。',
-  flickr: '專門探索 Flickr 上公開的專業攝影作品，依攝影者自動整理成來源相簿。',
+  flickr: '專門探索 Flickr 上公開的專業攝影、品牌攝影與公開相簿。沒有 Flickr 官方金鑰時，以 Brave 搜尋 site:flickr.com（不需要 Flickr Pro）；建議每次 3 個請求。只使用搜尋結果提供的圖片尺寸、不改寫 Flickr 網址；圖片連回 Flickr 原頁，不下載保存。依攝影者自動整理成虛擬寫真集。',
   brave: '最快、結果最接近 Google 搜圖：搜整個網路，1 次請求最多 200 張，同一網站不洗版。',
 }
 const GROUPS = [{ k: 'all', n: '全部' }, { k: 'theme', n: '依主題' }, { k: 'brand', n: '依品牌' }, { k: 'album', n: '依來源相簿' }] as const
 const THEME_ZH: Record<string, string> = { bikini: '比基尼', swimsuit: '泳裝', lingerie: '內衣', beach: '海灘', gravure: '日系寫真', cheerleader: '啦啦隊', race_queen: '賽車模特兒',
   magazine: '雜誌', fashion: '時尚', fitness: '運動', classical: '古典服裝', travel: '度假', studio: '棚拍', promo: '宣傳照', art: '藝術' }
-const ENGINE_ZH: Record<string, string> = { flickr: 'Flickr', commons: 'Commons', openverse: 'Openverse', internet_archive: 'Archive', brave_images: 'Brave' }
+const ENGINE_ZH: Record<string, string> = { flickr: 'Flickr', commons: 'Commons', openverse: 'Openverse', internet_archive: 'Archive', brave_images: 'Brave', flickr_web: 'Flickr' }
 
 const st = ref<any>({})
 const errs = ref<any[]>([])
@@ -225,7 +241,7 @@ const hints = computed(() => [...(HINTS[region.value] || []), ...(region.value =
 function addWord(w: string) { const k = custom.value.trim(); if (!k.split(/\s+/).includes(w)) custom.value = k ? `${k} ${w}` : w }
 const region = ref(LS('region', 'global'))
 const target = ref(Number(LS('target', '200')))
-const maxCalls = ref(Number(localStorage.getItem('wp-ms-max') || 20))
+const maxCalls = ref(Number(localStorage.getItem('wp-ms-max:' + (localStorage.getItem('wp-ms-mode2') || 'brave')) || (localStorage.getItem('wp-ms-mode2') === 'flickr' ? 3 : localStorage.getItem('wp-ms-max') || 20)))
 const minEdge = ref(Number(LS('minedge', '0')))
 const recentYears = ref(5)
 const seedInput = ref('')
@@ -292,8 +308,9 @@ function setMode(m: string) {
   const fromSaved = (saved || []).filter(usable)
   pick.value = fromSaved.length ? fromSaved : MODE_ENGINES[m].filter(usable)
   if (m === 'hq' && minEdge.value < 2048) minEdge.value = 2048
+  maxCalls.value = Number(localStorage.getItem('wp-ms-max:' + m) || (m === 'flickr' ? 3 : 20))
 }
-watch(maxCalls, (v) => localStorage.setItem('wp-ms-max', String(v)))
+watch(maxCalls, (v) => localStorage.setItem('wp-ms-max:' + mode.value, String(v)))
 // 勾選與篩選全部記在這台裝置上，下次打開不用重新勾
 watch(theme, (v) => { if (v !== 'custom' || !route.query.q) localStorage.setItem('wp-ms-theme', v) })
 watch(region, (v) => localStorage.setItem('wp-ms-region', v))
@@ -332,7 +349,11 @@ async function search() {
   busy.value = true; err.value = ''; elapsed.value = 0; group.value = ''
   tick = window.setInterval(() => elapsed.value++, 1000)
   try {
-    res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
+    // Flickr：有官方金鑰且勾選時走官方 API；否則用 Brave 搜尋 site:flickr.com
+    const official = pick.value.includes('flickr') && !!engineList.value.find((e) => e.key === 'flickr' && e.ready && e.enabled)
+    if (mode.value === 'flickr' && !official) res.value = await flickrSearch({ theme: theme.value === 'custom' ? 'swimwear' : theme.value, region: region.value, target: target.value,
+      max_calls: maxCalls.value, min_edge: minEdge.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
+    else res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
       min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
     seedInput.value = ''
     if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
@@ -418,6 +439,10 @@ section.panel, details.panel { display: grid; grid-template-columns: minmax(0, 1
 .hint { align-items: center; }
 .hint .chip { padding: 4px 10px; font-size: 12.5px; }
 .chip.ghost { opacity: .6; }
+.albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; }
+.alb { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line, #333); border-radius: 10px; color: inherit; text-decoration: none; }
+.alb:hover { border-color: var(--gold, #d4b46a); }
+.ak { font-size: 11px; color: var(--gold, #d4b46a); } .at { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relhead { gap: 10px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 summary { cursor: pointer; }
