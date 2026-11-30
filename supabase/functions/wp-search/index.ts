@@ -2,8 +2,10 @@
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
 import { buildQueries, engineConfigs, engineSearch } from "./engines.ts";
+import { repairAll, sourceDetect, sourceRun, sourcesStats, sourcesTick, sourceTestAll, layerBrave } from "./sources2.ts";
+import { dictionary } from "./text.ts";
+import { engineStats, flickrTest, MODES, multiSearch } from "./multi.ts";
 import { BraveError, braveSearch, braveTest, DEFAULT_TERMS, errors as braveErrors, REGIONS, THEME_LABEL, termsDict, usage } from "./brave.ts";
-import { identifyPhotos } from "./identify.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -28,21 +30,31 @@ Deno.serve(async (req) => {
     if (!(await authorize(req))) return json({ error: "未授權" }, 401);
     const b = await req.json().catch(() => ({}));
     switch (String(b.action || "")) {
+      // ---------------- V2.6 網站來源多層探索與自動修復
+      case "sources_stats": return json(await sourcesStats());
+      case "source_detect": return json(await sourceDetect(Number(b.id)));
+      case "source_run": return json(await sourceRun(Number(b.id), { layers: b.layers, brave: !!b.brave, brave_max: b.brave_max, manual: true, detect: !!b.detect }));
+      case "source_repair": return json(await sourceRun(Number(b.id), { detect: true, manual: true }));
+      case "source_test_all": return json(await sourceTestAll(Number(b.id)));
+      case "source_brave": {
+        const { data: src } = await db().from("wp_sources").select("*").eq("id", Number(b.id)).single();
+        if (!src) return json({ error: "來源不存在" }, 400);
+        src.site_url ||= src.base_url;
+        const r = await layerBrave(src, await dictionary(), Number(b.max_calls) || src.brave_max_calls || 3);
+        await db().from("wp_sources").update({ stats: { ...(src.stats || {}), brave_last: { at: new Date().toISOString(), calls: r.calls, images: r.images, hires: r.hires } },
+          ...(r.ok && !["ok", "ok_no_new"].includes(src.status) ? { status: "brave_fallback", fix_hint: "" } : {}) }).eq("id", src.id);
+        return json(r);
+      }
+      case "sources_repair_all": return json(await repairAll({ dry_run: b.dry_run !== false, brave: !!b.brave, ids: b.ids }));
+      case "sources_tick": return json(await sourcesTick());
+      case "multi_search": return json(await multiSearch(b, Date.now() + 125000));
+      case "engine_stats": return json({ engines: await engineStats(), modes: Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.label])) });
+      case "flickr_test": return json(await flickrTest());
       case "engine_search": return json(await engineSearch(b, Date.now() + 140000));
       case "engine_queries": return json({ queries: buildQueries(String(b.country || "global"), String(b.theme || "swimsuit"), String(b.depth || "deep")) });
       case "engines_status": return json({ engines: (await engineConfigs()).map(({ cfg, ...e }: any) => ({ ...e,
         avg_long_edge: e.long_edge_n ? Math.round(e.long_edge_sum / e.long_edge_n) : null,
         success_rate: e.calls_total ? Math.round((100 * e.calls_ok) / e.calls_total) : null })) });
-      case "identify": {
-        const total: any = {};
-        const end = Date.now() + 130000;
-        while (Date.now() < end - 30000) {
-          const r: any = await identifyPhotos(150, end);
-          for (const [k, v] of Object.entries(r)) total[k] = (total[k] || 0) + (v as number);
-          if (!r.checked) break;
-        }
-        return json(total);
-      }
       // ---------------- Brave 圖片搜尋（金鑰只在後端使用，回應中不包含金鑰）
       case "brave_test": {
         try { return json(await braveTest()); } catch (e) { const be = e as BraveError; return json({ ok: false, kind: be.kind, status: be.status, error: be.message }); }

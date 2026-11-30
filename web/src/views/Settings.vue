@@ -78,9 +78,16 @@
       <p class="muted small">系統不會爬取搜尋引擎結果頁。若要讓「全球新來源探索」自動列出結果，請設定以下任一合法搜尋服務；未設定時僅提供外部搜尋連結與手動匯入。</p>
       <div class="grid2">
         <label class="field">SearXNG 實例網址（自架，需啟用 JSON 格式）<input v-model="disc.searxng_url" class="input" placeholder="http://127.0.0.1:8888" /></label>
-        <label class="field">Brave Search API Key（保存於雲端私密表，網頁無法讀回）<input v-model="disc.brave_key" class="input" type="password" :placeholder="hasBrave ? '已設定（輸入新值可更換）' : '未設定'" /></label>
+        <label class="field">Brave Search API Key（保存於雲端私密表，網頁無法讀回）<input v-model="disc.brave_key" class="input" type="password" autocomplete="off" :placeholder="hasBrave ? '已設定（輸入新值可更換）' : '未設定'" /></label>
+        <label class="field">Flickr API Key（保存於雲端私密表，網頁無法讀回）<input v-model="disc.flickr_key" class="input" type="password" autocomplete="off" :placeholder="hasFlickr ? '已設定（輸入新值可更換）' : '未設定'" /></label>
       </div>
-      <button class="btn small" @click="saveDiscovery">儲存</button>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn small primary" @click="saveDiscovery">儲存</button>
+        <button class="btn small" :disabled="!hasBrave || testing" @click="testKey('brave')">測試 Brave 連線</button>
+        <button class="btn small" :disabled="!hasFlickr || testing" @click="testKey('flickr')">測試 Flickr 連線</button>
+        <router-link to="/brave" class="btn small">圖片搜尋與 API 管理中心</router-link>
+      </div>
+      <div v-if="keyMsg" class="notice small" style="margin-top:8px">{{ keyMsg }}</div>
     </section>
 
     <section class="panel">
@@ -135,7 +142,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
-import { api, get, post, put } from '../api'
+import { api, get, post, put, searchEngine } from '../api'
 import { sb } from '../sb'
 import { useApp } from '../stores/app'
 const app = useApp()
@@ -148,7 +155,10 @@ const themes = [
 const viewModes = [{ k: 'masonry' as const, l: '瀑布流' }, { k: 'grid' as const, l: '固定網格' }, { k: 'large' as const, l: '大型封面' }]
 const pw = reactive({ new: '', again: '' })
 const jobs = ref<any[]>([])
-const disc = reactive<any>({ searxng_url: '', brave_key: '' })
+const disc = reactive<any>({ searxng_url: '', brave_key: '', flickr_key: '' })
+const hasFlickr = ref(false)
+const testing = ref(false)
+const keyMsg = ref('')
 const hasBrave = ref(false)
 const aiCfg = reactive<any>({}); const aiMsg = ref('')
 const backingUp = ref(false)
@@ -159,7 +169,8 @@ async function loadAll() {
   disc.searxng_url = s.discovery?.searxng_url || ''
   jobs.value = (await get('/jobs')).runs
   Object.assign(aiCfg, await get('/ai'))
-  hasBrave.value = (await get('/secrets')).keys.includes('brave_key')
+  const keys = (await get('/secrets')).keys
+  hasBrave.value = keys.includes('brave_key'); hasFlickr.value = keys.includes('flickr_key')
   dict.value = await get('/dictionary')
 }
 onMounted(loadAll)
@@ -168,7 +179,16 @@ async function save(patch: any, msg = '已儲存') {
 }
 async function saveDiscovery() {
   await save({ discovery: { searxng_url: disc.searxng_url.trim() } }, '已儲存搜尋服務設定')
-  if (disc.brave_key && !disc.brave_key.includes('•')) { await post('/secret', { key: 'brave_key', value: disc.brave_key }); disc.brave_key = ''; hasBrave.value = true }
+  if (disc.brave_key && !disc.brave_key.includes('•')) { await post('/secret', { key: 'brave_key', value: disc.brave_key.trim() }); disc.brave_key = ''; hasBrave.value = true }
+  if (disc.flickr_key && !disc.flickr_key.includes('•')) { await post('/secret', { key: 'flickr_key', value: disc.flickr_key.trim() }); disc.flickr_key = ''; hasFlickr.value = true }
+}
+// 金鑰只在雲端使用：測試由後端以金鑰呼叫官方 API，回應不含金鑰
+async function testKey(k: 'brave' | 'flickr') {
+  testing.value = true; keyMsg.value = '測試中…'
+  try {
+    const r = await searchEngine(k === 'brave' ? 'brave_test' : 'flickr_test')
+    keyMsg.value = r.ok ? (k === 'brave' ? `Brave 連線成功：${r.results} 筆，耗時 ${(r.ms / 1000).toFixed(1)} 秒` : `Flickr 連線成功：${r.results} 筆（其中高解析 ${r.large}、創用 CC ${r.cc}），共 ${r.total} 筆可搜尋`) : `${k === 'brave' ? 'Brave' : 'Flickr'} 測試失敗：${r.error}`
+  } catch (e: any) { keyMsg.value = '測試失敗：' + e.message } finally { testing.value = false }
 }
 async function changePw() {
   if (pw.new.length < 8) return app.toast('密碼至少 8 個字元', 'error')

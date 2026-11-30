@@ -2,7 +2,7 @@
   <div ref="root" class="reader" :class="[layout, { hideui: hideUi }]" tabindex="0" @keydown="onKey">
     <div v-if="!book" class="center muted">{{ err || '載入寫真集中…' }}</div>
     <template v-else>
-      <header class="ui top">
+      <header v-if="layout === 'masonry' || layout === 'double'" class="ui top">
         <button class="icon-btn" aria-label="返回" @click="back"><Icon name="chevronLeft" /></button>
         <div class="ttl">
           <div class="serif name">{{ book.title }}</div>
@@ -35,7 +35,11 @@
         </template>
       </div>
 
-      <!-- 單頁／雙頁／翻頁／幻燈片 -->
+      <!-- 單頁／翻頁／幻燈片：全螢幕沉浸式檢視（介面 3 秒內淡出、慣性縮放與翻頁） -->
+      <ImmersiveViewer v-else-if="layout !== 'double'" :photos="viewPhotos" :start="idx" :title="book.title"
+        :subtitle="`系統自動整理・非官方出版品 · ${idx + 1} / ${items.length}`" :autoplay="layout === 'slideshow'" menu
+        @index="idx = $event" @close="back" @menu="panel = true" />
+      <!-- 雙頁 -->
       <div v-else class="stage" @pointerdown="pDown" @pointerup="pUp" @dblclick="zoom = zoom > 1 ? 1 : 2" @click.self="hideUi = !hideUi">
         <div v-if="layout === 'double'" class="spread">
           <figure v-for="i in spreadIdx" :key="items[i].photo_id" class="page">
@@ -51,7 +55,7 @@
         <button class="ui nav r icon-btn" aria-label="下一頁" @click.stop="go(1)"><Icon name="chevronRight" :size="26" /></button>
       </div>
 
-      <footer v-if="layout !== 'masonry'" class="ui bottom">
+      <footer v-if="layout === 'double'" class="ui bottom">
         <div class="credit muted small">
           <span class="gold">{{ cur.chapter }}</span>
           <span v-if="cur.photographer"> · 攝影：{{ cur.photographer }}</span>
@@ -61,16 +65,16 @@
         <div class="row ctl">
           <span class="count serif">{{ idx + 1 }} / {{ items.length }}</span>
           <input class="range" type="range" min="0" :max="items.length - 1" :value="idx" @input="idx = Number(($event.target as HTMLInputElement).value)" />
-          <button v-if="layout === 'slideshow'" class="icon-btn" @click="playing = !playing"><Icon :name="playing ? 'pause' : 'play'" /></button>
-          <select v-if="layout === 'slideshow'" v-model.number="speed" class="sel"><option v-for="s in [2, 3, 4, 6, 8]" :key="s" :value="s">{{ s }} 秒</option></select>
         </div>
       </footer>
 
-      <aside v-if="panel" class="drawer panel">
+      <Teleport :key="String(immersive)" to=".iv" :disabled="!immersive"><aside v-if="panel" class="drawer panel ui-click">
         <div class="row"><b class="serif">寫真集</b><span class="spacer" /><button class="icon-btn" @click="panel = false"><Icon name="close" /></button></div>
         <div v-if="book.series.length > 1" class="vols">
           <router-link v-for="v in book.series" :key="v.id" :to="`/photobook/${v.id}`" class="chip" :class="{ on: v.id === book.id }">Vol.{{ String(v.vol).padStart(2, '0') }}</router-link>
         </div>
+        <div class="muted small">檢視方式</div>
+        <div class="row wrapbtn"><button v-for="l in layouts" :key="l.k" class="chip" :class="{ on: layout === l.k }" @click="setLayout(l.k); panel = false">{{ l.n }}</button></div>
         <div class="muted small">章節</div>
         <button v-for="ch in chapters" :key="ch.name" class="chapbtn" @click="idx = ch.idx[0]; panel = false">{{ ch.name }} <span class="muted">{{ ch.idx.length }}</span></button>
         <hr class="hr" />
@@ -92,7 +96,7 @@
           <button class="btn small danger" @click="removeBook">刪除寫真集</button>
         </div>
         <p class="muted small">{{ book.description }}</p>
-      </aside>
+      </aside></Teleport>
     </template>
   </div>
 </template>
@@ -101,6 +105,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import FavButton from '../components/FavButton.vue'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
 
@@ -125,6 +130,9 @@ const layouts: { k: L; n: string }[] = [{ k: 'single', n: '單頁' }, { k: 'doub
 const layout = ref<L>((localStorage.getItem('wp-book-layout') as L) || 'single')
 const items = computed<any[]>(() => book.value?.items || [])
 const cur = computed(() => items.value[idx.value] || {})
+const immersive = computed(() => !!book.value && layout.value !== 'double' && layout.value !== 'masonry')
+const viewPhotos = computed(() => items.value.map((it) => ({ id: it.photo_id, image_url: it.image_url, thumb_url: it.thumb_url, page_url: it.page_url,
+  display: it.display_allowed !== false, width: it.width, height: it.height, title: it.chapter, author: it.photographer, license: it.license })))
 const spreadIdx = computed(() => { const s = idx.value - (idx.value % 2); return [s, s + 1].filter((i) => i < items.value.length) })
 const chapters = computed(() => {
   const out: { name: string; idx: number[] }[] = []
@@ -177,6 +185,7 @@ function jumpNew() {
 function back() { if (document.fullscreenElement) document.exitFullscreen(); router.back() }
 function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else root.value?.requestFullscreen?.().catch(() => app.toast('此瀏覽器不支援全螢幕', 'error')) }
 function onKey(e: KeyboardEvent) {
+  if (immersive.value) { if (e.key === 'Escape' && panel.value) { e.stopPropagation(); panel.value = false } return }
   if (['ArrowRight', 'PageDown'].includes(e.key)) go(1)
   else if (['ArrowLeft', 'PageUp'].includes(e.key)) go(-1)
   else if (e.key === 'Escape') { if (panel.value) panel.value = false; else back() }
@@ -251,7 +260,7 @@ onBeforeUnmount(() => { clearInterval(playT); clearTimeout(saveT) })
 .mcell { display: block; width: 100%; margin: 0 0 10px; padding: 0; border: 0; background: none; cursor: pointer; break-inside: avoid; border-radius: 8px; overflow: hidden; }
 .mcell img { width: 100%; display: block; }
 .mcell.seen { opacity: .75; }
-.drawer { position: absolute; right: 0; top: 0; bottom: 0; width: min(360px, 92vw); z-index: 5; overflow-y: auto; border-radius: 0; display: grid; gap: 10px; align-content: start;
+.drawer { position: absolute; right: 0; top: 0; bottom: 0; width: min(360px, 92vw); z-index: 20; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; border-radius: 0; display: grid; gap: 10px; align-content: start;
   background: rgba(14,14,16,.96); padding-top: calc(18px + env(safe-area-inset-top)); }
 .vols { display: flex; gap: 6px; flex-wrap: wrap; }
 .chapbtn { display: flex; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; text-align: left; }

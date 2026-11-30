@@ -158,10 +158,10 @@ export async function braveCall(q: string, opt: { country?: string; lang?: strin
 }
 
 // ------------------------------------------------------------ 結果解析與排序（以照片為核心，不查人物姓名）
-const NSFW = /\b(nude|nudes|nudity|naked|topless|porn\w*|nsfw|xxx|hentai|onlyfans|leaked|voyeur\w*|upskirt|hidden ?cam\w*|spycam|creepshot)\b|ヌード|全裸|盗撮|누드|몰카|偷拍|走光|裸體|裸照|色情|露點/i;
-const MINOR = /\b(teens?|teenage\w*|preteens?|kids?|child\w*|schoolgirls?|school ?girls?|high ?school|junior idol|under ?18|minors?)\b|女子高生|中学生|高校生|小学生|ジュニアアイドル|여고생|중학생|고등학생|미성년|中學生|高中生|國中生|未成年/i;
-const SOCIAL = /(^|\.)(instagram\.com|facebook\.com|fb\.com|threads\.net|x\.com|twitter\.com|pinterest\.[a-z.]+|tiktok\.com)$/i;
-const RELIABLE = /(^|\.)(vogue|harpersbazaar|elle|gq|si\.com|victoriassecret|calzedonia|intimissimi|triumph|wacoal|aerie|seafolly|wikimedia|flickr|getty|shutterstock|reuters|apnews|nikkei|yahoo|naver|daum)\./i;
+export const NSFW = /\b(nude|nudes|nudity|naked|topless|porn\w*|nsfw|xxx|hentai|onlyfans|leaked|voyeur\w*|upskirt|hidden ?cam\w*|spycam|creepshot)\b|ヌード|全裸|盗撮|누드|몰카|偷拍|走光|裸體|裸照|色情|露點/i;
+export const MINOR = /\b(teens?|teenage\w*|preteens?|kids?|child\w*|schoolgirls?|school ?girls?|high ?school|junior idol|under ?1\d|minors?|\d{1,2} ?yrs?|age[- ]?groups?|juniors?|youth|u-?1\d)\b|女子高生|中学生|高校生|小学生|ジュニアアイドル|여고생|중학생|고등학생|미성년|中學生|高中生|國中生|未成年/i;
+export const SOCIAL = /(^|\.)(instagram\.com|facebook\.com|fb\.com|threads\.net|x\.com|twitter\.com|pinterest\.[a-z.]+|tiktok\.com)$/i;
+export const RELIABLE = /(^|\.)(vogue|harpersbazaar|elle|gq|si\.com|victoriassecret|calzedonia|intimissimi|triumph|wacoal|aerie|seafolly|wikimedia|flickr|getty|shutterstock|reuters|apnews|nikkei|yahoo|naver|daum)\./i;
 
 export function parseResults(raw: any[], d: any, theme: string, query: string) {
   const out: any[] = [];
@@ -192,7 +192,7 @@ export function parseResults(raw: any[], d: any, theme: string, query: string) {
   return { items: out, nsfw, minor };
 }
 
-function queriesFor(theme: string, region: string, mode: string, dict: Record<string, Record<string, string[]>>, custom: string) {
+export function queriesFor(theme: string, region: string, mode: string, dict: Record<string, Record<string, string[]>>, custom: string) {
   const r = REGIONS[region] || REGIONS.global;
   if (theme === "custom" || custom) return [{ q: custom, lang: r.lang }];
   const t = dict[theme] || dict.swimwear;

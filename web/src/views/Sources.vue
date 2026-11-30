@@ -9,7 +9,8 @@
       <button class="btn" @click="importOpen = true"><Icon name="download" :size="16" />匯入公開相簿網址</button>
       <span class="spacer" />
       <router-link to="/review" class="btn small">待審核 <span class="badge warn">{{ app.meta?.counts.pending ?? 0 }}</span></router-link>
-      <button class="btn small" @click="runAll"><Icon name="refresh" :size="14" />全部更新</button>
+      <button class="btn small primary" @click="repairAllOpen()"><Icon name="refresh" :size="14" />一鍵修復全部失效來源</button>
+      <button class="btn small" :disabled="allBusy" @click="runAll"><Icon name="refresh" :size="14" />{{ allBusy ? '更新中…' : '全部更新' }}</button>
       <button class="btn small" :disabled="linkBusy" @click="linkCheck">{{ linkBusy ? '檢查中…' : '檢查失效連結' }}</button>
       <button class="btn small" @click="exportSrc"><Icon name="download" :size="14" />匯出設定</button>
       <label class="btn small"><Icon name="upload" :size="14" />匯入設定<input type="file" accept="application/json" hidden @change="importSrc" /></label>
@@ -20,25 +21,40 @@
         <div class="main">
           <div class="row">
             <b class="name">{{ s.name }}</b>
-            <span class="badge" :class="statusCls(s.status)">{{ app.meta?.source_status[s.status] || s.status }}</span>
+            <span class="badge" :class="statusCls(s.status)">{{ s.status_label || app.meta?.source_status[s.status] || s.status }}</span>
             <span class="badge">{{ s.adapter_name }}</span>
             <span v-if="s.display_allowed" class="badge ok">可站內展示</span>
             <span v-if="s.running" class="badge warn">更新中…</span>
           </div>
-          <div class="muted small url">{{ s.base_url }}</div>
-          <div class="row small muted stats">
-            <span>收錄 {{ s.item_count }} 套</span>
-            <span>頻率：{{ intervalName(s.interval_hours) }}</span>
-            <span>最近更新：{{ s.last_run_at ? s.last_run_at.slice(0, 16).replace('T', ' ') : '從未' }}</span>
-            <span v-if="s.next_run_at && s.interval_hours && s.enabled">下次：{{ s.next_run_at.slice(0, 16).replace('T', ' ') }}</span>
+          <div class="muted small url">{{ s.site_url || s.base_url }}<template v-if="s.feed_url && s.feed_url !== (s.site_url || s.base_url)"> · RSS：{{ s.feed_url }}</template></div>
+          <div v-if="s.counts" class="row small stats">
+            <span>照片 <b>{{ s.counts.photos }}</b></span><span>正式相簿 {{ s.counts.albums }}</span><span>虛擬寫真集 {{ s.counts.virtual_books }}</span>
+            <span>高解析 {{ s.counts.hires }}</span><span>最近新增 {{ s.counts.last_added }}</span><span>重複 {{ s.counts.duplicates }}</span>
+            <span>站內展示 {{ s.counts.inline }}</span><span>僅原站 {{ s.counts.origin_only }}</span>
+            <span v-if="s.stats?.brave_last">Brave 上次 {{ s.stats.brave_last.images }} 張／{{ s.stats.brave_last.calls }} 次</span>
           </div>
+          <div class="row small muted stats">
+            <span>方式：{{ methodText(s) }}</span>
+            <span>頻率：{{ intervalName(s.sched_hours ?? s.interval_hours) }}</span>
+            <span>最近更新：{{ tpe(s.last_run_at) || '從未' }}</span>
+            <span v-if="s.next_run_at && s.enabled && s.adapter !== 'manual'">下次（{{ KIND[s.next_kind] || '正常排程' }}）：{{ tpe(s.next_run_at) }}</span>
+          </div>
+          <div v-if="s.status_detail" class="muted small">{{ s.status_detail }}</div>
           <div v-if="s.last_error" class="err small">{{ s.last_error }}</div>
+          <div v-if="s.fix_hint" class="hint small">修復方式：{{ s.fix_hint }}</div>
           <div v-if="s.terms_note" class="muted small">備註：{{ s.terms_note }}</div>
         </div>
         <div class="ops">
           <label class="switch" :title="s.enabled ? '停用' : '啟用'"><input type="checkbox" :checked="!!s.enabled" @change="toggle(s)" /><span /></label>
-          <button class="btn small" :disabled="!!busy[s.id]" @click="test(s)">{{ busy[s.id] === 'test' ? '測試中…' : '測試連線' }}</button>
-          <button class="btn small" :disabled="!!busy[s.id] || s.adapter === 'manual'" @click="run(s)">{{ busy[s.id] === 'run' ? '更新中…' : '立即更新' }}</button>
+          <template v-if="s.adapter !== 'manual'">
+            <button class="btn small primary" :disabled="!!busy[s.id]" @click="act(s, 'source_repair', '自動修復')">{{ busy[s.id] === 'source_repair' ? '修復中…' : '自動修復' }}</button>
+            <button class="btn small" :disabled="!!busy[s.id]" @click="act(s, 'source_run', '立即更新')">{{ busy[s.id] === 'source_run' ? '更新中…' : '立即更新' }}</button>
+            <button class="btn small" :disabled="!!busy[s.id]" @click="act(s, 'source_detect', '重新偵測')">{{ busy[s.id] === 'source_detect' ? '偵測中…' : '重新偵測' }}</button>
+            <button class="btn small" :disabled="!!busy[s.id]" @click="act(s, 'deep', '深度探索')">{{ busy[s.id] === 'deep' ? '探索中…' : '深度探索' }}</button>
+            <button class="btn small" :disabled="!!busy[s.id]" @click="braveSite(s)">{{ busy[s.id] === 'brave' ? '搜尋中…' : `Brave 指定網站（≤${s.brave_max_calls || 3} 次）` }}</button>
+            <button class="btn small" :disabled="!!busy[s.id]" @click="act(s, 'source_test_all', '測試所有方式')">{{ busy[s.id] === 'source_test_all' ? '測試中…' : '測試所有方式' }}</button>
+            <button class="btn small" @click="showDetail(s)">詳細錯誤</button>
+          </template>
           <button class="btn small" @click="openEdit(s)">設定</button>
           <button class="btn small" @click="showLogs(s)">紀錄</button>
           <button class="btn small" @click="browseSource(s)">相簿</button>
@@ -57,7 +73,9 @@
       <div v-if="adapter" class="muted small">{{ adapter.description }} {{ adapter.legal_notes }}</div>
       <div class="grid2">
         <label class="field">名稱<input v-model="ed.name" class="input" /></label>
-        <label class="field">網址（API／RSS／Sitemap／列表頁）<input v-model="ed.base_url" class="input" placeholder="https://" /></label>
+        <label class="field">網站首頁網址（RSS 會自動偵測）<input v-model="ed.base_url" class="input" placeholder="https://" /></label>
+        <label class="field">實際 RSS／Atom 訂閱網址（選填，留空自動偵測）<input v-model="ed.feed_url" class="input" placeholder="https://…/feed" /></label>
+        <label class="field">Brave 指定網站搜尋：每次最多 API 請求<input v-model.number="ed.brave_max_calls" class="input" type="number" min="1" max="10" /></label>
       </div>
       <label class="field">搜尋關鍵字（每行一個，空白則使用預設；可用多語言）<textarea v-model="ed.keywordsText" class="textarea" placeholder="swimsuit model&#10;水着 グラビア&#10;비키니 화보" /></label>
       <div class="grid2">
@@ -111,6 +129,56 @@
       </template>
     </Modal>
 
+    <Modal :open="detailOpen" :title="`詳細資訊：${detailSrc?.name || ''}`" width="760px" @close="detailOpen = false">
+      <div v-if="detailRes" class="small detail">
+        <div v-if="detailRes.status_label"><b>結果：</b>{{ detailRes.status_label }}<span v-if="detailRes.added !== undefined"> · 新增 {{ detailRes.added }} 張</span><span v-if="detailRes.elapsed_ms"> · {{ (detailRes.elapsed_ms / 1000).toFixed(1) }} 秒</span></div>
+        <div v-if="detailRes.fix_hint" class="hint">修復方式：{{ detailRes.fix_hint }}</div>
+        <div v-for="(r, k) in detailRes.report || {}" :key="k" class="layer"><b>{{ LAYER[k] || k }}</b>：<span :class="r.ok ? 'ok' : 'err'">{{ r.ok ? '可用' : (labels[r.status] || r.status || '不適用') }}</span> {{ r.message }}</div>
+        <template v-if="detailRes.http || detailRes.rss">
+          <div class="layer"><b>HTTP</b>：{{ detailRes.http?.status ?? '—' }} · {{ detailRes.http?.content_type }} {{ detailRes.http?.error }}</div>
+          <div class="layer"><b>robots.txt</b>：{{ { allowed: '允許', disallowed: '不允許（只能原站瀏覽）', none: '未提供' }[detailRes.robots as string] || detailRes.robots }}</div>
+          <div class="layer"><b>RSS／Atom</b>：<template v-if="detailRes.rss?.ok"><div v-for="f in detailRes.rss.feeds" :key="f.url">{{ f.kind }} · {{ f.items }} 則 · 圖片 {{ f.images }} · <span class="muted">{{ f.url }}</span></div></template><span v-else class="err">{{ detailRes.rss?.message }}</span></div>
+          <div class="layer"><b>Sitemap</b>：{{ detailRes.sitemap?.ok ? detailRes.sitemap.sitemaps.length + ' 個' : '未提供' }}</div>
+          <div v-if="detailRes.image" class="layer"><b>圖片載入</b>：<span :class="detailRes.image.ok ? 'ok' : 'err'">{{ detailRes.image.ok ? '正常' : '失敗' }}</span> {{ detailRes.image.content_type || detailRes.image.message }}</div>
+          <div class="layer"><b>Brave 指定網站</b>：預計 {{ detailRes.brave?.estimated_calls }} 次請求 · {{ detailRes.brave?.queries?.join('、') }}</div>
+          <div class="layer"><b>權限</b>：自動蒐集 {{ detailRes.permission?.auto_collect_allowed ? '已確認' : '未確認' }} · 站內展示 {{ detailRes.permission?.display_allowed ? '允許' : '不允許' }} · <span class="muted">{{ detailRes.permission?.note }}</span></div>
+        </template>
+        <template v-if="detailRes.feeds && !detailRes.rss"><div v-for="f in detailRes.feeds" :key="f.url" class="layer">{{ f.kind }} · {{ f.items }} 則 · <span class="muted">{{ f.url }}</span></div><div v-if="!detailRes.feeds.length" class="err">沒有找到 RSS／Atom</div></template>
+      </div>
+      <div v-else-if="detailSrc" class="small detail">
+        <div><b>狀態：</b>{{ detailSrc.status_label }}</div>
+        <div v-if="detailSrc.last_error" class="err">{{ detailSrc.last_error }}</div>
+        <div v-if="detailSrc.fix_hint" class="hint">修復方式：{{ detailSrc.fix_hint }}</div>
+        <div class="layer"><b>RSS 網址</b>：{{ detailSrc.feed_url || '未偵測到' }}</div>
+        <div class="layer"><b>可用方式</b>：{{ methodText(detailSrc) }}</div>
+        <div v-for="n in detailSrc.last_checks?.notes || []" :key="n" class="layer muted">{{ n }}</div>
+        <div class="layer muted">檢查時間：{{ tpe(detailSrc.last_checks?.at) }}</div>
+      </div>
+    </Modal>
+
+    <Modal :open="braveOpen" :title="`Brave 指定網站搜尋：${braveSrc?.name || ''}`" width="900px" @close="braveOpen = false">
+      <div v-if="braveRes" class="small">{{ braveRes.message }}<span v-if="braveRes.hidden_nsfw || braveRes.hidden_minor_hint" class="muted"> · 已排除：裸露 {{ braveRes.hidden_nsfw }}、未成年線索 {{ braveRes.hidden_minor_hint }}</span></div>
+      <div v-if="braveRes" class="muted small">關鍵字：{{ braveRes.queries?.join('、') }}</div>
+      <div class="bmasonry">
+        <button v-for="(p, i) in braveRes?.items || []" :key="p.id" class="btile" @click="vStart = i; vOpen = true">
+          <img :src="p.thumb_url" loading="lazy" referrerpolicy="no-referrer" alt="" />
+        </button>
+      </div>
+    </Modal>
+    <ImmersiveViewer v-if="vOpen" :photos="braveRes?.items || []" :start="vStart" :title="braveSrc?.name" @close="vOpen = false" />
+
+    <Modal :open="repairOpen" title="一鍵修復全部失效來源" @close="repairOpen = false">
+      <div v-if="repairEst" class="small">
+        <p>將重新偵測並依序嘗試 RSS → 官方 API → Sitemap{{ repairBrave ? ' → Brave 指定網站搜尋' : '' }}。</p>
+        <div v-for="e in repairEst.estimate" :key="e.id" class="layer">{{ e.name }}（{{ labels[e.status] || e.status }}）：網站請求約 {{ e.site_requests }} 次<span v-if="e.brave_calls">、Brave {{ e.brave_calls }} 次</span></div>
+        <div v-if="!repairEst.estimate.length" class="muted">目前沒有失效的來源。</div>
+        <p><b>預估：{{ repairEst.summary.sources }} 個來源、網站請求約 {{ repairEst.summary.site_requests }} 次、Brave API {{ repairEst.summary.brave_calls }} 次</b></p>
+        <label class="check"><input v-model="repairBrave" type="checkbox" @change="repairAllOpen(true)" />同時使用 Brave 指定網站搜尋（會消耗額度）</label>
+        <div v-if="repairRes" class="detail"><div v-for="r in repairRes.results" :key="r.id" class="layer">{{ r.name }}：<span :class="r.ok ? 'ok' : 'err'">{{ r.status || r.error || r.skipped }}</span><span v-if="r.added"> · 新增 {{ r.added }}</span><span v-if="r.used?.length"> · {{ r.used.map((x: string) => LAYER[x] || x).join('+') }}</span></div></div>
+      </div>
+      <template #footer><button class="btn primary" :disabled="repairBusy || !repairEst?.estimate.length" @click="repairRun">{{ repairBusy ? '修復中…' : '確認執行' }}</button></template>
+    </Modal>
+
     <Modal :open="logOpen" :title="`更新紀錄：${logSrc?.name || ''}`" width="720px" @close="logOpen = false">
       <table class="table">
         <thead><tr><th>時間</th><th>等級</th><th>內容</th></tr></thead>
@@ -133,7 +201,8 @@ import FavButton from '../components/FavButton.vue'
 import Icon from '../components/Icon.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import Modal from '../components/Modal.vue'
-import { api, del, get, patch, post } from '../api'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { api, del, get, patch, post, searchEngine } from '../api'
 import { useApp } from '../stores/app'
 const app = useApp()
 const router = useRouter()
@@ -146,8 +215,53 @@ const detectUrl = ref(''); const detected = ref<any>(null); const detectBusy = r
 const logSrc = ref<any>(null); const linkBusy = ref(false)
 const importUrl = ref(''); const importUrlFinal = ref('')
 const intervalName = (h: number) => ({ 0: '手動', 1: '每小時', 6: '每 6 小時', 12: '每 12 小時', 24: '每日', 168: '每週' } as any)[h] || `${h} 小時`
-const statusCls = (s: string) => ({ ok: 'ok', pending: 'warn', temp_fail: 'warn', login_required: 'bad', no_auto: 'bad', no_display: 'warn', disabled: '' } as any)[s]
-async function load() { items.value = (await get('/sources')).items; app.loadMeta() }
+const statusCls = (s: string) => ({ ok: 'ok', ok_no_new: 'ok', brave_fallback: 'warn', pending: 'warn', pending_permission: 'warn', no_feed: 'warn', rate_limited: 'warn', timeout: 'warn',
+  feed_url_bad: 'bad', feed_unsupported: 'bad', forbidden: 'bad', origin_only: 'bad', api_unauthorized: 'bad', disabled: '' } as any)[s] || 'warn'
+const KIND: Record<string, string> = { scheduled: '正常排程', retry: '失敗重試', rate_limit: '限流等待', manual: '手動更新' }
+const LAYER: Record<string, string> = { rss: 'RSS／Atom', api: '官方 API', sitemap: 'Sitemap', brave: 'Brave 指定網站' }
+const labels = ref<Record<string, string>>({})
+const tpe = (iso?: string) => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+function methodText(s: any) {
+  if (['wikimedia_commons', 'openverse', 'internet_archive'].includes(s.adapter)) return '官方 API'
+  const m = s.methods || {}
+  const list = [m.rss === 'available' && 'RSS', m.sitemap === 'available' && 'Sitemap', 'Brave（手動）'].filter(Boolean)
+  return (s.last_method && s.last_method !== '-' ? `上次使用 ${s.last_method.split('+').map((x: string) => LAYER[x] || x).join('+')}；` : '') + '可用 ' + list.join('、')
+}
+async function load() {
+  const [a, b] = await Promise.all([get('/sources'), searchEngine('sources_stats').catch(() => ({ sources: [], labels: {} }))])
+  const byId = new Map((b.sources || []).map((x: any) => [x.id, x]))
+  labels.value = b.labels || {}
+  items.value = a.items.map((s: any) => ({ ...s, ...(byId.get(s.id) || {}) }))
+  app.loadMeta()
+}
+const detailOpen = ref(false); const detailSrc = ref<any>(null); const detailRes = ref<any>(null)
+const braveOpen = ref(false); const braveSrc = ref<any>(null); const braveRes = ref<any>(null); const vOpen = ref(false); const vStart = ref(0)
+const repairOpen = ref(false); const repairEst = ref<any>(null); const repairRes = ref<any>(null); const repairBusy = ref(false); const repairBrave = ref(false)
+const allBusy = ref(false)
+async function act(s: any, action: string, label: string) {
+  busy[s.id] = action
+  try {
+    const r = action === 'deep' ? await searchEngine('source_run', { id: s.id, detect: true, layers: ['api', 'rss', 'sitemap'] }) : await searchEngine(action, { id: s.id })
+    detailSrc.value = s; detailRes.value = r; detailOpen.value = true
+    app.toast(`${label}：${r.status_label || (r.ok === false ? '失敗' : '完成')}`, r.ok === false ? 'error' : 'info')
+  } catch (e: any) { app.toast(`${label}失敗：${e.message}`, 'error') } finally { delete busy[s.id]; load() }
+}
+function showDetail(s: any) { detailSrc.value = s; detailRes.value = null; detailOpen.value = true }
+async function braveSite(s: any) {
+  if (!confirm(`使用 Brave 指定網站搜尋「${s.name}」，最多 ${s.brave_max_calls || 3} 次 API 請求，確定？`)) return
+  busy[s.id] = 'brave'
+  try { braveSrc.value = s; braveRes.value = await searchEngine('source_brave', { id: s.id }); braveOpen.value = true }
+  catch (e: any) { app.toast(e.message, 'error') } finally { delete busy[s.id]; load() }
+}
+async function repairAllOpen(refresh = false) {
+  if (!refresh) { repairRes.value = null; repairOpen.value = true }
+  repairEst.value = await searchEngine('sources_repair_all', { dry_run: true, brave: repairBrave.value })
+}
+async function repairRun() {
+  repairBusy.value = true
+  try { repairRes.value = await searchEngine('sources_repair_all', { dry_run: false, brave: repairBrave.value }) }
+  catch (e: any) { app.toast(e.message, 'error') } finally { repairBusy.value = false; load() }
+}
 let poll = 0
 onMounted(async () => { adapters.value = (await get('/adapters')).items; load(); poll = window.setInterval(() => { if (items.value.some(s => s.running)) load() }, 5000) })
 onBeforeUnmount(() => clearInterval(poll))
@@ -162,13 +276,13 @@ function onAdapter() {
   if (a && !ed.id) { if (!ed.base_url) ed.base_url = a.default_base_url || ''; ed.display_allowed = a.default_display_allowed }
 }
 function openEdit(s: any) {
-  Object.assign(ed, { ...s, keywordsText: (s.keywords || []).join('\n'), config: { default_categories: [], default_country: '', ...s.config },
+  Object.assign(ed, { ...s, interval_hours: s.sched_hours ?? s.interval_hours, keywordsText: (s.keywords || []).join('\n'), config: { default_categories: [], default_country: '', ...s.config },
     auto_collect_allowed: !!s.auto_collect_allowed, display_allowed: !!s.display_allowed, cover_hotlink: !!s.cover_hotlink, adult_verified_source: !!s.adult_verified_source })
   editOpen.value = true
 }
 async function save() {
   const body = { name: ed.name, adapter: ed.adapter, base_url: ed.base_url, keywords: String(ed.keywordsText || '').split('\n').map((s: string) => s.trim()).filter(Boolean),
-    interval_hours: ed.interval_hours, config: ed.config, auto_collect_allowed: ed.auto_collect_allowed, display_allowed: ed.display_allowed,
+    interval_hours: ed.interval_hours, feed_url: ed.feed_url || '', brave_max_calls: ed.brave_max_calls || 3, config: ed.config, auto_collect_allowed: ed.auto_collect_allowed, display_allowed: ed.display_allowed,
     cover_hotlink: ed.cover_hotlink, adult_verified_source: ed.adult_verified_source, terms_note: ed.terms_note, status: ed.status }
   try {
     if (ed.id) await patch(`/sources/${ed.id}`, body)
@@ -186,7 +300,14 @@ async function run(s: any) {
   try { const r = await post(`/sources/${s.id}/run`, { background: false }); app.toast(r.message, r.ok ? 'info' : 'error') }
   catch (e: any) { app.toast(e.message, 'error') } finally { delete busy[s.id]; load() }
 }
-async function runAll() { await post('/sources/run-all'); app.toast('已在背景更新所有啟用的來源'); setTimeout(load, 1500) }
+async function runAll() {
+  allBusy.value = true
+  let n = 0
+  try {
+    for (const s of items.value.filter((x) => x.enabled && x.adapter !== 'manual')) { try { const r = await searchEngine('source_run', { id: s.id }); n += r.added || 0 } catch { /* 個別失敗不中斷 */ } }
+    app.toast(`全部更新完成，新增 ${n} 張照片`)
+  } finally { allBusy.value = false; load() }
+}
 async function remove(s: any) {
   if (!confirm(`刪除來源「${s.name}」？\n已收錄的相簿與收藏會保留。`)) return
   await del(`/sources/${s.id}`); load()
@@ -223,6 +344,13 @@ async function importSrc(e: Event) {
 .stats { gap: 14px; }
 .small { font-size: 12.5px; }
 .err { color: #f0a399; }
+.ok { color: #9be59b; }
+.hint { color: #e5d79b; }
+.detail { display: grid; gap: 6px; }
+.layer { padding: 4px 0; border-bottom: 1px solid var(--line); word-break: break-all; }
+.bmasonry { columns: 3 140px; column-gap: 6px; margin-top: 10px; }
+.btile { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; break-inside: avoid; background: #111; }
+.btile img { display: block; width: 100%; height: auto; opacity: 1; }
 .ops { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; max-width: 460px; }
 .legal { display: grid; gap: 10px; padding: 14px; }
 .switch { position: relative; width: 46px; height: 26px; cursor: pointer; }

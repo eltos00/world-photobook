@@ -1,18 +1,98 @@
 <template>
-  <div class="page brave">
-    <div class="eyebrow">BRAVE IMAGE SEARCH</div>
-    <h1 class="page-title">全球圖片搜尋</h1>
-    <p class="muted small">透過 Brave 官方圖片搜尋 API 搜尋全網公開攝影作品，不需要人物姓名。國家只是搜尋地區偏好，不代表照片人物國籍。站內只顯示 Brave 提供的縮圖，原圖請到原站觀看；結果不永久保存。</p>
+  <div class="page msearch">
+    <div class="eyebrow">MULTI-ENGINE IMAGE SEARCH</div>
+    <h1 class="page-title">多引擎圖片搜尋</h1>
+    <p class="muted small">整合 Flickr、Wikimedia Commons、Openverse、Internet Archive 與 Brave 圖片搜尋。不需要人物姓名、不做人臉辨識；國家只是搜尋地區偏好。授權照片可站內看大圖，Brave 與未授權結果只顯示來源縮圖、原圖請到原站。圖片不會被下載保存。</p>
 
-    <section class="panel api">
-      <div class="row head">
-        <b class="serif">API 管理中心</b>
-        <span class="badge" :class="st.enabled && st.key_set && st.key_status !== 'invalid' ? 'ok' : 'warn'">{{ statusText }}</span>
-        <span class="spacer" />
-        <button class="btn small" :disabled="testing || !st.key_set" @click="test">{{ testing ? '測試中…' : 'API 連線測試（10 筆）' }}</button>
-        <button class="btn small" :class="st.enabled ? 'danger' : 'primary'" @click="setCfg({ enabled: !st.enabled })">{{ st.enabled ? '停用' : '啟用' }}</button>
+    <section class="panel">
+      <div class="seg modes">
+        <button v-for="(l, k) in MODES" :key="k" :class="{ on: mode === k }" @click="setMode(String(k))">{{ l }}</button>
       </div>
-      <div v-if="!st.key_set" class="warn small">尚未設定金鑰：請到「設定 → 搜尋來源」貼上 Brave Search API Key 並儲存（金鑰只存在雲端，網頁無法讀回）。</div>
+      <div class="muted tiny">{{ modeHint }}</div>
+      <div class="field"><span class="muted small">攝影主題</span>
+        <div class="chips"><button v-for="(l, k) in themes" :key="k" class="chip" :class="{ on: theme === k }" @click="theme = String(k)">{{ l }}</button></div>
+      </div>
+      <input v-if="theme === 'custom'" v-model="custom" class="input" placeholder="自訂關鍵字，例如 swimwear campaign 2026、水着 撮影" @keydown.enter="search" />
+      <div class="row filters">
+        <select v-model="region" class="input small"><option v-for="(r, k) in regions" :key="k" :value="k">{{ r.label }}</option></select>
+        <select v-model.number="target" class="input small"><option v-for="t in [50, 100, 200, 500, 1000]" :key="t" :value="t">目標 {{ t }} 張</option></select>
+        <label class="small">最多 API 請求 <input v-model.number="maxCalls" class="input small num" type="number" min="1" max="100" /></label>
+        <select v-model.number="minEdge" class="input small">
+          <option :value="0">全部畫質</option><option :value="1080">長邊 1080 以上</option><option :value="2048">長邊 2048 以上</option><option :value="3840">長邊 3840 以上</option>
+        </select>
+        <button class="btn primary" :disabled="busy" @click="search">{{ busy ? `搜尋中… ${elapsed}s` : '搜尋' }}</button>
+      </div>
+      <div class="engines">
+        <label v-for="e in engineList" :key="e.key" class="check small" :class="{ dim: !e.ready || !e.enabled }">
+          <input v-model="pick" type="checkbox" :value="e.key" :disabled="!e.ready || !e.enabled" />{{ e.name }}
+          <span v-if="!e.ready" class="muted">（未設定金鑰）</span><span v-else-if="!e.enabled" class="muted">（已停用）</span>
+        </label>
+      </div>
+    </section>
+
+    <div v-if="err" class="notice warn small">{{ err }}</div>
+    <div v-if="res" class="panel small stat">
+      <div>{{ res.mode_label }}：API 請求 <b>{{ t.api_calls }}</b>/{{ t.max_calls }} 次 · 候選 {{ t.candidates }} · 去重後 {{ t.deduped }} · 顯示 <b>{{ t.shown }}</b> 張 · 耗時 {{ (t.elapsed_ms / 1000).toFixed(1) }} 秒</div>
+      <div class="muted">長邊 ≥1080：{{ t.hires_1080 }} · ≥2048：{{ t.hires_2048 }} · ≥3840：{{ t.hires_3840 }} · 解析度待確認 {{ t.size_unknown }} · 站內大圖 {{ t.inline }} · 僅原站 {{ t.link_only }}<span v-if="t.filtered_by_size"> · 因畫質篩選隱藏 {{ t.filtered_by_size }}</span><span v-if="t.hidden_nsfw || t.hidden_minor_hint"> · 已排除：裸露 {{ t.hidden_nsfw }}、未成年線索 {{ t.hidden_minor_hint }}</span><span v-if="t.brave_cost_usd_est"> · Brave 估計 ${{ t.brave_cost_usd_est }}</span></div>
+      <div class="pe">
+        <span v-for="(s, k) in res.per_engine" :key="k" class="pill" :class="s.status">{{ s.name || k }}：{{ statusText(s) }}</span>
+      </div>
+      <div v-if="res.errors?.length" class="warn">{{ res.errors.map((e: any) => e.message).join('；') }}</div>
+    </div>
+
+    <div v-if="res?.items?.length" class="groups">
+      <div class="seg">
+        <button v-for="g in GROUPS" :key="g.k" :class="{ on: groupBy === g.k }" @click="groupBy = g.k; group = ''">{{ g.n }}</button>
+      </div>
+      <div v-if="groupBy !== 'all'" class="chips">
+        <button v-for="g in groupList" :key="g.key" class="chip" :class="{ on: group === g.key }" @click="group = group === g.key ? '' : g.key">{{ g.title }} <span class="muted">{{ g.n }}</span></button>
+      </div>
+      <div v-if="group" class="row book">
+        <span class="small">系統自動整理的虛擬寫真集・非官方出版品 · {{ shown.length }} 張</span>
+        <button class="btn small primary" @click="open(0)">全螢幕瀏覽</button>
+      </div>
+    </div>
+
+    <div class="masonry">
+      <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
+        <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
+        <span class="badge" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
+        <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}</span>
+        <span class="src">{{ engineName(p.engine) }}<template v-if="p.engines.length > 1"> +{{ p.engines.length - 1 }}</template></span>
+      </button>
+    </div>
+
+    <section class="panel">
+      <b class="serif">原站搜尋（官方頁面與嵌入）</b>
+      <p class="muted tiny">Instagram、Facebook 不提供公開圖片搜尋 API，系統不抓取；以下連到原站搜尋，單篇貼文可在「照片 → 匯入」使用官方嵌入。</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <a class="btn small" :href="`https://www.instagram.com/explore/tags/${encodeURIComponent(tagWord)}/`" target="_blank" rel="noopener noreferrer">Instagram #{{ tagWord }}</a>
+        <a class="btn small" :href="`https://www.facebook.com/hashtag/${encodeURIComponent(tagWord)}`" target="_blank" rel="noopener noreferrer">Facebook #{{ tagWord }}</a>
+      </div>
+    </section>
+
+    <details class="panel" :open="statsOpen" @toggle="statsOpen = ($event.target as HTMLDetailsElement).open">
+      <summary class="serif">引擎統計（額度、成功率、耗時、有效照片）</summary>
+      <table class="tbl small">
+        <thead><tr><th>引擎</th><th>啟用</th><th>今日／本月請求</th><th>成功率</th><th>平均耗時</th><th>每次有效照片</th><th>平均長邊</th><th>免費額度</th></tr></thead>
+        <tbody>
+          <tr v-for="e in engineList" :key="e.key">
+            <td>{{ e.name }}<div v-if="e.last_error" class="warn tiny">{{ e.last_error }}</div></td>
+            <td><label class="switch"><input type="checkbox" :checked="e.enabled" @change="toggle(e)" /><span /></label></td>
+            <td>{{ e.today_calls }} / {{ e.month_calls }}</td>
+            <td>{{ e.success_rate ?? '—' }}<span v-if="e.success_rate !== null">%</span></td>
+            <td>{{ e.avg_ms ? (e.avg_ms / 1000).toFixed(1) + ' 秒' : '—' }}</td>
+            <td>{{ e.valid_per_call ?? '—' }}</td>
+            <td>{{ e.avg_long_edge ? e.avg_long_edge + 'px' : '—' }}</td>
+            <td class="tiny">{{ e.free_quota || '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+
+    <details class="panel api">
+      <summary class="serif">Brave API 管理中心 <span class="badge" :class="st.enabled && st.key_set && st.key_status !== 'invalid' ? 'ok' : 'warn'">{{ braveText }}</span></summary>
+      <div v-if="!st.key_set" class="warn small">尚未設定金鑰：請到「設定 → 搜尋服務」貼上 Brave Search API Key 並儲存（金鑰只存在雲端，網頁無法讀回）。</div>
       <div class="grid">
         <div><b>{{ st.today_calls ?? 0 }}</b><span>本日請求 / 上限 {{ st.daily_cap }}</span></div>
         <div><b>{{ st.month_calls ?? 0 }}</b><span>本月請求 / 上限 {{ st.monthly_cap }}</span></div>
@@ -24,58 +104,23 @@
         <label class="small">每月上限 <input v-model.number="capM" class="input small num" type="number" min="0" /></label>
         <label class="small">每日上限 <input v-model.number="capD" class="input small num" type="number" min="0" /></label>
         <button class="btn small" @click="setCfg({ monthly_cap: capM, daily_cap: capD })">儲存上限</button>
+        <button class="btn small" :disabled="testing || !st.key_set" @click="test('brave')">連線測試（10 筆）</button>
+        <button class="btn small" :disabled="testing" @click="test('flickr')">Flickr 連線測試</button>
+        <button class="btn small" :class="st.enabled ? 'danger' : 'primary'" @click="setCfg({ enabled: !st.enabled })">{{ st.enabled ? '停用 Brave' : '啟用 Brave' }}</button>
       </div>
       <div v-if="testMsg" class="notice small">{{ testMsg }}</div>
       <details v-if="errs.length" class="small">
         <summary>API 錯誤紀錄（{{ errs.length }}）</summary>
-        <div v-for="e in errs" :key="e.id" class="err"><span class="muted">{{ e.at.slice(5, 16).replace('T', ' ') }} · {{ e.status || '—' }}</span> {{ e.message }}</div>
+        <div v-for="e in errs" :key="e.id" class="err"><span class="muted">{{ tpe(e.at) }} · {{ e.status || '—' }}</span> {{ e.message }}</div>
       </details>
-    </section>
+    </details>
 
-    <section class="panel">
-      <div class="field"><span class="muted small">攝影主題</span>
-        <div class="chips"><button v-for="(l, k) in themes" :key="k" class="chip" :class="{ on: theme === k }" @click="theme = String(k)">{{ l }}</button></div>
-      </div>
-      <input v-if="theme === 'custom'" v-model="custom" class="input" placeholder="自訂關鍵字，例如 swimwear campaign 2026" />
-      <div class="row filters">
-        <select v-model="region" class="input small"><option v-for="(r, k) in regions" :key="k" :value="k">{{ r.label }}</option></select>
-        <div class="seg">
-          <button :class="{ on: mode === 'quick' }" @click="mode = 'quick'">快速</button>
-          <button :class="{ on: mode === 'deep' }" @click="mode = 'deep'">深度</button>
-        </div>
-        <select v-model.number="target" class="input small">
-          <option v-for="t in mode === 'quick' ? [50, 100, 200] : [200, 500, 1000]" :key="t" :value="t">目標 {{ t }} 張</option>
-        </select>
-        <select v-model.number="minEdge" class="input small">
-          <option :value="0">全部畫質</option><option :value="1280">720p 以上</option><option :value="1920">1080p 以上</option>
-          <option :value="2560">2K 以上</option><option :value="3840">4K 以上</option><option :value="-1">解析度待確認</option>
-        </select>
-        <button class="btn primary" :disabled="busy || !st.key_set || !st.enabled" @click="search">{{ busy ? '搜尋中…' : '搜尋' }}</button>
-      </div>
-      <div class="muted tiny">預計使用 {{ estCalls }} 次 API 請求（快速 1 次；深度依語言與關鍵字組合，達到目標或上限即停止）。Brave 圖片搜尋沒有分頁，超過 200 張需用不同關鍵字組合。</div>
-    </section>
-
-    <div v-if="err" class="notice warn small">{{ err }}</div>
-    <div v-if="res" class="row status small">
-      <span>API 請求 {{ res.totals.api_calls }} 次 · 原始 {{ res.totals.raw_results }} 筆 · 去重後 {{ res.totals.deduped }} 張 · 高解析 {{ res.totals.hires_1080 }} 張 · 解析度待確認 {{ res.totals.size_unknown }} 張 · 耗時 {{ (res.totals.elapsed_ms / 1000).toFixed(1) }} 秒 · 估計費用 ${{ res.totals.cost_usd_est }}</span>
-      <span v-if="res.totals.hidden_nsfw || res.totals.hidden_minor_hint" class="muted"> · 已隱藏：裸露／色情 {{ res.totals.hidden_nsfw }}、未成年線索 {{ res.totals.hidden_minor_hint }}</span>
-    </div>
-    <div v-if="res?.errors?.length" class="notice warn small">{{ res.errors.join('；') }}</div>
-
-    <div class="masonry">
-      <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
-        <img :src="p.thumb_url" loading="lazy" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
-        <span class="badge c">{{ p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
-        <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}</span>
-        <span class="src">{{ p.host }}</span>
-      </button>
-    </div>
-    <ImmersiveViewer v-if="viewerOpen" :photos="shown" :start="viewerStart" @close="viewerOpen = false" />
+    <ImmersiveViewer v-if="viewerOpen" :photos="shown" :start="viewerStart" :title="group ? groupTitle : res?.mode_label" @close="viewerOpen = false" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { searchEngine } from '../api'
@@ -83,82 +128,167 @@ import { useApp } from '../stores/app'
 
 const app = useApp()
 const route = useRoute()
+const MODES: Record<string, string> = { free: '免費搜尋', union: '聯合搜尋', hq: '高畫質搜尋', flickr: 'Flickr 搜尋', brave: 'Brave 搜尋' }
+const MODE_ENGINES: Record<string, string[]> = { free: ['flickr', 'commons', 'openverse'], union: ['flickr', 'commons', 'openverse', 'internet_archive', 'brave_images'],
+  hq: ['flickr', 'commons', 'openverse', 'brave_images'], flickr: ['flickr'], brave: ['brave_images'] }
+const MODE_HINT: Record<string, string> = {
+  free: '只使用已確認免費且可用的來源（Flickr 只取創用 CC 授權），不消耗 Brave 額度。',
+  union: '先用免費來源，結果不足目標時才用 Brave 補充，總請求數不超過上限。',
+  hq: '優先長邊 2048 以上的攝影作品；Flickr 以官方尺寸 API 取得攝影者允許的最大尺寸。',
+  flickr: '專門探索 Flickr 上公開的專業攝影作品，依攝影者自動整理成來源相簿。',
+  brave: '直接使用 Brave 圖片搜尋 API（每次請求最多 200 筆，沒有分頁）。',
+}
+const GROUPS = [{ k: 'all', n: '全部' }, { k: 'theme', n: '依主題' }, { k: 'brand', n: '依品牌' }, { k: 'album', n: '依來源相簿' }] as const
+const THEME_ZH: Record<string, string> = { bikini: '比基尼', swimsuit: '泳裝', lingerie: '內衣', beach: '海灘', gravure: '日系寫真', cheerleader: '啦啦隊', race_queen: '賽車模特兒',
+  magazine: '雜誌', fashion: '時尚', fitness: '運動', classical: '古典服裝', travel: '度假', studio: '棚拍', promo: '宣傳照', art: '藝術' }
+const ENGINE_ZH: Record<string, string> = { flickr: 'Flickr', commons: 'Commons', openverse: 'Openverse', internet_archive: 'Archive', brave_images: 'Brave' }
+
 const st = ref<any>({})
 const errs = ref<any[]>([])
 const themes = ref<Record<string, string>>({})
 const regions = ref<Record<string, any>>({})
+const engineList = ref<any[]>([])
+const mode = ref(localStorage.getItem('wp-ms-mode') || 'union')
+const pick = ref<string[]>([])
 const theme = ref('swimwear')
 const custom = ref(String(route.query.q || ''))
 const region = ref('global')
-const mode = ref<'quick' | 'deep'>('quick')
-const target = ref(100)
+const target = ref(200)
+const maxCalls = ref(Number(localStorage.getItem('wp-ms-max') || 20))
 const minEdge = ref(0)
 const busy = ref(false)
+const elapsed = ref(0)
 const testing = ref(false)
 const testMsg = ref('')
 const err = ref('')
 const res = ref<any>(null)
 const capM = ref(500)
 const capD = ref(100)
+const statsOpen = ref(false)
+const groupBy = ref<'all' | 'theme' | 'brand' | 'album'>('all')
+const group = ref('')
 const viewerOpen = ref(false)
 const viewerStart = ref(0)
 
-const statusText = computed(() => !st.value.key_set ? '未設定金鑰' : !st.value.enabled ? '已停用' : st.value.key_status === 'invalid' ? '金鑰無效' : st.value.key_status === 'valid' ? '可用（已測試）' : '已設定，尚未測試')
-const estCalls = computed(() => mode.value === 'quick' ? 1 : `最多 ${Math.ceil(target.value / 200) + 4}`)
+const t = computed(() => res.value?.totals || {})
+const modeHint = computed(() => MODE_HINT[mode.value])
+const braveText = computed(() => !st.value.key_set ? '未設定金鑰' : !st.value.enabled ? '已停用' : st.value.key_status === 'invalid' ? '金鑰無效' : st.value.key_status === 'valid' ? '可用' : '尚未測試')
 const edge = (p: any) => Math.max(p.width || 0, p.height || 0)
-const resLabel = (p: any) => { const e = edge(p); return e >= 3840 ? '4K' : e >= 2560 ? '2K' : e >= 1920 ? '1080p' : e >= 1280 ? '720p' : `${e}px` }
-const shown = computed(() => (res.value?.items || []).filter((p: any) => minEdge.value === 0 ? true : minEdge.value < 0 ? !p.size_known : edge(p) >= minEdge.value))
+const resLabel = (p: any) => { const e = edge(p); return e >= 3840 ? '4K' : e >= 2048 ? '2K' : e >= 1080 ? '1080+' : `${e}px` }
+const engineName = (k: string) => ENGINE_ZH[k] || k
+const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
+const tpe = (iso: string) => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+function statusText(s: any) {
+  if (s.status === 'not_configured') return '未設定金鑰'
+  if (s.status === 'not_used') return '未使用'
+  if (s.status === 'off_by_user') return '已關閉'
+  if (s.status === 'disabled') return '已停用'
+  const base = `${s.calls} 次 · 有效 ${s.valid} 張${s.hires ? `（≥2048：${s.hires}）` : ''} · ${(s.ms / 1000).toFixed(1)} 秒`
+  return s.status === 'failed' ? `失敗（${base}）` : base
+}
+const keyOf = (p: any, by: string) => by === 'theme' ? (p.themes[0] || '') : by === 'brand' ? p.brand : p.album_key
+const titleOf = (p: any, by: string) => by === 'theme' ? (THEME_ZH[p.themes[0]] || p.themes[0]) : by === 'brand' ? p.brand : p.album_title
+const groupList = computed(() => {
+  const m = new Map<string, { key: string; title: string; n: number }>()
+  for (const p of res.value?.items || []) {
+    const keys = groupBy.value === 'theme' ? p.themes : [keyOf(p, groupBy.value)]
+    for (const k of keys) {
+      if (!k) continue
+      const g = m.get(k) || { key: k, title: groupBy.value === 'theme' ? (THEME_ZH[k] || k) : titleOf(p, groupBy.value) || k, n: 0 }
+      g.n++; m.set(k, g)
+    }
+  }
+  return [...m.values()].filter((g) => g.n >= (groupBy.value === 'album' ? 3 : 1)).sort((a, b) => b.n - a.n).slice(0, 40)
+})
+const groupTitle = computed(() => groupList.value.find((g) => g.key === group.value)?.title || '')
+const shown = computed(() => {
+  let list = res.value?.items || []
+  if (minEdge.value) list = list.filter((p: any) => edge(p) >= minEdge.value)
+  if (group.value) list = list.filter((p: any) => groupBy.value === 'theme' ? p.themes.includes(group.value) : keyOf(p, groupBy.value) === group.value)
+  return list
+})
+
+function setMode(m: string) {
+  mode.value = m; localStorage.setItem('wp-ms-mode', m)
+  pick.value = MODE_ENGINES[m].filter((k) => engineList.value.find((e) => e.key === k && e.ready && e.enabled))
+  if (m === 'hq' && minEdge.value < 2048) minEdge.value = 2048
+}
+watch(maxCalls, (v) => localStorage.setItem('wp-ms-max', String(v)))
 
 async function load() {
-  const r = await searchEngine('brave_status')
-  st.value = r.usage; errs.value = r.errors; themes.value = r.themes; regions.value = r.regions
-  capM.value = r.usage.monthly_cap; capD.value = r.usage.daily_cap
+  const [b, s] = await Promise.all([searchEngine('brave_status'), searchEngine('engine_stats')])
+  st.value = b.usage; errs.value = b.errors; themes.value = b.themes; regions.value = b.regions
+  capM.value = b.usage.monthly_cap; capD.value = b.usage.daily_cap
+  engineList.value = s.engines.filter((e: any) => e.key !== 'searxng')
+  if (!pick.value.length) setMode(mode.value)
 }
-async function setCfg(p: any) { const r = await searchEngine('brave_config', p); st.value = r.usage; app.toast('已更新') }
-async function test() {
-  testing.value = true; testMsg.value = ''
+async function setCfg(p: any) { const r = await searchEngine('brave_config', p); st.value = r.usage; app.toast('已更新'); load() }
+async function toggle(e: any) { await searchEngine('engine_toggle', { key: e.key, enabled: !e.enabled }); await load(); setMode(mode.value) }
+async function test(k: 'brave' | 'flickr') {
+  testing.value = true; testMsg.value = '測試中…'
   try {
-    const r = await searchEngine('brave_test')
-    testMsg.value = r.ok ? `連線成功：取得 ${r.results} 筆結果，耗時 ${(r.ms / 1000).toFixed(1)} 秒。金鑰有效。` : `測試失敗：${r.error}`
+    const r = await searchEngine(k === 'brave' ? 'brave_test' : 'flickr_test')
+    testMsg.value = r.ok ? (k === 'brave' ? `Brave 連線成功：${r.results} 筆，耗時 ${(r.ms / 1000).toFixed(1)} 秒，金鑰有效。` : `Flickr 連線成功：${r.results} 筆（高解析 ${r.large}、創用 CC ${r.cc}）。`) : `測試失敗：${r.error}`
   } catch (e: any) { testMsg.value = '測試失敗：' + e.message } finally { testing.value = false; load() }
 }
+let tick = 0
 async function search() {
   if (theme.value === 'custom' && !custom.value.trim()) { app.toast('請輸入自訂關鍵字'); return }
-  busy.value = true; err.value = ''
+  if (!pick.value.length) { app.toast('請至少勾選一個可用的搜尋引擎'); return }
+  busy.value = true; err.value = ''; elapsed.value = 0; group.value = ''
+  tick = window.setInterval(() => elapsed.value++, 1000)
   try {
-    res.value = await searchEngine('brave_search', { theme: theme.value, region: region.value, mode: mode.value, target: target.value, q: theme.value === 'custom' ? custom.value : '' })
-  } catch (e: any) { err.value = e.message } finally { busy.value = false; load() }
+    res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
+      min_edge: minEdge.value, engines: pick.value, q: theme.value === 'custom' ? custom.value : '' })
+    if (!res.value.items.length) err.value = '沒有找到符合條件的照片，可放寬畫質篩選、換主題或提高請求上限。'
+  } catch (e: any) { err.value = e.message } finally { clearInterval(tick); busy.value = false; load() }
 }
 function open(i: number) { viewerStart.value = i; viewerOpen.value = true }
 onMounted(() => { if (custom.value) theme.value = 'custom'; load().catch((e) => { err.value = e.message }) })
 </script>
 
 <style scoped>
-.brave { padding-bottom: 100px; }
+.msearch { padding-bottom: 100px; }
 .small { font-size: 13px; } .tiny { font-size: 11px; }
-section.panel { display: grid; gap: 10px; margin: 14px 0; }
-.head { gap: 8px; align-items: center; flex-wrap: wrap; }
+section.panel, details.panel { display: grid; gap: 10px; margin: 14px 0; }
+summary { cursor: pointer; }
 .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 @media (min-width: 760px) { .grid { grid-template-columns: repeat(4, 1fr); } }
 .grid > div { border: 1px solid var(--line, #333); border-radius: 10px; padding: 8px 10px; display: grid; }
 .grid b { font-size: 20px; color: var(--gold, #d4b46a); } .grid span { font-size: 12px; color: #999; }
 .caps, .filters { gap: 8px; flex-wrap: wrap; align-items: center; }
-.num { width: 90px; }
+.num { width: 76px; }
 .input.small { padding: 6px 8px; font-size: 13px; }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chips { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; }
 .chip { white-space: nowrap; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line, #333); background: transparent; color: inherit; }
 .chip.on { border-color: var(--gold, #d4b46a); color: var(--gold, #d4b46a); }
-.seg { display: inline-flex; border: 1px solid var(--line, #333); border-radius: 999px; overflow: hidden; }
-.seg button { background: transparent; border: 0; color: inherit; padding: 6px 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line, #333); border-radius: 999px; overflow-x: auto; max-width: 100%; }
+.seg button { background: transparent; border: 0; color: inherit; padding: 7px 14px; white-space: nowrap; }
 .seg button.on { background: var(--gold, #d4b46a); color: #111; }
+.engines { display: flex; gap: 12px; flex-wrap: wrap; }
+.check { display: inline-flex; gap: 6px; align-items: center; } .dim { opacity: .55; }
 .notice { padding: 8px 12px; border: 1px solid var(--line, #333); border-radius: 10px; }
 .warn { color: #e5a59b; }
 .err { padding: 4px 0; border-bottom: 1px solid var(--line, #222); }
-.status { margin: 8px 0; gap: 4px; flex-wrap: wrap; }
+.stat { display: grid; gap: 6px; }
+.pe { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line, #333); }
+.pill.used { border-color: #6a8f5a; } .pill.failed { border-color: #a55; color: #e5a59b; }
+.groups { display: grid; gap: 8px; margin: 10px 0; }
+.book { gap: 10px; align-items: center; justify-content: space-between; }
 .masonry { columns: 2 160px; column-gap: 8px; }
 @media (min-width: 900px) { .masonry { columns: 4 200px; } }
 .tile { position: relative; display: block; width: 100%; margin: 0 0 8px; padding: 0; border: 0; background: #1a1a1d; border-radius: 10px; overflow: hidden; break-inside: avoid; cursor: zoom-in; }
 .tile img { display: block; width: 100%; height: auto; }
 .badge, .res, .src { position: absolute; font-size: 11px; padding: 2px 6px; border-radius: 6px; background: #000a; color: #eee; }
-.badge { top: 6px; left: 6px; color: #e5c99b; } .res { bottom: 6px; right: 6px; } .src { bottom: 6px; left: 6px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { top: 6px; left: 6px; } .badge.a { color: #9be59b; } .badge.c { color: #e5c99b; }
+.res { bottom: 6px; right: 6px; } .src { bottom: 6px; left: 6px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbl { width: 100%; border-collapse: collapse; display: block; overflow-x: auto; }
+.tbl th, .tbl td { padding: 6px 8px; border-bottom: 1px solid var(--line, #222); text-align: left; white-space: nowrap; }
+.switch { position: relative; display: inline-block; width: 36px; height: 20px; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: #444; border-radius: 20px; transition: .2s; }
+.switch span::before { content: ''; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #ddd; border-radius: 50%; transition: .2s; }
+.switch input:checked + span { background: var(--gold, #d4b46a); } .switch input:checked + span::before { transform: translateX(16px); }
+.badge.ok { position: static; color: #9be59b; } .badge.warn { position: static; color: #e5a59b; }
 </style>

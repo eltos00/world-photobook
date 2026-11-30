@@ -116,7 +116,7 @@ on('GET', '/meta', async () => meta(await rpc('wp_meta_counts')))
 on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '2.0.0-cloud', cloud: true }))
 on('PUT', '/settings', async (_m, _q, b) => {
   const rows = Object.entries(b).filter(([k]) => k in SETTING_DEFAULTS || ['discovery', 'ai'].includes(k)).map(([key, value]) => ({ key, value }))
-  if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ interval_hours: Number(b.default_interval), next_run_at: null }).neq('adapter', 'manual'))
+  if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ sched_hours: Number(b.default_interval) || 12, interval_hours: 0, next_run_at: null }).neq('adapter', 'manual'))
   if (rows.length) unwrap(await sb.from('wp_settings').upsert(rows))
   return { ...(await settingsObject()), email: authState.email }
 })
@@ -293,7 +293,11 @@ function validSource(b: any, partial: boolean) {
     out.base_url = u
   }
   for (const k of ['enabled', 'auto_collect_allowed', 'display_allowed', 'cover_hotlink', 'adult_verified_source']) if (k in b) out[k] = !!b[k]
-  if ('interval_hours' in b) { if (![0, 1, 6, 12, 24, 168].includes(Number(b.interval_hours))) throw new ApiError(400, '更新頻率不正確'); out.interval_hours = Number(b.interval_hours); out.next_run_at = null }
+  // V2.6：排程改由搜尋服務（多層探索）執行，舊引擎的 interval_hours 固定為 0，頻率存於 sched_hours
+  if ('interval_hours' in b) { if (![0, 1, 6, 12, 24, 168].includes(Number(b.interval_hours))) throw new ApiError(400, '更新頻率不正確'); out.sched_hours = Number(b.interval_hours); out.interval_hours = 0; out.next_run_at = null; out.next_kind = 'scheduled' }
+  if (out.base_url !== undefined) { out.site_url = out.base_url; if (!('feed_url' in b)) out.feed_url = '' }
+  if ('feed_url' in b) { const f = String(b.feed_url || '').trim(); if (f && !/^https?:\/\//.test(f)) throw new ApiError(400, 'RSS 網址格式不正確'); out.feed_url = f }
+  if ('brave_max_calls' in b) out.brave_max_calls = Math.max(1, Math.min(10, Number(b.brave_max_calls) || 3))
   if ('keywords' in b) out.keywords = (b.keywords || []).map(String).filter(Boolean).slice(0, 40)
   if ('status' in b) out.status = b.status
   if ('terms_note' in b) out.terms_note = String(b.terms_note || '').slice(0, 1000)

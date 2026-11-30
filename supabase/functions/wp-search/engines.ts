@@ -3,10 +3,9 @@
 import { db } from "./db.ts";
 import { FetchError, safeFetch } from "./net.ts";
 import { dictionary, SENSITIVE, themesOf } from "./text.ts";
-import { braveCall } from "./brave.ts";
 
 async function commonsApi(params: Record<string, string>) {
-  const r = await safeFetch("https://commons.wikimedia.org/w/api.php", { params: { ...params, format: "json", formatversion: "2", maxlag: "5" }, robots: false, minIntervalMs: 500 });
+  const r = await safeFetch("https://commons.wikimedia.org/w/api.php", { params: { ...params, format: "json", formatversion: "2", maxlag: "5" }, robots: false, minIntervalMs: 1000 });
   const j = r.json();
   if (j.error) throw new FetchError("http", `Commons API：${j.error.info || j.error.code}`);
   return j;
@@ -41,6 +40,7 @@ export interface Hit {
   engine: string; image_url: string; thumb_url: string; preview_url?: string; page_url: string;
   width?: number; height?: number; title?: string; description?: string; author?: string; license?: string;
   tags?: string[]; published_at?: string; fmt?: string; sha1?: string;
+  album_key?: string; album_title?: string; flickr_id?: string;
   grade: "A" | "B" | "C"; // A 站內完整展示、B 授權縮圖＋原站、C 僅資訊與連結（縮圖來自搜尋服務）
 }
 export interface EngineResult { hits: Hit[]; calls: number; exhausted: boolean; note?: string }
@@ -97,35 +97,50 @@ async function internetArchive(q: string, page: number): Promise<EngineResult> {
   return { hits, calls: 1, exhausted: docs.length < rows };
 }
 
-const FLICKR_LIC: Record<string, string> = { "1": "CC BY-NC-SA", "2": "CC BY-NC", "3": "CC BY-NC-ND", "4": "CC BY", "5": "CC BY-SA", "6": "CC BY-ND",
+export const FLICKR_LIC: Record<string, string> = { "1": "CC BY-NC-SA", "2": "CC BY-NC", "3": "CC BY-NC-ND", "4": "CC BY", "5": "CC BY-SA", "6": "CC BY-ND",
   "7": "Public domain", "8": "Public domain", "9": "CC0", "10": "Public domain" };
-async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> {
+// Flickr 官方尺寸（由大到小）；只使用 API 回傳、攝影者允許的尺寸
+const FLICKR_SIZES = ["o", "6k", "5k", "4k", "3k", "k", "h", "l", "c", "b", "z"];
+const FLICKR_EXTRAS = "url_q,url_n,url_z,url_c,url_b,url_l,url_h,url_k,url_3k,url_4k,url_5k,url_6k,url_o,o_dims,license,owner_name,date_taken,tags,description";
+export async function flickrCall(cfg: any, method: string, params: Record<string, string>) {
   if (!cfg.key) throw new FetchError("blocked", "尚未設定 Flickr API 金鑰");
-  const r = await safeFetch("https://api.flickr.com/services/rest/", { robots: false, minIntervalMs: 1100, retries: 1, params: {
-    method: "flickr.photos.search", api_key: cfg.key, text: q, per_page: "100", page: String(page + 1), media: "photos", content_type: "1", safe_search: "2",
-    sort: "relevance", extras: "url_q,url_z,url_b,url_k,url_o,o_dims,license,owner_name,date_taken,tags,description", format: "json", nojsoncallback: "1" } });
+  const r = await safeFetch("https://api.flickr.com/services/rest/", { robots: false, minIntervalMs: 1100, retries: 1,
+    params: { method, api_key: cfg.key, format: "json", nojsoncallback: "1", ...params } });
   const j = r.json();
-  if (j.stat !== "ok") throw new FetchError("http", `Flickr：${j.message || j.code}`);
+  if (j.stat !== "ok") throw new FetchError(j.code === 100 ? "login" : "http", `Flickr：${j.message || j.code}`);
+  return j;
+}
+export function flickrBest(p: any) {
+  const size = FLICKR_SIZES.find((s) => p[`url_${s}`]);
+  const w = size ? Number(p[`width_${size}`]) || 0 : 0, h = size ? Number(p[`height_${size}`]) || 0 : 0;
+  // 檢視器預覽：長邊約 2048 的尺寸（k / h / l / b）
+  const prev = ["k", "h", "l", "b", "c"].find((s) => p[`url_${s}`]);
+  return { size, url: size ? p[`url_${size}`] : "", w, h, preview: prev ? p[`url_${prev}`] : "" };
+}
+async function flickr(q: string, page: number, cfg: any): Promise<EngineResult> {
+  const params: Record<string, string> = { text: q, per_page: "100", page: String(page + 1), media: "photos", content_type: "1", safe_search: "1",
+    sort: "relevance", extras: FLICKR_EXTRAS };
+  if (cfg.cc_only) params.license = "1,2,3,4,5,6,7,8,9,10";
+  const j = await flickrCall(cfg, "flickr.photos.search", params);
   const hits: Hit[] = (j.photos?.photo || []).map((p: any) => {
-    const best = ["o", "k", "b", "z"].find((s) => p[`url_${s}`]) || "z";
-    return { engine: "flickr", image_url: p[`url_${best}`] || "", thumb_url: p.url_q || p.url_z || "", preview_url: p.url_b || p.url_z || "",
-      page_url: `https://www.flickr.com/photos/${p.owner}/${p.id}`, width: Number(p[`width_${best}`]) || undefined, height: Number(p[`height_${best}`]) || undefined,
+    const b = flickrBest(p);
+    const lic = FLICKR_LIC[String(p.license)];
+    return { engine: "flickr", image_url: b.url, thumb_url: p.url_z || p.url_n || p.url_q || "", preview_url: b.preview,
+      page_url: `https://www.flickr.com/photos/${p.owner}/${p.id}`, width: b.w || undefined, height: b.h || undefined,
       title: p.title || "", description: strip(p.description?._content || "").slice(0, 400), author: p.ownername || "",
-      license: FLICKR_LIC[String(p.license)] || "All rights reserved",
-      tags: String(p.tags || "").split(" ").filter(Boolean).slice(0, 30), published_at: String(p.datetaken || "").slice(0, 10), fmt: ext(p[`url_${best}`] || ""),
-      grade: FLICKR_LIC[String(p.license)] ? "A" : "B" } as Hit;
+      license: lic || "All rights reserved", tags: String(p.tags || "").split(" ").filter(Boolean).slice(0, 30), published_at: String(p.datetaken || "").slice(0, 10),
+      fmt: ext(b.url), grade: lic ? "A" : "B", album_key: `flickr:${p.owner}`, album_title: p.ownername ? `${p.ownername}（Flickr）` : "Flickr 攝影師", flickr_id: String(p.id) } as Hit;
   }).filter((h: Hit) => h.image_url);
   return { hits, calls: 1, exhausted: page + 1 >= (j.photos?.pages || 0) };
 }
-
-// 透過 brave.ts 呼叫，套用每日／每月上限、錯誤紀錄與有限次數重試
-async function braveImages(q: string, page: number, _cfg: any): Promise<EngineResult> {
-  if (page > 0) return { hits: [], calls: 0, exhausted: true, note: "Brave 圖片搜尋沒有分頁，每個關鍵字只取一次" };
-  const r = await braveCall(q, { country: "ALL", count: 100 });
-  const hits: Hit[] = r.results.map((x: any) => ({ engine: "brave_images", image_url: x.properties?.url || x.url || "", thumb_url: x.thumbnail?.src || "",
-    page_url: x.url || "", width: Number(x.properties?.width) || undefined, height: Number(x.properties?.height) || undefined, title: x.title || "",
-    author: x.source || "", license: "", fmt: ext(x.properties?.url || ""), grade: "C" as const })).filter((h: Hit) => h.page_url);
-  return { hits, calls: 1, exhausted: true };
+// 官方尺寸 API：取得攝影者允許的最大尺寸（搜尋結果沒有大圖時才呼叫）
+export async function flickrSizes(cfg: any, id: string) {
+  const j = await flickrCall(cfg, "flickr.photos.getSizes", { photo_id: id });
+  const sizes = (j.sizes?.size || []).filter((s: any) => s.media === "photo" && s.source);
+  sizes.sort((a: any, b: any) => Number(b.width) * Number(b.height) - Number(a.width) * Number(a.height));
+  const best = sizes[0];
+  const prev = sizes.find((s: any) => Math.max(Number(s.width), Number(s.height)) <= 2048) || best;
+  return best ? { url: best.source, w: Number(best.width), h: Number(best.height), preview: prev?.source || "", label: best.label } : null;
 }
 
 async function searxng(q: string, page: number, cfg: any): Promise<EngineResult> {
@@ -141,8 +156,8 @@ async function searxng(q: string, page: number, cfg: any): Promise<EngineResult>
   return { hits, calls: 1, exhausted: res.length === 0 };
 }
 
-const RUNNERS: Record<string, (q: string, page: number, cfg: any) => Promise<EngineResult>> = {
-  commons, openverse, internet_archive: (q, p) => internetArchive(q, p), flickr, brave_images: braveImages, searxng,
+export const RUNNERS: Record<string, (q: string, page: number, cfg: any) => Promise<EngineResult>> = {
+  commons, openverse, internet_archive: (q, p) => internetArchive(q, p), flickr, searxng,
 };
 
 // ------------------------------------------------------------ 多語言搜尋矩陣（零輸入：國家 × 攝影類型）
@@ -166,10 +181,11 @@ const THEME_TERMS: Record<string, Record<string, string[]>> = {
 };
 // 可疑關鍵字（只用於統計；實際標記待審由資料庫觸發器處理）
 const NSFW_RE = /\b(nude|nudes|nudity|naked|topless|bottomless|erotic|erotica|porn|porno|pornographic|nsfw|xxx|hentai|fetish|bdsm|bondage|stripper|striptease|nudie|boobs|tits|voyeur|voyeurism|peeping|upskirt|downblouse|hidden ?cam(era)?|spycam|creepshot|leaked|onlyfans)\b|ヌード|全裸|半裸|盗撮|エロ|누드|노출사진|야동|몰카|偷拍|走光|裸體|裸照|裸露|色情|露點|เปลือย/i;
-const ARCHIVE_RE = /\b(gallica|engravings?|illustrations?|drawings?|paintings?|lithograph|postcards?|catalogue|catalog|artworks?|sketch|cartoon|comic|mannequins?|dress forms?)\b|National Library|Library of Congress|Bibliothèque/i;
+const ARCHIVE_RE = /\b(gallica|engravings?|illustrations?|drawings?|paintings?|lithograph|postcards?|catalogue|artworks?|mannequins?|dress forms?)\b|National Library|Library of Congress|Bibliothèque/i;
 const COMMONS_NEG = " -nude -naked -topless -nudity -erotic -erotica -porn -painting -drawing -illustration -engraving -mannequin";
 const PERSON_RE = /(\b(models?|actress|idols?|gravure|bikinis?|swimsuits?|swimwear|lingerie|cheerleaders?|race ?queens?|grid ?girls?|showgirls?|portraits?|wom[ae]n|girls?|pageant|runway|catwalk|photoshoot|cosplay(er)?|miss)\b)|モデル|アイドル|グラビア|水着|ビキニ|女優|レースクイーン|コスプレ|모델|화보|비키니|수영복|배우|치어리더|레이싱|模特|寫真|写真|女星|泳裝|比基尼|內衣|啦啦隊|นางแบบ|biqu[ií]ni|modelo/i;
 const PERSON_THEMES = new Set(["bikini", "swimsuit", "lingerie", "gravure", "cheerleader", "race_queen", "fashion", "fitness", "magazine", "studio", "kr_model"]);
+export { NSFW_RE };
 export function isPersonish(themes: string[], ...text: (string | undefined)[]) {
   return themes.some((t) => PERSON_THEMES.has(t)) || PERSON_RE.test(text.filter(Boolean).join(" | "));
 }
@@ -203,7 +219,7 @@ export async function engineConfigs() {
   return (rows || []).map((r: any) => ({ ...r, cfg: cfg[r.key] || {}, ready: !r.needs_key || !!(cfg[r.key]?.key || cfg[r.key]?.url) }));
 }
 
-async function recordEngine(key: string, ok: boolean, results: number, edges: number[], err = "") {
+export async function recordEngine(key: string, ok: boolean, results: number, edges: number[], err = "") {
   const { data: e } = await db().from("wp_engines").select("*").eq("key", key).single();
   if (!e) return;
   const month = new Date().toISOString().slice(0, 7);
@@ -216,16 +232,16 @@ async function recordEngine(key: string, ok: boolean, results: number, edges: nu
 
 // ------------------------------------------------------------ 收錄（只存索引與網址，不下載圖片）
 let licMap: Record<string, any> | null = null;
-async function licenses() {
+export async function licenses() {
   if (!licMap) licMap = Object.fromEntries(((await db().from("wp_photo_licenses").select("*")).data || []).map((l: any) => [l.name, l]));
   return licMap!;
 }
-function imageKey(url: string) {
+export function imageKey(url: string) {
   const m = url.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons)\/thumb\/(.+?)\/\d+px-[^/]+$/);
   return canonicalize(m ? `${m[1]}/${m[2]}` : url);
 }
 
-async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; theme: string; query: string; adult_source: boolean }) {
+export async function storeHits(hits: Hit[], ctx: { run_id: number; country: string; theme: string; query: string; adult_source: boolean }) {
   const d = await dictionary();
   const lic = await licenses();
   let nsfw = 0, archive = 0;

@@ -1,5 +1,5 @@
 <template>
-  <div ref="root" class="viewer" :class="{ hideui: hideUi }" tabindex="0" @keydown="onKey" @wheel.prevent="onWheel">
+  <div ref="root" class="viewer" :class="{ hideui: hideUi }" tabindex="0" >
     <div v-if="state === 'loading'" class="center muted">載入相簿照片中…</div>
     <div v-else-if="state === 'denied'" class="center">
       <div class="serif" style="font-size:20px">{{ message }}</div>
@@ -8,45 +8,7 @@
         <button class="btn" @click="close">返回</button>
       </div>
     </div>
-    <template v-else-if="photos.length">
-      <div class="stage" @pointerdown="pDown" @pointermove="pMove" @pointerup="pUp" @pointercancel="pUp" @dblclick="toggleZoom">
-        <img :key="cur.id" ref="imgEl" class="photo" :class="fit" :src="useLocal[cur.id] ? cur.image_url : fullSrc(cur)" :alt="`第 ${idx + 1} 張`" referrerpolicy="no-referrer"
-             draggable="false" :style="imgStyle" @load="onLoad" @error="useLocal[cur.id] = true" />
-        <div v-if="!loaded" class="center muted spin">載入中…</div>
-      </div>
-
-      <div class="ui topbar">
-        <button class="icon-btn" aria-label="返回" @click="close"><Icon name="chevronLeft" /></button>
-        <div class="count serif">{{ idx + 1 }} <span class="muted">/ {{ photos.length }}</span></div>
-        <span class="spacer" />
-        <div class="fits">
-          <button v-for="m in fits" :key="m.key" class="chip" :class="{ on: fit === m.key }" @click="setFit(m.key)">{{ m.label }}</button>
-        </div>
-        <button class="icon-btn" :title="playing ? '暫停幻燈片' : '幻燈片播放'" @click="playing = !playing"><Icon :name="playing ? 'pause' : 'play'" /></button>
-        <select v-model.number="speed" class="speed" title="播放速度">
-          <option v-for="s in [2, 3, 4, 6, 8, 12]" :key="s" :value="s">{{ s }} 秒</option>
-        </select>
-        <button class="icon-btn" title="全螢幕" @click="fullscreen"><Icon name="expand" /></button>
-        <button class="icon-btn" title="隱藏介面（H）" @click="hideUi = true"><Icon name="eyeOff" /></button>
-      </div>
-
-      <button class="ui nav l icon-btn" aria-label="上一張" @click="go(-1)"><Icon name="chevronLeft" :size="26" /></button>
-      <button class="ui nav r icon-btn" aria-label="下一張" @click="go(1)"><Icon name="chevronRight" :size="26" /></button>
-
-      <div class="ui bottom">
-        <div class="credit muted">
-          <span v-if="cur.author">攝影：{{ cur.author }}</span>
-          <span v-if="cur.license"> · {{ cur.license }}</span>
-          <a v-if="cur.page_url" :href="cur.page_url" target="_blank" rel="noopener noreferrer" class="gold"> · 原始頁面</a>
-        </div>
-        <div ref="strip" class="strip">
-          <button v-for="(p, i) in photos" :key="p.id" :class="{ on: i === idx }" :aria-label="`第 ${i + 1} 張`" @click="jump(i)">
-            <img :src="stripLocal[p.id] ? p.image_url : thumbSrc(p)" loading="lazy" referrerpolicy="no-referrer" alt="" @error="stripLocal[p.id] = true" />
-          </button>
-        </div>
-      </div>
-      <button v-if="hideUi" class="showui" aria-label="顯示介面" @click="hideUi = false" />
-    </template>
+    <ImmersiveViewer v-else-if="photos.length" :photos="vp" :start="idx" :title="albumTitle" @index="idx = $event" @close="close" />
     <div v-else class="center muted">此相簿目前沒有可站內瀏覽的照片。<a class="gold" :href="origUrl" target="_blank" rel="noopener noreferrer">前往原始網站</a></div>
   </div>
 </template>
@@ -54,7 +16,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import Icon from '../components/Icon.vue'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { get, post } from '../api'
 import { useApp } from '../stores/app'
 
@@ -66,6 +28,8 @@ const root = ref<HTMLElement>()
 const imgEl = ref<HTMLImageElement>()
 const strip = ref<HTMLElement>()
 const photos = ref<any[]>([])
+const albumTitle = ref('')
+const vp = computed(() => photos.value.map((p: any) => ({ ...p, display: true, preview_url: '' })))
 const state = ref<'loading' | 'ok' | 'denied'>('loading')
 const message = ref('')
 const origUrl = ref('')
@@ -97,6 +61,7 @@ async function load() {
     photos.value = r.photos
     const a = await get(`/albums/${props.id}`)
     origUrl.value = a.url
+    albumTitle.value = a.title_zh || a.title || ''
     if (idx.value >= photos.value.length) idx.value = 0
     state.value = 'ok'
     post(`/albums/${props.id}/history`, { index: idx.value, open: true }).catch(() => {})

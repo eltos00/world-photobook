@@ -114,3 +114,14 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
   .hide-mobile { display: none !important; }
 }
 @media (min-width: 761px) { .only-mobile { display: none !important; } }
+
+/* 絲滑捲動：原生慣性捲動、避免整頁回彈干擾、圖片淡入與延遲繪製 */
+html { -webkit-text-size-adjust: 100%; }
+body { overscroll-behavior-y: none; -webkit-overflow-scrolling: touch; }
+.chips, .hscroll { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding: 0 12px; }
+.chips > * { scroll-snap-align: start; }
+select, .drawer, aside { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+img { -webkit-user-drag: none; }
+.masonry img, .mcell img { opacity: 0; transition: opacity .45s ease; }
+.masonry img.in, .mcell img.in { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .masonry img, .mcell img { transition: none; } }

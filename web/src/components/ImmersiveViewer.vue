@@ -1,79 +1,97 @@
 <template>
-  <div ref="root" class="iv" :class="{ hideui: hideUi }" tabindex="0" @keydown="onKey" @wheel.prevent="onWheel">
-    <div class="stage" @pointerdown="pDown" @pointermove="pMove" @pointerup="pUp" @pointercancel="pUp">
-      <img v-if="src" :key="cur.id + ':' + tier" ref="imgEl" class="photo" :src="src" :alt="cur.title || `第 ${idx + 1} 張`" referrerpolicy="no-referrer"
-           draggable="false" :style="imgStyle" @load="onLoad" @error="onError" />
-      <div v-if="!loaded && src" class="center muted">載入中…</div>
-      <div v-if="!src" class="center">
-        <div class="muted" style="margin-bottom:12px">此照片只能到原始網站觀看</div>
-        <a class="btn primary" :href="cur.page_url" target="_blank" rel="noopener noreferrer">前往原始頁面</a>
+  <div ref="root" class="iv" :class="{ uioff: !ui }" :style="{ background: `rgba(0,0,0,${bgAlpha})` }" tabindex="0"
+       @wheel="onWheel" @pointerdown="pDown" @pointermove="pMove" @pointerup="pUp" @pointercancel="pUp">
+    <div class="track" :style="{ transform: `translate3d(${trackX}px, ${pullY}px, 0)` }">
+      <div v-for="s in slides" :key="s.i" class="slide" :style="{ transform: `translate3d(${s.off * (W + GAP)}px, 0, 0)` }">
+        <img v-if="s.src" :ref="(el) => { if (s.off === 0) imgBox.el = el as HTMLImageElement }" class="photo" :class="fill"
+             :src="s.src" :alt="s.p.title || ''" decoding="async" referrerpolicy="no-referrer" draggable="false"
+             :style="s.off === 0 ? imgStyle : undefined" @load="s.off === 0 && onLoad()" @error="s.off === 0 && onError()" />
+        <div v-else class="center">
+          <div class="muted" style="margin-bottom:12px">此照片只能到原始網站觀看</div>
+          <a class="btn primary ui-click" :href="s.p.page_url" target="_blank" rel="noopener noreferrer">前往原始頁面</a>
+        </div>
       </div>
     </div>
+    <div v-if="!loaded && src" class="center muted loading">載入中…</div>
 
-    <div class="ui top">
+    <div class="ui top" @pointerdown.stop="poke">
       <button class="icon-btn" aria-label="關閉" @click="close"><Icon name="close" /></button>
-      <div class="count">{{ idx + 1 }} <span class="muted">/ {{ photos.length }}</span></div>
+      <div class="ttl">
+        <div class="name">{{ title || cur.title || '照片' }}</div>
+        <div class="muted tiny">{{ subtitle || `${idx + 1} / ${photos.length}` }}</div>
+      </div>
       <span class="spacer" />
-      <button class="chip" :class="{ on: mode === 'fit' }" @click="setMode('fit')">適應螢幕</button>
-      <button class="chip" :class="{ on: mode === 'actual' }" @click="setMode('actual')">1:1</button>
+      <button class="chip" :class="{ on: fill === 'cover' }" title="填滿螢幕邊緣" @click="toggleFill">{{ fill === 'cover' ? '填滿' : '完整' }}</button>
       <button class="icon-btn" :title="playing ? '暫停' : '幻燈片'" @click="playing = !playing"><Icon :name="playing ? 'pause' : 'play'" /></button>
-      <select v-model.number="speed" class="speed" aria-label="幻燈片速度">
-        <option v-for="s in [2, 3, 4, 6, 8]" :key="s" :value="s">{{ s }} 秒</option>
+      <select v-if="playing" v-model.number="speed" class="speed" aria-label="幻燈片速度" @focus="hold = true" @blur="hold = false; poke()">
+        <option v-for="x in [2, 3, 4, 6, 8]" :key="x" :value="x">{{ x }} 秒</option>
       </select>
-      <button class="icon-btn" title="全螢幕" @click="fullscreen"><Icon name="expand" /></button>
-      <button class="icon-btn" title="隱藏介面（H）" @click="hideUi = true"><Icon name="eyeOff" /></button>
+      <button class="icon-btn" title="全螢幕" @click="toggleFs"><Icon name="expand" /></button>
+      <button v-if="menu" class="icon-btn" title="選單" @click="emit('menu')"><Icon name="menu" /></button>
     </div>
 
-    <div class="ui bottom">
-      <div class="title">{{ cur.title }}</div>
-      <div class="meta muted">
+    <div class="ui bottom" @pointerdown.stop="poke">
+      <div class="meta">
         <span class="q" :class="qualityClass">{{ qualityLabel }}</span>
-        <span v-if="cur.width"> · 原圖 {{ cur.width }}×{{ cur.height }}</span>
-        <span v-else> · 解析度待確認</span>
-        <span> · {{ Math.round(z.scale * 100) }}%</span>
+        <span v-if="cur.width"> · 原圖 {{ cur.width }}×{{ cur.height }}</span><span v-else> · 解析度待確認</span>
+        <span> · {{ Math.round(z.s * 100) }}%</span>
         <span v-if="cur.author"> · 攝影：{{ cur.author }}</span>
         <span v-if="cur.license"> · {{ cur.license }}</span>
-        <a v-if="cur.page_url" class="gold" :href="cur.page_url" target="_blank" rel="noopener noreferrer"> · 原始頁面</a>
+        <a v-if="cur.page_url" class="gold" :href="cur.page_url" target="_blank" rel="noopener noreferrer"> · 原始來源</a>
+      </div>
+      <div v-if="photos.length > 1" class="row ctl">
+        <span class="count">{{ idx + 1 }} / {{ photos.length }}</span>
+        <input class="range" type="range" min="0" :max="photos.length - 1" :value="idx" @input="jump(Number(($event.target as HTMLInputElement).value))" />
       </div>
     </div>
-    <button v-if="hideUi" class="showui" aria-label="顯示介面" @click.stop="hideUi = false" />
+    <slot />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+// 沉浸式檢視器：全螢幕到螢幕邊緣、操作介面 3 秒內自動淡出、1–30 倍縮放、慣性漂移與邊界回彈、跟手翻頁
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ photos: any[]; start?: number }>()
-const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void }>()
+const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean }>()
+const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void }>()
+
+const GAP = 24
+const MAX = 30
 const root = ref<HTMLElement>()
-const imgEl = ref<HTMLImageElement>()
+const imgBox: { el: HTMLImageElement | null } = { el: null }
 const idx = ref(Math.min(Math.max(0, props.start || 0), Math.max(0, props.photos.length - 1)))
 const cur = computed(() => props.photos[idx.value] || {})
-const hideUi = ref(false)
-const playing = ref(false)
-const speed = ref(Number(localStorage.getItem('wp-slide') || 4))
-const mode = ref<'fit' | 'actual'>('fit')
+const W = ref(innerWidth), H = ref(innerHeight)
+const z = reactive({ s: 1, x: 0, y: 0 })
+const trackX = ref(0), pullY = ref(0)
 const loaded = ref(false)
 const tier = ref(0)
-const z = reactive({ scale: 1, x: 0, y: 0 })
+const hi = ref(false)
+const ui = ref(true)
+const hold = ref(false)
+const playing = ref(!!props.autoplay)
+const speed = ref(Number(localStorage.getItem('wp-slide') || 4))
+const fill = ref<'contain' | 'cover'>((localStorage.getItem('wp-fill') as any) || 'contain')
+const nat = reactive({ w: 0, h: 0 })
+const bgAlpha = computed(() => Math.max(0.2, 1 - Math.abs(pullY.value) / 500))
 
-// 畫質順序：來源允許的最高畫質 → 預覽圖 → 縮圖；沒有任何站內可用圖片時改為原站瀏覽。不把縮圖放大冒充原圖。
-const STEPS = [330, 500, 960, 1280, 1920, 3840]
+// ---------------------------------------------------------------- 畫質：來源允許的最高畫質 → 預覽 → 縮圖（不把縮圖冒充原圖）
+const STEPS = [330, 500, 960, 1280, 1920, 2560, 3840]
+const want = () => Math.max(innerWidth, innerHeight) * (devicePixelRatio || 1)
 function commonsSized(u: string, w: number) {
   if (!/\/\d+px-/.test(u)) return ''
-  const s = STEPS.find((x) => x >= w) || 3840
-  return u.replace(/\/\d+px-/, `/${s}px-`)
+  return u.replace(/\/\d+px-/, `/${STEPS.find((x) => x >= w) || 3840}px-`)
 }
-function tiers(p: any): { url: string; label: string; kind: string }[] {
+function tiers(p: any, high = false): { url: string; label: string; kind: string }[] {
   const out: { url: string; label: string; kind: string }[] = []
-  const want = Math.max(window.innerWidth, window.innerHeight) * (window.devicePixelRatio || 1)
   if (p.display) {
     const edge = Math.max(p.width || 0, p.height || 0)
-    if (mode.value === 'actual' || !edge || edge <= want * 1.2) out.push({ url: p.image_url, label: '原圖', kind: 'full' })
+    if (high || !edge || edge <= want() * 1.2) out.push({ url: p.image_url, label: '原圖', kind: 'full' })
     else {
-      const sized = commonsSized(p.thumb_url || '', want)
-      if (sized) out.push({ url: sized, label: `高畫質 ${STEPS.find((x) => x >= want) || 3840}px`, kind: 'full' })
+      const sized = commonsSized(p.thumb_url || '', want())
+      if (sized) out.push({ url: sized, label: `高畫質 ${STEPS.find((x) => x >= want()) || 3840}px`, kind: 'full' })
+      if (p.large_url) out.push({ url: p.large_url, label: '高畫質（來源允許尺寸）', kind: 'full' })
       out.push({ url: p.image_url, label: '原圖', kind: 'full' })
     }
     if (p.preview_url) out.push({ url: p.preview_url, label: '預覽圖', kind: 'preview' })
@@ -81,17 +99,27 @@ function tiers(p: any): { url: string; label: string; kind: string }[] {
   if (p.thumb_url) out.push({ url: p.thumb_url, label: p.display ? '縮圖（非原圖）' : '來源縮圖（原圖請至原站）', kind: 'thumb' })
   return out.filter((t, i, a) => t.url && a.findIndex((x) => x.url === t.url) === i)
 }
-const list = computed(() => tiers(cur.value))
-const src = computed(() => list.value[tier.value]?.url || '')
+const list = computed(() => tiers(cur.value, hi.value))
+const src = computed(() => list.value[Math.min(tier.value, list.value.length)]?.url || '')
 const qualityLabel = computed(() => list.value[tier.value]?.label || '僅原站瀏覽')
 const qualityClass = computed(() => list.value[tier.value]?.kind || 'none')
+const slides = computed(() => [-1, 0, 1].map((off) => {
+  const i = idx.value + off
+  const p = props.photos[i]
+  if (!p) return null
+  return { i, off, p, src: off === 0 ? src.value : tiers(p)[0]?.url || '' }
+}).filter(Boolean) as { i: number; off: number; p: any; src: string }[])
 
-function onLoad() { loaded.value = true; preload() }
-function onError() { loaded.value = false; tier.value++ }
-function reset() { z.scale = 1; z.x = 0; z.y = 0 }
-watch(idx, () => { tier.value = 0; loaded.value = false; reset(); emit('index', idx.value) })
+function onLoad() {
+  loaded.value = true
+  const im = imgBox.el; if (im) { nat.w = im.naturalWidth; nat.h = im.naturalHeight }
+  preload()
+}
+function onError() { if (tier.value < list.value.length) tier.value++ }
+watch(idx, () => { tier.value = 0; hi.value = false; loaded.value = false; z.s = 1; z.x = 0; z.y = 0; nat.w = 0; emit('index', idx.value) })
+// 放大超過 1.4 倍時，若來源允許則換成原圖，細節不會只是放大的模糊預覽
+watch(() => z.s > 1.4, (big) => { if (big && cur.value.display && !hi.value && src.value !== cur.value.image_url) { hi.value = true; tier.value = 0 } })
 
-// 前後各兩張預載（只用瀏覽器一般快取，不另存）
 const pre = new Map<string, HTMLImageElement>()
 function preload() {
   const keep = new Set<string>()
@@ -100,125 +128,307 @@ function preload() {
     const u = p && tiers(p)[0]?.url
     if (!u) continue
     keep.add(u)
-    if (!pre.has(u)) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.src = u; pre.set(u, im) }
+    if (!pre.has(u)) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.decoding = 'async'; im.src = u; pre.set(u, im) }
   }
-  for (const [u, im] of pre) if (!keep.has(u)) { im.src = ''; pre.delete(u) } // 釋放不再需要的預載圖片
+  for (const [u, im] of pre) if (!keep.has(u)) { im.src = ''; pre.delete(u) }
 }
 
-function go(d: number) {
+// ---------------------------------------------------------------- 介面淡出：最後一次操作後 2 秒開始淡出，0.9 秒內完全消失
+const ui_ = { t: 0 }
+function poke() {
+  ui.value = true
+  clearTimeout(ui_.t)
+  ui_.t = window.setTimeout(() => { if (!hold.value) ui.value = false }, 2000)
+}
+let lastMouse = 0
+
+// ---------------------------------------------------------------- 幾何
+function contentSize() {
+  const nw = nat.w || cur.value.width || W.value, nh = nat.h || cur.value.height || H.value
+  const k = fill.value === 'cover' ? Math.max(W.value / nw, H.value / nh) : Math.min(W.value / nw, H.value / nh)
+  return { cw: nw * k, ch: nh * k }
+}
+function bounds(s = z.s) {
+  const { cw, ch } = contentSize()
+  return { mx: Math.max(0, (cw * s - W.value) / 2), my: Math.max(0, (ch * s - H.value) / 2) }
+}
+const rubber = (over: number, dim: number) => Math.sign(over) * (1 - 1 / ((Math.abs(over) * 0.55) / dim + 1)) * dim
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+function zoomAt(s: number, cx: number, cy: number) {
+  const ox = cx - W.value / 2, oy = cy - H.value / 2
+  z.x = ox - ((ox - z.x) * s) / z.s
+  z.y = oy - ((oy - z.y) * s) / z.s
+  z.s = s
+}
+const imgStyle = computed(() => ({ transform: `translate3d(${z.x}px, ${z.y}px, 0) scale(${z.s})` }))
+
+// ---------------------------------------------------------------- 動畫
+let raf = 0
+const stop = () => { cancelAnimationFrame(raf); raf = 0 }
+const ease = (p: number) => 1 - Math.pow(1 - p, 3)
+function tween(dur: number, step: (k: number) => void, done?: () => void) {
+  stop()
+  const t0 = performance.now()
+  const f = (t: number) => {
+    const p = Math.min(1, (t - t0) / dur)
+    step(ease(p))
+    if (p < 1) raf = requestAnimationFrame(f); else { raf = 0; done?.() }
+  }
+  raf = requestAnimationFrame(f)
+}
+// 把縮放比例與位置平滑帶回合法範圍
+function settle(dur = 320) {
+  const s1 = clamp(z.s, 1, MAX)
+  const tmp = { s: z.s, x: z.x, y: z.y }
+  if (s1 !== z.s) { const ox = 0, oy = 0; tmp.x = ox - ((ox - z.x) * s1) / z.s; tmp.y = oy - ((oy - z.y) * s1) / z.s }
+  const b = bounds(s1)
+  const tx = s1 === 1 ? 0 : clamp(tmp.x, -b.mx, b.mx), ty = s1 === 1 ? 0 : clamp(tmp.y, -b.my, b.my)
+  const f = { s: z.s, x: z.x, y: z.y }
+  if (Math.abs(f.s - s1) < 1e-3 && Math.abs(f.x - tx) < 0.5 && Math.abs(f.y - ty) < 0.5) { z.s = s1; z.x = tx; z.y = ty; return }
+  tween(dur, (k) => { z.s = f.s + (s1 - f.s) * k; z.x = f.x + (tx - f.x) * k; z.y = f.y + (ty - f.y) * k })
+}
+// 慣性漂移：放手後依速度繼續滑行並逐漸減速，碰到邊界以彈簧回彈
+function fling(vx: number, vy: number) {
+  stop()
+  let last = performance.now()
+  const v = { x: vx, y: vy }
+  const f = (t: number) => {
+    const dt = Math.min(32, t - last); last = t
+    const b = bounds()
+    let moving = false
+    for (const ax of ['x', 'y'] as const) {
+      const lim = ax === 'x' ? b.mx : b.my
+      const pos = z[ax]
+      if (pos < -lim || pos > lim) {
+        const target = pos < -lim ? -lim : lim
+        v[ax] += (-(pos - target) * 0.00025 - v[ax] * 0.032) * dt
+        z[ax] = pos + v[ax] * dt
+        if (Math.abs(z[ax] - target) < 0.4 && Math.abs(v[ax]) < 0.02) { z[ax] = target; v[ax] = 0 } else moving = true
+      } else {
+        v[ax] *= Math.exp(-dt / 325)
+        z[ax] = pos + v[ax] * dt
+        if (Math.abs(v[ax]) > 0.01) moving = true; else v[ax] = 0
+      }
+    }
+    raf = moving ? requestAnimationFrame(f) : 0
+  }
+  raf = requestAnimationFrame(f)
+}
+// 翻頁：跟手滑動後以減速曲線滑到下一張
+function page(d: number, v = 0) {
   const n = idx.value + d
-  if (n < 0 || n >= props.photos.length) { if (playing.value && d > 0) idx.value = 0; return }
-  idx.value = n
+  if (n < 0 || n >= props.photos.length) {
+    if (playing.value && d > 0 && props.photos.length > 1) { jump(0); return }
+    tween(260, (k) => { trackX.value = trackX.value * (1 - k) }); return
+  }
+  const from = trackX.value, to = -d * (W.value + GAP)
+  const dist = Math.abs(to - from)
+  const dur = clamp(v ? dist / Math.max(Math.abs(v), 1.2) : 340, 180, 420)
+  tween(dur, (k) => { trackX.value = from + (to - from) * k }, () => { idx.value = n; trackX.value = 0 })
 }
-function close() { playing.value = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); emit('close', idx.value) }
-function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else root.value?.requestFullscreen?.().catch(() => {}) }
+function jump(n: number) { stop(); trackX.value = 0; idx.value = clamp(n, 0, props.photos.length - 1) }
 
-function naturalScale() {
-  const im = imgEl.value
-  if (!im || !im.naturalWidth || !im.clientWidth) return 2
-  return Math.max(1, (cur.value.width || im.naturalWidth) / im.clientWidth)
-}
-function setMode(m: 'fit' | 'actual') {
-  mode.value = m
-  tier.value = 0
-  if (m === 'actual') nextTick(() => { z.scale = Math.min(10, naturalScale()); z.x = 0; z.y = 0 }); else reset()
-}
-function zoomAt(scale: number, cx: number, cy: number) {
-  const s = Math.min(10, Math.max(1, scale))
-  const r = root.value!.getBoundingClientRect()
-  const ox = cx - r.left - r.width / 2, oy = cy - r.top - r.height / 2
-  z.x = ox - ((ox - z.x) * s) / z.scale
-  z.y = oy - ((oy - z.y) * s) / z.scale
-  z.scale = s
-  if (s === 1) { z.x = 0; z.y = 0 }
-}
-function onWheel(e: WheelEvent) { zoomAt(z.scale * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY) }
-
-// 觸控：單指拖曳／滑動翻頁、雙指縮放、雙擊放大還原、點螢幕左右邊緣翻頁、點中間顯示或隱藏介面
+// ---------------------------------------------------------------- 手勢
 const pts = new Map<number, { x: number; y: number }>()
-let start = { x: 0, y: 0, t: 0, zx: 0, zy: 0 }
-let pinch = { d: 0, s: 1 }
-let moved = false
-let lastTap = 0
-const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) }
+let hist: { t: number; x: number; y: number }[] = []
+let g = { x: 0, y: 0, zx: 0, zy: 0, t: 0, axis: '' as '' | 'h' | 'v' | 'pan' }
+let pinch = { d: 1, s: 1, mx: 0, my: 0, zx: 0, zy: 0 }
+let moved = false, pinched = false, lastTap = 0, tapT = 0
+const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 } }
+function velocity() {
+  const now = performance.now()
+  const h = hist.filter((p) => now - p.t < 90)
+  if (h.length < 2) return { vx: 0, vy: 0 }
+  const a = h[0], b = h[h.length - 1], dt = Math.max(8, b.t - a.t)
+  return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt }
+}
 function pDown(e: PointerEvent) {
-  (e.target as HTMLElement).setPointerCapture?.(e.pointerId)
+  if ((e.target as HTMLElement).closest('.ui, .ui-click')) return
+  root.value?.setPointerCapture?.(e.pointerId)
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  if (pts.size === 1) { start = { x: e.clientX, y: e.clientY, t: Date.now(), zx: z.x, zy: z.y }; moved = false }
-  if (pts.size === 2) { pinch = { d: dist(), s: z.scale }; moved = true }
+  stop()
+  if (pts.size === 1) {
+    g = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y, t: Date.now(), axis: z.s > 1.01 ? 'pan' : '' }
+    hist = [{ t: performance.now(), x: e.clientX, y: e.clientY }]
+    moved = false; pinched = false
+  } else if (pts.size === 2) {
+    const t = two()
+    pinch = { d: t.d, s: z.s, mx: t.mx, my: t.my, zx: z.x, zy: z.y }
+    pinched = true; moved = true
+    if (trackX.value || pullY.value) { trackX.value = 0; pullY.value = 0 }
+  }
 }
 function pMove(e: PointerEvent) {
+  if (e.pointerType === 'mouse' && !pts.size) { const n = Date.now(); if (n - lastMouse > 150) { lastMouse = n; poke() } }
   if (!pts.has(e.pointerId)) return
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  if (pts.size === 2) {
-    const [a, b] = [...pts.values()]
-    zoomAt(pinch.s * (dist() / pinch.d), (a.x + b.x) / 2, (a.y + b.y) / 2)
+  if (pts.size >= 2) {
+    const t = two()
+    let s = (pinch.s * t.d) / pinch.d
+    if (s < 1) s = 1 - rubber(1 - s, 1) * 0.6
+    if (s > MAX) s = MAX + rubber(s - MAX, MAX) * 0.3
+    // 讓手指中點下方的同一處內容跟著手指移動
+    const px = (pinch.mx - W.value / 2 - pinch.zx) / pinch.s, py = (pinch.my - H.value / 2 - pinch.zy) / pinch.s
+    z.s = s; z.x = t.mx - W.value / 2 - px * s; z.y = t.my - H.value / 2 - py * s
     return
   }
-  const dx = e.clientX - start.x, dy = e.clientY - start.y
-  if (Math.abs(dx) + Math.abs(dy) > 8) moved = true
-  if (z.scale > 1) { z.x = start.zx + dx; z.y = start.zy + dy }
+  hist.push({ t: performance.now(), x: e.clientX, y: e.clientY })
+  if (hist.length > 12) hist.shift()
+  const dx = e.clientX - g.x, dy = e.clientY - g.y
+  if (!moved && Math.abs(dx) + Math.abs(dy) > 6) moved = true
+  if (!moved || pinched) return
+  if (g.axis === 'pan') {
+    const b = bounds()
+    const nx = g.zx + dx, ny = g.zy + dy
+    z.x = nx > b.mx ? b.mx + rubber(nx - b.mx, W.value) : nx < -b.mx ? -b.mx + rubber(nx + b.mx, W.value) : nx
+    z.y = ny > b.my ? b.my + rubber(ny - b.my, H.value) : ny < -b.my ? -b.my + rubber(ny + b.my, H.value) : ny
+    return
+  }
+  if (!g.axis) g.axis = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v'
+  if (g.axis === 'h') {
+    const edge = (dx > 0 && idx.value === 0) || (dx < 0 && idx.value >= props.photos.length - 1)
+    trackX.value = edge ? rubber(dx, W.value) : dx
+  } else pullY.value = dy > 0 ? dy : rubber(dy, H.value) * 0.5
 }
 function pUp(e: PointerEvent) {
+  if (!pts.has(e.pointerId)) return
   const wasPinch = pts.size >= 2
   pts.delete(e.pointerId)
-  if (wasPinch || pts.size) return
-  const dx = e.clientX - start.x, dy = e.clientY - start.y
-  if (z.scale === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.3) { go(dx < 0 ? 1 : -1); return }
-  if (moved) return
+  if (wasPinch) {
+    if (pts.size === 1) { const [p] = [...pts.values()]; g = { x: p.x, y: p.y, zx: z.x, zy: z.y, t: Date.now(), axis: 'pan' }; hist = [] }
+    else settle()
+    return
+  }
+  if (pts.size) return
+  if (pinched) { settle(); return }
+  const { vx, vy } = velocity()
+  if (moved) {
+    if (g.axis === 'pan') {
+      const b = bounds()
+      if (Math.abs(z.x) > b.mx + 0.5 || Math.abs(z.y) > b.my + 0.5) fling(vx * 0.4, vy * 0.4); else fling(vx, vy)
+    } else if (g.axis === 'h') {
+      const dx = trackX.value
+      if ((dx < -W.value * 0.18 || vx < -0.35) && idx.value < props.photos.length - 1) page(1, vx)
+      else if ((dx > W.value * 0.18 || vx > 0.35) && idx.value > 0) page(-1, vx)
+      else { const f = trackX.value; tween(300, (k) => { trackX.value = f * (1 - k) }) }
+    } else if (g.axis === 'v') {
+      if (pullY.value > 140 || vy > 0.6) close()
+      else { const f = pullY.value; tween(300, (k) => { pullY.value = f * (1 - k) }) }
+    }
+    return
+  }
+  // 點擊：雙擊縮放；單擊左右 25% 翻頁、中間顯示／隱藏介面
   const now = Date.now()
-  if (now - lastTap < 280) { lastTap = 0; if (z.scale > 1) reset(); else zoomAt(2.5, e.clientX, e.clientY); return }
+  if (now - lastTap < 280) {
+    lastTap = 0; clearTimeout(tapT)
+    if (z.s > 1.05) { const f = { s: z.s, x: z.x, y: z.y }; tween(320, (k) => { z.s = f.s + (1 - f.s) * k; z.x = f.x * (1 - k); z.y = f.y * (1 - k) }) }
+    else {
+      const s1 = 3, ox = e.clientX - W.value / 2, oy = e.clientY - H.value / 2
+      const b = bounds(s1)
+      const tx = clamp(ox - ox * s1, -b.mx, b.mx), ty = clamp(oy - oy * s1, -b.my, b.my)
+      const f = { s: z.s, x: z.x, y: z.y }
+      tween(320, (k) => { z.s = f.s + (s1 - f.s) * k; z.x = f.x + (tx - f.x) * k; z.y = f.y + (ty - f.y) * k })
+    }
+    return
+  }
   lastTap = now
-  const x = e.clientX, w = window.innerWidth
-  setTimeout(() => {
-    if (lastTap !== now) return
-    if (z.scale > 1) return
-    if (x < w * 0.25) go(-1)
-    else if (x > w * 0.75) go(1)
-    else hideUi.value = !hideUi.value
-  }, 290)
+  const x = e.clientX
+  tapT = window.setTimeout(() => {
+    if (z.s > 1.05) { ui.value ? (ui.value = false) : poke(); return }
+    if (x < W.value * 0.25) page(-1)
+    else if (x > W.value * 0.75) page(1)
+    else if (ui.value) { clearTimeout(ui_.t); ui.value = false } else poke()
+  }, 260)
+}
+
+// 滑鼠滾輪：以游標位置為中心平滑縮放
+let wheelTarget = 1, wheelRaf = 0, wc = { x: 0, y: 0 }
+function onWheel(e: WheelEvent) {
+  if ((e.target as HTMLElement).closest('.ui-click')) return
+  e.preventDefault()
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5 && z.s <= 1.01) { if (Math.abs(e.deltaX) > 30 && !raf) page(e.deltaX > 0 ? 1 : -1); return }
+  stop()
+  wheelTarget = clamp((wheelRaf ? wheelTarget : z.s) * Math.exp(-e.deltaY * 0.0022), 1, MAX)
+  wc = { x: e.clientX, y: e.clientY }
+  if (wheelRaf) return
+  const f = () => {
+    const s = z.s + (wheelTarget - z.s) * 0.22
+    zoomAt(Math.abs(wheelTarget - s) < 0.002 ? wheelTarget : s, wc.x, wc.y)
+    const b = bounds()
+    z.x = clamp(z.x, -b.mx, b.mx); z.y = clamp(z.y, -b.my, b.my)
+    if (z.s === 1) { z.x = 0; z.y = 0 }
+    wheelRaf = z.s !== wheelTarget ? requestAnimationFrame(f) : 0
+  }
+  wheelRaf = requestAnimationFrame(f)
 }
 
 function onKey(e: KeyboardEvent) {
   const k = e.key
-  if (k === 'ArrowRight' || k === 'PageDown' || k === 'AudioVolumeDown' || k === 'VolumeDown') { e.preventDefault(); go(1) }
-  else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'AudioVolumeUp' || k === 'VolumeUp') { e.preventDefault(); go(-1) }
+  if ((e.target as HTMLElement)?.closest?.('.ui-click, input, select, textarea')) return
+  if (k === 'ArrowRight' || k === 'PageDown' || k === 'AudioVolumeDown' || k === 'VolumeDown') { e.preventDefault(); page(1) }
+  else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'AudioVolumeUp' || k === 'VolumeUp') { e.preventDefault(); page(-1) }
   else if (k === 'Escape') close()
-  else if (k === 'h' || k === 'H') hideUi.value = !hideUi.value
+  else if (k === 'h' || k === 'H') { if (ui.value) ui.value = false; else poke() }
   else if (k === ' ') { e.preventDefault(); playing.value = !playing.value }
-  else if (k === '+' || k === '=') zoomAt(z.scale * 1.25, innerWidth / 2, innerHeight / 2)
-  else if (k === '-') zoomAt(z.scale / 1.25, innerWidth / 2, innerHeight / 2)
-  else if (k === '0') reset()
-  else if (k === 'f' || k === 'F') fullscreen()
+  else if (k === '+' || k === '=') { zoomAt(Math.min(MAX, z.s * 1.3), W.value / 2, H.value / 2); settle(0) }
+  else if (k === '-') { zoomAt(Math.max(1, z.s / 1.3), W.value / 2, H.value / 2); settle(0) }
+  else if (k === '0') { stop(); Object.assign(z, { s: 1, x: 0, y: 0 }) }
+  else if (k === 'f' || k === 'F') toggleFs()
 }
-const imgStyle = computed(() => ({ transform: `translate3d(${z.x}px, ${z.y}px, 0) scale(${z.scale})` }))
+
+function toggleFill() { fill.value = fill.value === 'cover' ? 'contain' : 'cover'; localStorage.setItem('wp-fill', fill.value); Object.assign(z, { s: 1, x: 0, y: 0 }) }
+function enterFs() {
+  const el = root.value as any
+  if (!document.fullscreenElement && el?.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+}
+function toggleFs() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else enterFs() }
+function close() { playing.value = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); emit('close', idx.value) }
+function onResize() { W.value = innerWidth; H.value = innerHeight; settle(0) }
 
 let timer: number | undefined
 watch([playing, speed], () => {
   localStorage.setItem('wp-slide', String(speed.value))
   clearInterval(timer)
-  if (playing.value) timer = window.setInterval(() => go(1), speed.value * 1000)
+  if (playing.value) timer = window.setInterval(() => { if (z.s <= 1.01 && !pts.size) page(1) }, speed.value * 1000)
+}, { immediate: true })
+watch(() => props.start, (s) => { if (s !== undefined && s !== idx.value) jump(s) })
+onMounted(() => {
+  root.value?.focus()
+  document.addEventListener('keydown', onKey)
+  addEventListener('resize', onResize)
+  if (localStorage.getItem('wp-auto-fs') !== '0') enterFs()
+  poke()
 })
-onMounted(() => { root.value?.focus(); document.addEventListener('keydown', onKey) })
-onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('keydown', onKey); for (const im of pre.values()) im.src = ''; pre.clear() })
+onBeforeUnmount(() => {
+  stop(); cancelAnimationFrame(wheelRaf); clearInterval(timer); clearTimeout(ui_.t); clearTimeout(tapT)
+  document.removeEventListener('keydown', onKey); removeEventListener('resize', onResize)
+  for (const im of pre.values()) im.src = ''
+  pre.clear()
+})
 </script>
 
 <style scoped>
-.iv { position: fixed; inset: 0; z-index: 200; background: #000; color: #eee; outline: none; touch-action: none; user-select: none; }
-.stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.photo { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center; will-change: transform; transition: none; }
+.iv { position: fixed; inset: 0; z-index: 200; color: #eee; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; overscroll-behavior: none; }
+.track { position: absolute; inset: 0; will-change: transform; }
+.slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; will-change: transform; }
+.photo { width: 100vw; height: 100vh; height: 100dvh; object-fit: contain; transform-origin: center center; will-change: transform; backface-visibility: hidden; -webkit-touch-callout: none; }
+.photo.cover { object-fit: cover; }
 .center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; }
-.ui { position: absolute; left: 0; right: 0; padding: 10px 12px; display: flex; align-items: center; gap: 8px; transition: opacity .2s; }
-.top { top: 0; background: linear-gradient(#000c, #0000); padding-top: calc(10px + env(safe-area-inset-top)); }
-.bottom { bottom: 0; flex-direction: column; align-items: flex-start; gap: 4px; background: linear-gradient(#0000, #000d); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-.hideui .ui { opacity: 0; pointer-events: none; }
+.loading { pointer-events: none; }
+.ui { position: absolute; left: 0; right: 0; padding: 10px 12px; display: flex; align-items: center; gap: 8px; opacity: 1; transition: opacity .9s ease, transform .9s ease; }
+.uioff .ui { opacity: 0; pointer-events: none; }
+.uioff .ui.top { transform: translateY(-8px); } .uioff .ui.bottom { transform: translateY(8px); }
+.top { top: 0; background: linear-gradient(#000b, #0000); padding-top: calc(10px + env(safe-area-inset-top)); }
+.bottom { bottom: 0; flex-direction: column; align-items: stretch; gap: 6px; background: linear-gradient(#0000, #000c); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.ttl { min-width: 0; } .name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+.tiny { font-size: 11px; }
 .spacer { flex: 1; }
-.count { font-size: 15px; }
-.title { font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meta { font-size: 12px; }
+.meta { font-size: 12px; color: #bbb; text-align: center; }
+.ctl { gap: 10px; align-items: center; }
+.count { font-size: 14px; white-space: nowrap; }
+.range { flex: 1; accent-color: var(--gold, #d4b46a); }
 .q.full { color: #9be59b; } .q.preview { color: #e5d79b; } .q.thumb { color: #e5a59b; }
 .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #555; background: #0006; color: #ddd; }
 .chip.on { border-color: var(--gold, #d4b46a); color: var(--gold, #d4b46a); }
 .speed { background: #0008; color: #ddd; border: 1px solid #555; border-radius: 8px; padding: 3px; }
-.showui { position: absolute; top: 0; right: 0; width: 64px; height: 64px; background: transparent; border: 0; }
 </style>
