@@ -191,14 +191,14 @@ import { useApp } from '../stores/app'
 defineOptions({ name: 'Brave' })
 const app = useApp()
 const route = useRoute()
-const MODES: Record<string, string> = { brave: 'Brave 搜尋', union: '聯合搜尋（推薦）', free: '免費圖庫', hq: '高畫質搜尋' }
+const MODES: Record<string, string> = { brave: '全網搜尋（Brave／Google）', union: '聯合搜尋（推薦）', free: '免費圖庫', hq: '高畫質搜尋' }
 const FREE_ENGINES = ['unsplash', 'pixabay', 'openverse', 'commons', 'internet_archive']
-const MODE_ENGINES: Record<string, string[]> = { free: FREE_ENGINES, union: [...FREE_ENGINES, 'google_images', 'brave_images'], hq: [...FREE_ENGINES, 'google_images', 'brave_images'], brave: ['brave_images'] }
+const MODE_ENGINES: Record<string, string[]> = { free: FREE_ENGINES, union: [...FREE_ENGINES, 'google_images', 'brave_images'], hq: [...FREE_ENGINES, 'google_images', 'brave_images'], brave: ['brave_images', 'google_images'] }
 const MODE_HINT: Record<string, string> = {
   free: '只用免費圖庫（Unsplash、Pixabay、Openverse、Commons、Archive），不消耗 Brave 額度。Unsplash／Pixabay 需先在 API 設定中心填入金鑰。',
   union: '免費圖庫＋Google 圖片（Serper／SerpApi，每次 1 次請求）一起搜尋，數量不足時才由 Brave 補充（下方「最多 API 請求」為 Brave 補充上限，建議 1～2 次）。高畫質優先、依來源輪流排列、自動去重。',
   hq: '只保留長邊 2048px 以上的照片；免費圖庫優先，不足再由 Brave 補充。',
-  brave: '最快、結果最接近 Google 搜圖：搜整個網路，1 次請求最多 200 張，同一網站不洗版。',
+  brave: '搜整個網路：Brave（1 次最多 200 張）與 Google 圖片（Serper／SerpApi）；Brave 停用或當日額度用完時自動改用 Google 圖片。',
 }
 const GROUPS = [{ k: 'all', n: '全部' }, { k: 'theme', n: '依主題' }, { k: 'brand', n: '依品牌' }, { k: 'album', n: '依來源相簿' }] as const
 const THEME_ZH: Record<string, string> = { bikini: '比基尼', swimsuit: '泳裝', lingerie: '內衣', beach: '海灘', gravure: '日系寫真', cheerleader: '啦啦隊', race_queen: '賽車模特兒',
@@ -308,7 +308,7 @@ function setMode(m: string) {
   const fromSaved = (saved || []).filter(usable)
   pick.value = fromSaved.length ? fromSaved : MODE_ENGINES[m].filter(usable)
   // 新增的 Google 圖片來源：第一次可用時自動勾選（之後依使用者選擇記住）
-  if ((m === 'union' || m === 'hq') && usable('google_images') && !pick.value.includes('google_images') && !localStorage.getItem('wp-ms-gseen:' + m)) {
+  if ((m === 'union' || m === 'hq' || m === 'brave') && usable('google_images') && !pick.value.includes('google_images') && !localStorage.getItem('wp-ms-gseen:' + m)) {
     pick.value = [...pick.value, 'google_images']; localStorage.setItem('wp-ms-gseen:' + m, '1')
   }
   if (m === 'hq' && minEdge.value < 2048) minEdge.value = 2048
@@ -355,7 +355,10 @@ async function search() {
   tick = window.setInterval(() => elapsed.value++, 1000)
   try {
     // 聯合／免費／高畫質：免費圖庫優先（wp-free），不足時由 Brave 補充；Brave 模式維持原本的全網搜尋
-    if (mode.value !== 'brave') res.value = await freeCall('union', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, brave_calls: mode.value === 'free' ? 0 : maxCalls.value,
+    // Brave 模式：只勾 Brave 且 Brave 可用時走原本的全網搜尋；其餘（含 Brave 停用或額度用完）自動改用聯合搜尋（Google 圖片＋其他已勾選來源）
+    const braveOnly = mode.value === 'brave' && pick.value.length === 1 && pick.value[0] === 'brave_images'
+    if (mode.value === 'brave' && !braveOnly && !pick.value.includes('brave_images')) app.toast('Brave 目前不可用，已自動改用 Google 圖片等其他來源')
+    if (!braveOnly) res.value = await freeCall('union', { mode: mode.value === 'brave' ? 'union' : mode.value, theme: theme.value, region: region.value, target: target.value, brave_calls: mode.value === 'free' ? 0 : maxCalls.value,
       min_edge: mode.value === 'hq' ? Math.max(2048, minEdge.value) : minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value, orientation: orientation.value })
     else res.value = await searchEngine('multi_search', { mode: mode.value, theme: theme.value, region: region.value, target: target.value, max_calls: maxCalls.value,
       min_edge: minEdge.value, engines: pick.value, q: finalQ.value, seed: seedInput.value.trim(), exclude_seen: excludeSeen.value })
