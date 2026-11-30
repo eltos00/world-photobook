@@ -10,7 +10,7 @@
       <router-link to="/discovery" class="btn small"><Icon name="globe" :size="15" />全球探索</router-link>
       <router-link to="/photobooks" class="btn small"><Icon name="image" :size="15" />虛擬寫真集</router-link>
       <router-link to="/photo-review" class="btn small">待確認照片</router-link>
-      <router-link to="/install" class="btn small"><Icon name="download" :size="15" />安裝</router-link>
+      <router-link to="/install" class="btn small"><Icon name="download" :size="15" />安裝</router-link><router-link to="/ai" class="btn small"><Icon name="sparkle" :size="15" />本機 AI 助手</router-link>
     </div>
 
     <section class="panel">
@@ -84,6 +84,7 @@
 
     <section class="panel">
       <h2 class="serif">AI 輔助（選配）</h2>
+      <p class="small">推薦改用免費的 <router-link to="/ai" class="gold">本機 AI 助手</router-link>：模型直接在手機上執行，不需金鑰也不收費。下方雲端 API 設定可留空。</p>
       <p class="muted small">雲端無法連到你電腦上的 Ollama；請使用可從網際網路存取的 OpenAI 相容 API。AI 不是必要功能。只用於翻譯標題、擴充搜尋詞、整理別名；AI 產生的內容一律標記為待確認，不會建立人物、網址或來源資料。</p>
       <label class="check"><input v-model="aiCfg.enabled" type="checkbox" />啟用 AI 輔助</label>
       <div class="grid2">
@@ -111,6 +112,20 @@
       <div class="row"><input v-model="newTerm" class="input" style="max-width:300px" placeholder="新增詞彙（任何語言）" @keyup.enter="addTerm" /><button class="btn small" @click="addTerm">新增</button></div>
       <div class="row"><input v-model="testQ" class="input" style="max-width:300px" placeholder="測試：輸入繁中詞彙" @keyup.enter="testExpand" /><button class="btn small" @click="testExpand">測試擴充</button></div>
       <div v-if="testOut" class="chips wrap"><span v-for="t in testOut" :key="t" class="chip on">{{ t }}</span></div>
+    </section>
+
+    <section class="panel danger">
+      <h2 class="serif">一鍵清除資料</h2>
+      <p class="muted small">照片本身從未下載或存到網站：雲端只存原站圖片網址、作者、授權與比對用的雜湊值；圖片都是瀏覽時直接從原站（Wikimedia Commons 等）載入。下列項目可分別清除。</p>
+      <label class="check"><input v-model="clr.collected" type="checkbox" />雲端收錄資料：人物、相簿、照片索引、寫真集書目、虛擬寫真集、探索紀錄</label>
+      <label v-if="clr.collected" class="check sub"><input v-model="clr.restart" type="checkbox" />清除後自動重新開始全球探索</label>
+      <label class="check"><input v-model="clr.personal" type="checkbox" :disabled="clr.collected" />個人紀錄：收藏、追蹤、瀏覽紀錄、閱讀進度{{ clr.collected ? '（清除收錄資料時會一併清除）' : '' }}</label>
+      <label class="check"><input v-model="clr.device" type="checkbox" />這台裝置：照片縮圖快取、本機 AI 模型、本機設定（不會登出）</label>
+      <p class="muted small">保留：帳號、來源設定、授權規則、字典與系統設定。</p>
+      <div class="row">
+        <input v-model="clrConfirm" class="input" style="max-width:180px" placeholder="輸入「清除」確認" />
+        <button class="btn danger-btn" :disabled="clrBusy || clrConfirm.trim() !== '清除' || !(clr.collected || clr.personal || clr.device)" @click="clearAll">{{ clrBusy ? '清除中…' : '一鍵清除' }}</button>
+      </div>
     </section>
 
     <p class="muted small about">世界寫真館 World Photobook v{{ s.version }} · 雲端私人版 · 資料只有擁有者帳號可存取</p>
@@ -161,6 +176,32 @@ async function changePw() {
   if (error) app.toast(error.message, 'error'); else { pw.new = pw.again = ''; app.toast('密碼已更新') }
 }
 async function logout() { await sb.auth.signOut(); location.reload() }
+const clr = reactive({ collected: false, personal: false, device: false, restart: true })
+const clrConfirm = ref('')
+const clrBusy = ref(false)
+async function clearAll() {
+  if (!confirm('確定清除所選資料？此動作無法復原。')) return
+  clrBusy.value = true
+  const done: string[] = []
+  try {
+    const scopes = [clr.collected && 'collected', (clr.personal || clr.collected) && 'personal'].filter(Boolean)
+    if (scopes.length) {
+      const { error } = await sb.rpc('wp_clear_data', { scopes, restart: clr.collected && clr.restart })
+      if (error) throw new Error(error.message)
+      done.push(clr.collected ? '雲端收錄資料與個人紀錄' : '個人紀錄')
+    }
+    if (clr.device) {
+      try { const { deleteModels } = await import('../ai'); await deleteModels() } catch { /* 未使用過 AI */ }
+      for (const k of await caches.keys()) if (!/workbox-precache/i.test(k)) await caches.delete(k)
+      for (const k of Object.keys(localStorage)) if (k.startsWith('wp-') && k !== 'wp-auth') localStorage.removeItem(k)
+      sessionStorage.clear()
+      done.push('這台裝置的快取')
+    }
+    app.toast('已清除：' + done.join('、'))
+    clrConfirm.value = ''
+    setTimeout(() => location.reload(), 900)
+  } catch (e: any) { app.toast(e.message, 'error') } finally { clrBusy.value = false }
+}
 async function clear(body: any) { if (!confirm('確定要清除？')) return; await post('/privacy/clear', body); app.toast('已清除') }
 async function backup() {
   backingUp.value = true
@@ -223,4 +264,8 @@ h2 { margin: 0; font-weight: 500; font-size: 20px; letter-spacing: .05em; }
 .x { border: 0; background: none; color: var(--fav); cursor: pointer; padding: 0 0 0 4px; }
 .warnline { color: #f0c48a; font-size: 13px; margin: 0; }
 .about { text-align: center; margin-top: 30px; }
+.danger { border-color: rgba(240, 120, 100, .45); }
+.check.sub { margin-left: 26px; }
+.danger-btn { background: #b84a3a; color: #fff; border-color: #b84a3a; }
+.danger-btn:disabled { opacity: .45; }
 </style>

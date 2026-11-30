@@ -41,7 +41,8 @@ export function similarity(a: string, b: string): number {
 
 function containsTerm(text: string, term: string) {
   if (!term) return false;
-  if (/^[a-z0-9 .'\-]+$/.test(term)) return new RegExp(`(?<![a-z0-9])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(text);
+  // 英文詞以字界比對，並容許複數（bikini → bikinis）
+  if (/^[a-z0-9 .'\-]+$/.test(term)) return new RegExp(`(?<![a-z0-9])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:s|es)?(?![a-z0-9])`).test(text);
   return text.includes(term);
 }
 
@@ -54,6 +55,23 @@ export function classifyWith(d: any, text: string): { categories: string[]; coun
 }
 
 export const SENSITIVE = new Set(["bikini", "lingerie", "swimsuit", "gravure"]);
+
+// 可由照片自身中繼資料（標題、說明、來源分類）判定的主題；太籠統的（成熟、清新、日常）不自動標記
+export const THEMES = ["bikini", "lingerie", "swimsuit", "beach", "gravure", "cheerleader", "race_queen", "magazine", "fashion", "fitness", "classical", "travel", "studio", "promo", "art"];
+const NOISY = new Set(["mode", "moda", "film", "drama", "旅", "fresh", "natural", "editorial", "生活", "日常"]);
+export function themesOf(d: any, ...parts: (string | undefined | null)[]): string[] {
+  const t = norm(parts.filter(Boolean).join(" | "));
+  if (!t) return [];
+  const out: string[] = [];
+  for (const k of THEMES) {
+    const v = d.categories[k];
+    if (!v) continue;
+    if ([...v.terms, v.zh].some((x: string) => x && !NOISY.has(norm(x)) && containsTerm(t, norm(x)))) out.push(k);
+  }
+  // 泳裝與比基尼互相包含
+  if (out.includes("bikini") && !out.includes("swimsuit")) out.push("swimsuit");
+  return out;
+}
 
 export function searchText(...parts: (string | undefined | null)[]) {
   return norm(parts.filter(Boolean).join(" | ")).slice(0, 6000);

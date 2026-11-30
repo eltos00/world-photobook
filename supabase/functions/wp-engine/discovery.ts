@@ -5,6 +5,7 @@ import * as A from "./adapters.ts";
 import { CATEGORY_OCC, DEFAULT_OCC, discoverPeople, entities, occupationQids } from "./wikidata.ts";
 import { bump, collectOne, sourceByAdapter, Stats } from "./sources.ts";
 import { harvestPhotos } from "./photos.ts";
+import { albumThemes } from "./ingest.ts";
 import { categoryTerms, countryEnglish, dictionary } from "./text.ts";
 
 const ALL = ["jp", "kr", "tw", "hk", "cn", "th", "vn", "ph", "my", "sg", "id", "in", "us", "ca", "gb", "fr", "de", "it", "es", "ru", "ua", "br", "mx", "au"];
@@ -57,7 +58,6 @@ async function peopleUnit(job: any, country: string, stats: Stats, deadline: num
     const pc = ents[sp.qid];
     await db().from("wp_seen").upsert({ key: "wd:" + sp.qid, kind: "person" });
     if (!pc || pc.age_status !== "confirmed_adult") { bump(stats, "skipped_unverified"); continue; }
-    pc.occupations = occKeys;
     await setProgress(job, { current_source: `Wikimedia Commons：${sp.commons}` });
     const album = await A.commonsCategoryAlbum(`Category:${sp.commons}`, 3);
     if (!album) { bump(stats, "no_public_photos"); continue; }
@@ -90,6 +90,7 @@ async function albumUnit(job: any, country: string, stats: Stats, deadline: numb
   const q = `${categoryTerms(d, cat, 1)[0] || cat} ${countryEnglish(d, country)}`.trim();
   await setProgress(job, { current_source: `${src.name}：${q}` });
   let cands: A.AlbumCand[] = [];
+  const src0 = src;
   if (adapter === "wikimedia_commons") {
     const offKey = `c_${country}_${cat}`;
     const off = job.cursor?.offsets?.[offKey] || 0;
@@ -107,14 +108,51 @@ async function albumUnit(job: any, country: string, stats: Stats, deadline: numb
   } else {
     cands = await A.openverseSearch(q, src.config?.token || "", 3);
   }
+  const perPerson: Record<string, number> = job.cursor.person_albums || {};
   for (const c of cands) {
     if (Date.now() > deadline + 10000) break;
-    c.categories = [...new Set([...(c.categories || []), cat])];
+    // 只收錄確實具備該主題證據（標題、說明或照片分類）的相簿，避免「歸在泳裝但沒有泳裝照」
+    if (!albumThemes(d, c, src0).includes(cat)) { bump(stats, "skipped_irrelevant"); continue; }
     c.countries = c.countries?.length ? c.countries : [country];
     bump(stats, "albums_found");
-    await collectOne(src, c, stats, `discovery:${job.id}`);
+    const r = await collectOne(src, c, stats, `discovery:${job.id}`);
+    if (r.person_id) {
+      const k = String(r.person_id);
+      perPerson[k] = (perPerson[k] || 0) + 1;
+    }
   }
+  job.cursor.person_albums = perPerson;
   return cands.length;
+}
+
+// 主題照片：針對已確認成年的人物，以 Commons「描繪」標記或其分類，搭配泳裝／寫真等主題詞搜尋照片
+async function themeUnit(job: any, country: string, stats: Stats, deadline: number) {
+  const commons = await sourceByAdapter("wikimedia_commons");
+  if (!commons?.enabled) return 0;
+  const { data: ppl } = await db().from("wp_people").select("id,wikidata_id,name_en,name_original,nationality")
+    .eq("nationality", country).eq("age_status", "confirmed_adult").not("wikidata_id", "is", null).is("merged_into", null).limit(200);
+  if (!ppl?.length) return 0;
+  const keys = ppl.map((p: any) => "theme:" + p.wikidata_id);
+  const { data: seenRows } = await db().from("wp_seen").select("key").in("key", keys);
+  const seen = new Set((seenRows || []).map((r: any) => r.key));
+  const todo = ppl.filter((p: any) => !seen.has("theme:" + p.wikidata_id)).slice(0, 2);
+  if (!todo.length) return 0;
+  let n = 0;
+  for (const p of todo) {
+    if (Date.now() > deadline - 8000) break;
+    await setProgress(job, { current_source: `Wikimedia Commons 主題照片：${p.name_en || p.name_original}` });
+    const ent = (await entities([p.wikidata_id]))[p.wikidata_id];
+    const found: A.PhotoCand[] = [...await A.commonsSearchFiles(`haswbstatement:P180=${p.wikidata_id} ${A.THEME_QUERY}`, 40)];
+    if (ent?.commons_category) found.push(...await A.commonsSearchFiles(`incategory:"${ent.commons_category.replace(/"/g, "")}" ${A.THEME_QUERY}`, 40));
+    await db().from("wp_seen").upsert({ key: "theme:" + p.wikidata_id, kind: "theme" });
+    if (!found.length) continue;
+    const h = await harvestPhotos(found, { person_id: p.id, confirmed: true, basis: "commons_depicts", source_id: commons.id, album_id: null,
+      country: p.nationality || "", skip_events: [ent?.commons_category || "", p.name_en || "", p.name_original || ""] });
+    bump(stats, "photos_new", h.added);
+    bump(stats, "theme_photos", h.added);
+    n += found.length;
+  }
+  return n || todo.length;
 }
 
 // 執行一個探索單位；任何單一國家或來源失敗都只記錄錯誤，不中斷整個任務
@@ -138,15 +176,17 @@ export async function discoveryTick(deadline: number): Promise<any> {
       else await setProgress(job, { status: "done", finished_at: new Date().toISOString(), current_source: "已探索完所有可用來源" });
       break;
     }
-    const kind = job.mode === "new_people" || job.mode === "historical" && (job.cursor.turn || 0) % 2 === 0 ? "people"
-      : job.mode === "latest" ? "albums" : (job.cursor.turn || 0) % 2 === 0 ? "people" : "albums";
+    const t = job.cursor.turn || 0;
+    const kind = job.mode === "new_people" ? "people" : job.mode === "latest" ? "albums"
+      : job.mode === "historical" ? (t % 2 === 0 ? "people" : "albums") : ["people", "theme", "albums"][t % 3];
     job.cursor.turn = (job.cursor.turn || 0) + 1;
     job.cursor.used = { ...(job.cursor.used || {}), [country]: (job.cursor.used?.[country] || 0) + 1 };
     await setProgress(job, { current_country: country });
     const before = stats.albums_new || 0;
     let found = 0;
     try {
-      found = kind === "people" ? await peopleUnit(job, country, stats, deadline) : await albumUnit(job, country, stats, deadline);
+      found = kind === "people" ? await peopleUnit(job, country, stats, deadline) : kind === "theme" ? await themeUnit(job, country, stats, deadline)
+        : await albumUnit(job, country, stats, deadline);
       if (!found) {
         job.cursor.empty = { ...(job.cursor.empty || {}), [country]: (job.cursor.empty?.[country] || 0) + 1 };
         if (job.cursor.empty[country] >= 6) job.cursor.exhausted = [...(job.cursor.exhausted || []), country];

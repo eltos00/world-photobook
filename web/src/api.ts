@@ -1,7 +1,8 @@
 // 雲端版 API：把網頁原本的 /api/* 呼叫轉成 Supabase 資料庫函式、資料表與雲端引擎呼叫
 import { reactive } from 'vue'
 import { sb } from './sb'
-import { getDictionary, multilingualQueries, searchGroups, setUserDictionary, expandTerm } from './query'
+import { getDictionary, multilingualQueries, searchGroups, setUserDictionary, expandTerm, norm } from './query'
+import { resolveName } from './names'
 
 export const authState = reactive({ needLogin: false, ready: false, email: '', isOwner: false, hasOwner: true })
 
@@ -69,7 +70,15 @@ const EXTERNAL = [['Google', 'https://www.google.com/search?q='], ['Bing', 'http
   ['Yahoo! JAPAN', 'https://search.yahoo.co.jp/search?p='], ['Naver', 'https://search.naver.com/search.naver?query='], ['Yandex', 'https://yandex.com/search/?text=']]
 
 async function searchAlbums(q: any) {
-  const { parsed, groups } = q.q ? await searchGroups(String(q.q)) : { parsed: null as any, groups: [] as string[][] }
+  const sg = q.q ? await searchGroups(String(q.q)) : { parsed: null as any, groups: [] as string[][] }
+  const parsed = sg.parsed
+  let groups = sg.groups
+  // 人名自動跨語言：關鍵字是某位人物（任何語言）時，改用該人物所有語言的名稱一起搜尋
+  let name = null as any
+  if (parsed?.keywords?.length) {
+    name = await resolveName(parsed.keywords.join(' ')).catch(() => null)
+    if (name) groups = [[...new Set<string>(name.names.map((x: string) => norm(x)).filter((x: string) => x.length >= 2))]]
+  }
   const cats = [...arr(q.category), ...(parsed?.categories || [])]
   const ctry = [...arr(q.country), ...(parsed?.countries || [])]
   let sort = q.sort || 'relevance', free = q.free || ''
@@ -80,6 +89,7 @@ async function searchAlbums(q: any) {
     person_id: q.person_id || null, source_id: q.source_id || null, include_pending: !!q.include_pending, unviewed: !!q.unviewed,
     adult_only: parsed?.modifiers.includes('adult') || false, seed: q.seed, kwlike: parsed?.keywords?.[0] || '', fuzzy_text: parsed?.keywords?.join(' ') || '' } })
   r.parsed = parsed
+  r.name = name
   r.effective = { categories: cats, countries: ctry, free, sort }
   return r
 }
@@ -102,11 +112,13 @@ on('GET', '/home', async () => rpc('wp_home'))
 on('GET', '/albums', async (_m, q) => searchAlbums(q))
 on('GET', '/search', async (_m, q) => {
   const r = await searchAlbums(q)
-  r.people = q.q && Number(q.page || 1) === 1 ? await rpc('wp_people_list', { q: (r.parsed?.keywords || []).join(' ') || q.q }) : []
+  r.people = q.q && Number(q.page || 1) === 1 ? await rpc('wp_people_list', { q: r.name?.in_db ? r.name.label : (r.parsed?.keywords || []).join(' ') || q.q }) : []
+  if (q.q && Number(q.page || 1) === 1) r.books = await rpc('wp_bibliography_search', { q: (r.parsed?.keywords || []).join(' ') || q.q, lim: 12 }).catch(() => [])
   return r
 })
 on('POST', '/search/live', async (_m, _q, b) => {
-  const live = await engine('live_search', { queries: (await multilingualQueries(b.q)).slice(0, 3) })
+  const nm = await resolveName(b.q).catch(() => null)
+  const live = await engine('live_search', { queries: b.queries?.length ? b.queries.slice(0, 3) : nm ? [...new Set([nm.label, ...nm.names.filter((x: string) => /[a-z\u3040-\u30ff\uac00-\ud7af]/i.test(x))])].slice(0, 3) : (await multilingualQueries(b.q)).slice(0, 3) })
   const r = await searchAlbums({ q: b.q })
   r.live = live
   return r
@@ -157,7 +169,13 @@ on('GET', '/people/:id', async (m) => { const r = await rpc('wp_person_detail', 
 on('PATCH', '/people/:id', async (m, _q, b) => rpc('wp_edit_person', { pid: Number(m[1]), p: b }))
 on('POST', '/people/:id/merge', async (m, _q, b) => rpc('wp_merge_people', { pid: Number(m[1]), other: Number(b.other_id) }))
 on('POST', '/people/:id/split', async (m, _q, b) => rpc('wp_split_person', { pid: Number(m[1]), album_ids: b.album_ids, new_name: b.name || '', nat: b.nationality || '' }))
-on('GET', '/people/:id/photos', async (m, q) => rpc('wp_person_photos', { pid: Number(m[1]), sort: q.sort || 'newest', pg: Number(q.page || 1) }))
+on('GET', '/people/:id/photos', async (m, q) => rpc('wp_person_photos', { pid: Number(m[1]), sort: q.sort || 'newest', pg: Number(q.page || 1), theme: q.theme || '' }))
+on('POST', '/people/:id/enrich', async (m) => engine('enrich_person', { person_id: Number(m[1]) }))
+on('POST', '/people/:id/theme-photos', async (m) => engine('theme_photos', { person_id: Number(m[1]) }))
+on('PATCH', '/people/:id/intro-ai', async (m, _q, b) => { unwrap(await sb.from('wp_people').update({ intro_zh_ai: String(b.text || '').slice(0, 4000) }).eq('id', Number(m[1]))); return { ok: true } })
+on('POST', '/people/add', async (_m, _q, b) => engine('person_add', { qid: b.qid }))
+on('GET', '/bibliography', async (_m, q) => rpc('wp_bibliography_search', { q: q.q || '', lim: Number(q.limit || 30) }))
+on('GET', '/names', async (_m, q) => rpc('wp_name_lookup', { q: q.q || '', lim: Number(q.limit || 5) }))
 on('POST', '/people/:id/discover-photos', async (m) => engine('person_photos_discover', { person_id: Number(m[1]) }))
 
 // ---------- 虛擬寫真集

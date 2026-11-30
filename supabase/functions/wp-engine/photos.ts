@@ -4,6 +4,7 @@ import { decode as decodePng } from "npm:fast-png@6.2.0";
 import { db } from "./db.ts";
 import { safeFetch } from "./net.ts";
 import { canonicalize } from "./ingest.ts";
+import { dictionary, themesOf } from "./text.ts";
 import type { PhotoCand } from "./adapters.ts";
 
 let licCache: Record<string, any> | null = null;
@@ -46,6 +47,7 @@ export interface HarvestCtx {
 
 export async function harvestPhotos(photos: PhotoCand[], ctx: HarvestCtx): Promise<{ added: number; existing: number; review: number }> {
   const lic = await licenses();
+  const d = await dictionary();
   const rows = new Map<string, any>();
   for (const p of photos) {
     if (!p.image_url) continue;
@@ -55,12 +57,15 @@ export async function harvestPhotos(photos: PhotoCand[], ctx: HarvestCtx): Promi
     const key = imageKey(p.image_url);
     const skip = new Set((ctx.skip_events || []).map((x) => x.toLowerCase()));
     const event = (p.events?.length ? p.events : [p.event || ""]).find((e) => e && !skip.has(e.toLowerCase())) || "";
+    const tags = (p.tags || p.events || []).slice(0, 40);
+    // 主題只依照片自身的標題、說明與來源分類判定（不使用搜尋關鍵字或人物職業）
+    const themes = themesOf(d, p.title, p.description, tags.join(" | "));
     rows.set(key, {
       canonical_key: key, image_url: p.image_url, thumb_url: p.thumb_url || "", page_url: p.page_url || "", width: p.width ?? null, height: p.height ?? null,
       ratio: p.width && p.height ? +(p.width / p.height).toFixed(4) : null, title: (p.title || "").slice(0, 300), description: (p.description || "").slice(0, 600),
       person_id: ctx.person_id, person_confirmed: ctx.confirmed && !!ctx.person_id, identity_basis: ctx.basis, published_at: p.published_at || "",
       photographer: (p.author || "").slice(0, 200), source_id: ctx.source_id, album_id: ctx.album_id, license_id: l?.id ?? null, license_name: ln,
-      display_allowed: display, download_allowed: !!l?.download_allowed, categories: ctx.categories || [], country: ctx.country || "",
+      display_allowed: display, download_allowed: !!l?.download_allowed, categories: themes, themes, tags, country: ctx.country || "",
       event: event.slice(0, 200), magazine: ctx.magazine || "", status: display ? "pending_analysis" : "unlicensed",
     });
   }

@@ -120,7 +120,8 @@ export function toPerson(qid: string, e: any): PersonCand | null {
   const commons = (claims.P373 || [])[0]?.mainsnak?.datavalue?.value || "";
   const wp = zhwiki ? `https://zh.wikipedia.org/wiki/${encodeURIComponent(zhwiki)}` : e.sitelinks?.enwiki?.title ? `https://en.wikipedia.org/wiki/${encodeURIComponent(e.sitelinks.enwiki.title)}` : "";
   return { name: name_zh || orig || en, name_zh, name_zh_source: src, name_original: orig, name_en: en, aliases, nationality: nat,
-    profession: desc, wikidata_id: qid, birth_date: birth, age_status: ageStatus(birth), wikipedia_url: wp, commons_category: commons };
+    profession: desc, wikidata_id: qid, birth_date: birth, age_status: ageStatus(birth), wikipedia_url: wp, commons_category: commons,
+    female: ids("P21").some((x: string) => x === "Q6581072" || x === "Q1052281") };
 }
 
 export async function mainTopicPerson(categoryQid: string): Promise<PersonCand | null> {

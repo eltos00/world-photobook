@@ -6,7 +6,9 @@ import { checkLinks, collectOne, ensureAlbumPhotos, loadSource, runSource, sourc
 import { discoveryTick } from "./discovery.ts";
 import { analyzePending, harvestPhotos } from "./photos.ts";
 import { entities } from "./wikidata.ts";
-import { ingestAlbum } from "./ingest.ts";
+import { ingestAlbum, upsertPerson } from "./ingest.ts";
+import { enrichPending, enrichPerson } from "./profile.ts";
+import { reclassifyAlbums, reclassifyPhotos } from "./reclass.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -53,6 +55,17 @@ async function tick(budgetMs = 110000) {
       out.refresh = (await db().rpc("wp_refresh_photobooks", { only_id: null })).data;
       out.auto_books = await autoPhotobooks();
     }
+    // 既有照片補抓原始分類、依證據重算主題（每輪 50 張）
+    if (Date.now() < deadline - 60000) {
+      const n = await reclassifyPhotos(50).catch(() => 0);
+      if (n) out.reclassified = n;
+      else if (!(await db().from("wp_settings").select("value").eq("key", "albums_reclassified_v2").maybeSingle()).data) {
+        out.albums_reclassified = await reclassifyAlbums();
+        await db().from("wp_settings").upsert({ key: "albums_reclassified_v2", value: true });
+      }
+    }
+    // 新人物：補上介紹、公開身材數據與出版寫真集書目（每輪最多 2 位）
+    if (Date.now() < deadline - 50000) out.enriched = (await enrichPending(2, Date.now() + 30000).catch(() => [])).length;
     out.discovery = await discoveryTick(deadline - 10000);
     if (auto?.value !== false && Date.now() < deadline - 40000) {
       const { data: due } = await db().from("wp_sources").select("id").eq("enabled", true).eq("auto_collect_allowed", true).gt("interval_hours", 0)
@@ -194,9 +207,56 @@ async function action(name: string, b: any) {
       return { added: h1.added + h2.added, existing: h1.existing + h2.existing, analyzed: an.analyzed, pending: true };
     }
     case "analyze_now": return await analyzePending(Number(b.limit) || 6, deadline - 10000);
+    case "enrich_person": return await enrichPerson(Number(b.person_id));
+    case "reclassify": {
+      let photos = 0;
+      while (Date.now() < deadline - 25000) { const n = await reclassifyPhotos(50); photos += n; if (!n) break; }
+      return { photos, albums: await reclassifyAlbums() };
+    }
+    case "theme_photos": {
+      const { data: p } = await db().from("wp_people").select("*").eq("id", Number(b.person_id)).single();
+      if (!p?.wikidata_id || p.age_status !== "confirmed_adult") return { added: 0, message: "人物需具 Wikidata 且確認成年" };
+      return await themePhotosFor(p);
+    }
+    case "person_add": return await personAdd(String(b.qid || ""));
     case "ai_test": case "ai_translate": case "ai_expand": return await aiAction(name, b);
     default: throw new Error(`未知的操作：${name}`);
   }
+}
+
+// 主題照片（泳裝、寫真等）：以 Commons「描繪」標記或人物分類搭配主題詞搜尋
+async function themePhotosFor(p: any) {
+  const commons = await sourceByAdapter("wikimedia_commons");
+  const ent = (await entities([p.wikidata_id]))[p.wikidata_id];
+  const found: A.PhotoCand[] = [...await A.commonsSearchFiles(`haswbstatement:P180=${p.wikidata_id} ${A.THEME_QUERY}`, 50)];
+  if (ent?.commons_category) found.push(...await A.commonsSearchFiles(`incategory:"${ent.commons_category.replace(/"/g, "")}" ${A.THEME_QUERY}`, 50));
+  const h = await harvestPhotos(found, { person_id: p.id, confirmed: true, basis: "commons_depicts", source_id: commons?.id ?? null, album_id: null,
+    country: p.nationality, skip_events: [ent?.commons_category || "", p.name_en, p.name_original] });
+  await db().from("wp_seen").upsert({ key: "theme:" + p.wikidata_id, kind: "theme" });
+  return { found: found.length, added: h.added, existing: h.existing };
+}
+
+// 搜尋時找到、但尚未收錄的人物：依 Wikidata 確認為成年女性後收錄，並蒐集公開授權照片與詳細資料
+async function personAdd(qid: string) {
+  if (!/^Q\d+$/.test(qid)) throw new Error("Wikidata 編號格式不正確");
+  const pc = (await entities([qid]))[qid];
+  if (!pc) throw new Error("Wikidata 查無此人物");
+  if (!pc.female) throw new Error("此人物依 Wikidata 不是女性，未收錄");
+  if (pc.age_status !== "confirmed_adult") throw new Error("無法以公開出生日期確認成年，依規定不收錄");
+  const up = await upsertPerson(pc, "search");
+  if (!up.id) throw new Error("收錄失敗");
+  const commons = await sourceByAdapter("wikimedia_commons");
+  const stats: any = {};
+  if (pc.commons_category && commons) {
+    const album = await A.commonsCategoryAlbum(`Category:${pc.commons_category}`, 1);
+    if (album) { album.person = pc; album.age_status = "confirmed_adult"; await collectOne(commons, album, stats, "search"); }
+  }
+  const dep = await A.commonsDepicts(qid, 40).catch(() => []);
+  const h = await harvestPhotos(dep, { person_id: up.id, confirmed: true, basis: "commons_depicts", source_id: commons?.id ?? null, album_id: null,
+    country: pc.nationality || "", skip_events: [pc.commons_category || "", pc.name_en || "", pc.name_original || ""] });
+  const theme = await themePhotosFor({ id: up.id, wikidata_id: qid, nationality: pc.nationality, name_en: pc.name_en, name_original: pc.name_original }).catch(() => ({ added: 0 }));
+  const prof = await enrichPerson(up.id).catch((e) => ({ error: (e as Error).message }));
+  return { person_id: up.id, is_new: up.isNew, photos: (stats.photos_new || 0) + h.added + (theme as any).added, profile: prof };
 }
 
 async function aiAction(name: string, b: any) {

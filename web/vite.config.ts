@@ -3,6 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  worker: { format: 'es' },
   base: './',
   plugins: [
     vue(),
@@ -29,6 +30,9 @@ export default defineConfig({
       workbox: {
         navigateFallback: 'index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // 本機 AI 的大型執行檔不預先快取（只有使用 AI 時才下載）
+        globIgnores: ['**/ai.worker*.js', '**/*.wasm', '**/ort*.mjs'],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           { urlPattern: /^https:\/\/upload\.wikimedia\.org\/.*\/\d+px-/, handler: 'CacheFirst', options: { cacheName: 'wp-thumbs', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [0, 200] } } }
         ]

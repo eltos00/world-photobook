@@ -22,6 +22,23 @@
         <span v-if="lastRes?.fuzzy" class="badge warn">模糊比對結果</span>
         <span class="spacer" />
         <button class="btn small" @click="showExpand = !showExpand"><Icon name="globe" :size="15" />多語言擴充詞</button>
+        <button v-if="!lastRes?.name" class="btn small" :disabled="aiBusy" @click="aiSearch"><Icon name="sparkle" :size="15" />{{ aiBusy ? '本機 AI 翻譯中…' : '本機 AI 翻成日／韓／英搜尋' }}</button>
+      </div>
+      <div v-if="lastRes?.name" class="panel namehit">
+        <div class="row">
+          <Icon name="globe" :size="16" />
+          <span>已自動轉換語言：<b>{{ lastRes.name.label }}</b></span>
+          <span v-if="lastRes.name.description" class="muted small">（{{ lastRes.name.description }}）</span>
+        </div>
+        <div class="chips wrap"><span v-for="n in lastRes.name.names.slice(0, 10)" :key="n" class="chip">{{ n }}</span></div>
+        <div v-if="!lastRes.name.in_db" class="row">
+          <template v-if="lastRes.name.female && lastRes.name.adult">
+            <span class="muted small">資料庫尚未收錄此人物。</span>
+            <button class="btn primary small" :disabled="adding" @click="addPerson(lastRes.name.qid)">{{ adding ? '收錄中（約 1 分鐘）…' : '收錄並蒐集公開照片與寫真集資料' }}</button>
+          </template>
+          <span v-else class="muted small">{{ lastRes.name.adult === false ? '依公開資料未滿 18 歲，依規定不收錄。' : lastRes.name.adult === undefined ? '無法以公開出生日期確認成年，依規定不自動收錄。' : '此人物不在收錄範圍。' }}</span>
+        </div>
+        <router-link v-else-if="lastRes.name.local_id" class="btn small" :to="`/person/${lastRes.name.local_id}`">查看人物頁</router-link>
       </div>
       <div v-if="showExpand && expansion" class="panel expand">
         <div class="muted" style="font-size:13px">送往外部來源的搜尋詞：</div>
@@ -40,6 +57,17 @@
             <div class="avatar"><img v-if="p.latest_cover || p.cover_url" :src="p.latest_cover || p.cover_url" referrerpolicy="no-referrer" loading="lazy" alt="" /><span v-else class="serif">{{ (p.name_zh || p.name_en || '?').charAt(0) }}</span></div>
             <div><b>{{ p.name_zh || p.name_original }}</b><div class="muted small">{{ p.name_original !== p.name_zh ? p.name_original : p.name_en }} · {{ p.album_count }} 套</div></div>
           </router-link>
+        </div>
+        <div v-if="books.length" class="booksec">
+          <div class="eyebrow">寫真集書目（可用書名搜尋）</div>
+          <div class="booklist">
+            <router-link v-for="b in books" :key="b.id" :to="`/person/${b.person_id}?tab=books`" class="book">
+              <div class="bcover"><img v-if="b.cover_url" :src="b.cover_url" referrerpolicy="no-referrer" loading="lazy" alt="" /><span v-else class="serif">寫真集</span></div>
+              <div class="bt">{{ b.title }}</div>
+              <div class="muted small">{{ b.person_name }}<template v-if="b.published_at"> · {{ b.published_at.slice(0, 7) }}</template></div>
+              <span v-if="b.preview_url" class="badge free">可免費試閱</span>
+            </router-link>
+          </div>
         </div>
         <AlbumGrid :items="items" :loading="loading" :done="done" :total="total" empty-title="本機資料庫找不到結果" @more="more">
           <template #empty>
@@ -130,13 +158,36 @@ const disc = ref<any>(null)
 const discBusy = ref(false)
 const importUrl = ref('')
 const dialogUrl = ref('')
-const examples = ['日本成年女星最新比基尼寫真', '韓國成年模特兒公開泳裝相簿', '歐美內衣品牌官方攝影相簿', '台灣啦啦隊寫真', '完整免費且不需要註冊的泳裝相簿', '泰國海灘寫真']
+const examples = ['石原さとみ', 'Irina Shayk 泳裝', '日本成年女星最新比基尼寫真', '韓國成年模特兒公開泳裝相簿', '歐美內衣品牌官方攝影相簿', '台灣啦啦隊寫真', '完整免費且不需要註冊的泳裝相簿', '泰國海灘寫真']
 const modName: Record<string, string> = { newest: '最新', free_only: '完整免費', no_register: '免註冊', adult: '成年', official: '官方', history: '歷年' }
+const books = ref<any[]>([])
+const adding = ref(false)
 const { items, total, loading, done, last: lastRes, reset, more } = usePaged(async page => {
   const r = await get('/search', { q: active.value, page, page_size: 30 })
-  if (page === 1) people.value = r.people || []
+  if (page === 1) { people.value = r.people || []; books.value = r.books || [] }
   return r
 })
+const aiBusy = ref(false)
+async function aiSearch() {
+  const { hasChosenModel, aiExpandQuery } = await import('../ai')
+  if (!hasChosenModel()) { app.toast('請先下載本機 AI 模型', 'error'); router.push('/ai'); return }
+  aiBusy.value = true
+  try {
+    const qs = await aiExpandQuery(active.value)
+    if (!qs.length) { app.toast('AI 沒有產生可用的搜尋詞', 'error'); return }
+    app.toast('以 ' + qs.join('／') + ' 搜尋已知來源…')
+    tab.value = 'live'; liveBusy.value = true
+    liveRes.value = await post('/search/live', { q: active.value, queries: qs }); reset()
+  } catch (e: any) { app.toast(e.message, 'error') } finally { aiBusy.value = false; liveBusy.value = false }
+}
+async function addPerson(qid: string) {
+  adding.value = true
+  try {
+    const r = await post('/people/add', { qid })
+    app.toast(`已收錄，新增 ${r.photos || 0} 張公開照片${r.profile?.books ? `、${r.profile.books} 本寫真集書目` : ''}`)
+    router.push(`/person/${r.person_id}`)
+  } catch (e: any) { app.toast(e.message, 'error') } finally { adding.value = false }
+}
 const parsed = computed(() => lastRes.value?.parsed)
 const groupedExt = computed(() => {
   const m: Record<string, any[]> = {}
@@ -174,6 +225,13 @@ function onImported(r: any) { dialogUrl.value = ''; if (r?.album?.id) router.pus
 .wrap { flex-wrap: wrap; }
 .parsed { margin-bottom: 12px; font-size: 13px; }
 .expand { margin-bottom: 12px; padding: 14px; display: grid; gap: 8px; }
+.namehit { margin-bottom: 12px; padding: 14px; display: grid; gap: 10px; font-size: 14px; }
+.booksec { margin-bottom: 20px; display: grid; gap: 10px; }
+.booklist { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+.book { width: 120px; flex-shrink: 0; display: grid; gap: 4px; align-content: start; }
+.bcover { width: 120px; height: 168px; border-radius: 8px; overflow: hidden; background: var(--bg3); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); }
+.bcover img { width: 100%; height: 100%; object-fit: cover; }
+.bt { font-size: 13.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 8px 0 18px; overflow-x: auto; }
 .tabs button { background: none; border: 0; padding: 12px 16px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs button.on { color: var(--gold); border-bottom-color: var(--gold); }

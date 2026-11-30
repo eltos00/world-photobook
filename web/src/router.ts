@@ -17,6 +17,7 @@ export const router = createRouter({
     { path: '/review', name: 'review', component: () => import('./views/Review.vue') },
     { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
     { path: '/install', name: 'install', component: () => import('./views/Install.vue') },
+    { path: '/ai', name: 'ai', component: () => import('./views/Ai.vue') },
     { path: '/discovery', name: 'discovery', component: () => import('./views/Discovery.vue') },
     { path: '/photobooks', name: 'photobooks', component: () => import('./views/Photobooks.vue') },
     { path: '/photobook/:id', name: 'photobook', component: () => import('./views/Photobook.vue'), props: true, meta: { immersive: true } },

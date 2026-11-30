@@ -1,6 +1,6 @@
 // 收錄：人物歸類（依公開識別資料，不使用臉部辨識）、相簿去重與合併、年齡把關、分類、搜尋索引
 import { db, must } from "./db.ts";
-import { classifyWith, dictionary, norm, SENSITIVE, searchText, similarity, titleNorm } from "./text.ts";
+import { classifyWith, dictionary, norm, SENSITIVE, searchText, similarity, themesOf, titleNorm } from "./text.ts";
 import type { AlbumCand, PersonCand } from "./adapters.ts";
 
 const TRACKING = /^(utm_|fbclid|gclid|mc_|ref$|ref_src|igshid|spm)/i;
@@ -82,6 +82,17 @@ function dateClose(a: string, b: string) {
   return isNaN(x) || isNaN(y) ? a.slice(0, 10) === b.slice(0, 10) : Math.abs(x - y) <= 3 * 86400e3;
 }
 
+// 相簿主題：相簿標題／說明本身，加上至少 2 張（且 ≥15%）照片自身中繼資料都具備的主題；手動匯入才採用使用者指定的分類
+export function albumThemes(d: any, c: AlbumCand, source: any): string[] {
+  const own = themesOf(d, c.title, c.title_original, c.description);
+  const counts = new Map<string, number>();
+  const photos = c.photos || [];
+  for (const p of photos) for (const t of themesOf(d, p.title, p.description, (p.tags || p.events || []).join(" | "))) counts.set(t, (counts.get(t) || 0) + 1);
+  const fromPhotos = [...counts.entries()].filter(([, n]) => n >= 2 && n >= photos.length * 0.15).map(([t]) => t);
+  const manual = source?.adapter === "manual" ? (c.categories || []) : [];
+  return [...new Set([...own, ...fromPhotos, ...manual, ...((source?.config?.default_categories as string[]) || [])])];
+}
+
 const FREE_RANK = ["full_free", "free_preview", "free_registration", "partial_paid", "paid", "unconfirmed"];
 
 export interface IngestResult { result: string; album_id?: number; person_id?: number | null; person_new?: boolean; review?: string; free_status?: string }
@@ -98,8 +109,8 @@ export async function ingestAlbum(source: any, c: AlbumCand, discoveredBy = ""):
   const canon = canonicalize(c.url);
   const dup = await findDuplicate(source.id, c, canon, personId);
   const d = await dictionary();
-  const cls = classifyWith(d, [c.title, c.title_original, c.description, (c.categories || []).join(" "), (person?.occupations || []).join(" ")].join(" "));
-  const cats = [...new Set([...(c.categories || []), ...cls.categories, ...((source.config?.default_categories as string[]) || [])])];
+  const cls = classifyWith(d, [c.title, c.title_original, c.description].join(" "));
+  const cats = albumThemes(d, c, source);
   const country = person?.nationality || c.countries?.[0] || cls.countries[0] || source.config?.default_country || "";
   let age = person?.age_status === "confirmed_adult" ? "confirmed_adult" : c.age_status || "unknown";
   if (source.adult_verified_source) age = "confirmed_adult";

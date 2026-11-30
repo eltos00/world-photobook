@@ -6,11 +6,11 @@ import { detectLoginWall, FetchError, robotsAllowed, safeFetch, validateUrl } fr
 export interface PersonCand {
   name: string; name_zh?: string; name_zh_source?: string; name_original?: string; name_en?: string; aliases?: string[];
   nationality?: string; profession?: string; wikidata_id?: string; birth_date?: string; age_status?: string;
-  cover_url?: string; wikipedia_url?: string; occupations?: string[]; commons_category?: string;
+  cover_url?: string; wikipedia_url?: string; occupations?: string[]; commons_category?: string; female?: boolean;
 }
 export interface PhotoCand {
   image_url: string; thumb_url?: string; page_url?: string; width?: number; height?: number; author?: string; license?: string;
-  sha1?: string; title?: string; published_at?: string; event?: string; events?: string[]; description?: string;
+  sha1?: string; title?: string; published_at?: string; event?: string; events?: string[]; description?: string; tags?: string[];
 }
 export interface AlbumCand {
   title: string; url: string; source_album_id?: string; title_original?: string; description?: string; cover_url?: string;
@@ -41,7 +41,7 @@ export function commonsPhoto(p: any): PhotoCand | null {
     image_url: ii.url, thumb_url: ii.thumburl || "", page_url: ii.descriptionurl || "", width: ii.width, height: ii.height,
     author: v("Artist").slice(0, 160), license: v("LicenseShortName"), sha1: ii.sha1 || "", title: (p.title || "").replace(/^File:/, "").replace(/\.[a-z]+$/i, ""),
     published_at: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : /^\d{4}/.test(date) ? date.slice(0, 4) : "",
-    event: cats[0] || "", events: cats.slice(0, 6), description: v("ImageDescription").slice(0, 400),
+    event: cats[0] || "", events: cats.slice(0, 6), tags: cats.slice(0, 40), description: v("ImageDescription").slice(0, 400),
   };
 }
 
@@ -66,6 +66,14 @@ export async function commonsDepicts(qid: string, limit = 40): Promise<PhotoCand
   const j = await commonsApi({ action: "query", generator: "search", gsrsearch: `haswbstatement:P180=${qid}`, gsrnamespace: "6", gsrlimit: String(Math.min(50, limit)), ...II });
   return (j.query?.pages || []).map(commonsPhoto).filter(Boolean) as PhotoCand[];
 }
+
+// 全文搜尋檔案（可結合 haswbstatement／incategory 與主題關鍵字）
+export async function commonsSearchFiles(query: string, limit = 40): Promise<PhotoCand[]> {
+  const j = await commonsApi({ action: "query", generator: "search", gsrsearch: query, gsrnamespace: "6", gsrlimit: String(Math.min(50, limit)), ...II });
+  return (j.query?.pages || []).map(commonsPhoto).filter(Boolean) as PhotoCand[];
+}
+
+export const THEME_QUERY = "(swimsuit OR swimwear OR bikini OR gravure OR lingerie OR beach OR photobook OR photoshoot OR 水着 OR グラビア OR 写真集 OR 수영복 OR 화보 OR 泳裝 OR 寫真)";
 
 export async function commonsCategoryAlbum(title: string, minFiles = 4): Promise<AlbumCand | null> {
   const j = await commonsApi({ action: "query", titles: title, prop: "categoryinfo|pageprops|info", inprop: "url" });
