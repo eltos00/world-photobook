@@ -127,8 +127,8 @@ begin
     truncate public.wp_virtual_album_items, public.wp_virtual_albums, public.wp_album_rules, public.wp_photo_review_queue, public.wp_photo_sources,
       public.wp_photos, public.wp_album_categories, public.wp_album_links, public.wp_album_photos, public.wp_albums, public.wp_person_photobooks,
       public.wp_people, public.wp_discovery_jobs, public.wp_seen, public.wp_job_runs, public.wp_source_logs, public.wp_host_hits restart identity cascade;
-    update public.wp_discovery_countries set units = 0, found = 0, fail_count = 0, people_offset = 0, last_run_at = null;
-    update public.wp_sources set item_count = 0, last_error = '', next_run_at = null;
+    update public.wp_discovery_countries set units = 0, found = 0, fail_count = 0, people_offset = 0, last_run_at = null where country is not null;
+    update public.wp_sources set item_count = 0, last_error = '', next_run_at = null where id is not null;
     delete from public.wp_settings where key = 'albums_reclassified_v2';
     if restart then update public.wp_config set first_run_done = false where id = 1; end if;
     done := array_append(done, 'collected');
