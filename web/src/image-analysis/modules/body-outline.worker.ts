@@ -12,8 +12,8 @@ self.fetch = (input, init) => {
   return fetchAsset(request, { redirect: 'error' })
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: string }>) => {
-  const { bitmap, base } = data
+self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: string; preview?: boolean }>) => {
+  const { bitmap, base, preview } = data
   const started = performance.now()
   const result: AnalysisResult = { module: 'body-outline', version: '1.0.0', ok: false, ms: 0, fields: {} }
   let model: PoseLandmarker | undefined
@@ -21,14 +21,14 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
   try {
     try {
       const files = await FilesetResolver.forVisionTasks(base + 'mp', true)
-      model = await PoseLandmarker.createFromOptions(files, {
+      if (!preview) model = await PoseLandmarker.createFromOptions(files, {
         baseOptions: { modelAssetPath: base + 'models/pose_landmarker_lite.task', delegate: 'CPU' },
         runningMode: 'IMAGE', numPoses: 2,
       })
       // 每個 Task 初始化後會清除 module loader 註冊的工廠。片段讓第二個
       // Task 重新執行同一份 loader，傳送到伺服器的資源網址維持相同。
       segmenter = await ImageSegmenter.createFromOptions({
-        ...files, wasmLoaderPath: files.wasmLoaderPath + '#segmenter',
+        ...files, wasmLoaderPath: files.wasmLoaderPath + (preview ? '' : '#segmenter'),
       }, {
         baseOptions: { modelAssetPath: base + 'models/selfie_segmenter.tflite', delegate: 'CPU' },
         runningMode: 'IMAGE', outputConfidenceMasks: true, outputCategoryMask: false,
@@ -36,8 +36,8 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
     } catch { throw new Error('無法載入本機姿勢、分割模型或執行檔，請確認瀏覽器支援並重試') }
 
     const canvas = new OffscreenCanvas(1, 1)
-    const pose = model.detect(bitmap)
-    if (pose.landmarks.length !== 1) throw new Error('請選擇只有一位人物且清楚可見的照片')
+    const pose = model?.detect(bitmap)
+    if (pose && pose.landmarks.length !== 1) throw new Error('請選擇只有一位人物且清楚可見的照片')
     segmenter.segment(bitmap, (segmentation) => {
       const masks = segmentation.confidenceMasks
       const mask = masks?.[masks.length - 1]
@@ -51,7 +51,7 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
       const image = context.createImageData(width, height)
       if (!drawOutline(pixels, width, height, image.data)) throw new Error('輪廓訊號不足')
       context.putImageData(image, 0, 0)
-      result.fields = bodyRatios(pixels, width, height, pose.landmarks[0])
+      if (pose) result.fields = bodyRatios(pixels, width, height, pose.landmarks[0])
     })
     result.outline = await canvas.convertToBlob()
     result.ok = true

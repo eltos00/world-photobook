@@ -1,6 +1,7 @@
 // 短測：使用固定的合成遮罩及測試尺寸表驗證功能邊界。
 import assert from 'node:assert/strict'
 import { buildPersona, setUser } from '../src/persona'
+import { browsePersona } from '../src/image-analysis/browse-persona'
 import { bodyRatios, drawOutline } from '../src/image-analysis/modules/body-geometry'
 import { measurementAllowed } from '../src/image-analysis/registry'
 import { evaluateSizes, parseChart } from '../src/image-analysis/sizes'
@@ -59,3 +60,14 @@ assert.deepEqual(fit, { cup: 'K 以上', bra: ['L70'], clothing: ['M'] })
 assert.deepEqual(evaluateSizes({ bust: [106, 108], under }, chart).bra, [])
 assert.throws(() => parseChart(JSON.stringify({ ...chart, source: 'javascript:alert(1)' })))
 console.log('已通過本人上傳與成年檢查、輪廓與二維比例、AA 至 K 以上換算及品牌尺寸邊界。')
+
+// 瀏覽面板只採用明示公開尺寸或同一張照片的本人實測。
+const published = { image_url: 'https://example.invalid/published.jpg', title: '模特兒林予安 28歲', desc: '身高 168 cm、D罩杯' }
+setUser(published, { height: '177', bust: '85', under: '70' })
+assert.equal(browsePersona(published, null).fields.height.value, '168 cm')
+assert.equal(browsePersona(published, null).fields.bust.value, '—')
+assert.equal(browsePersona(published, null).fields.cup.value, '—')
+assert.equal(browsePersona({ ...published, desc: '日規D罩杯' }, null).fields.cup.value, 'D')
+setUser(published, { bust: '85', under: '70', consent: true })
+assert.equal(browsePersona(published, null).fields.cup.value, 'C')
+assert.equal(browsePersona({ ...published, title: '17歲' }, null).sizeStatus, '已隱藏')

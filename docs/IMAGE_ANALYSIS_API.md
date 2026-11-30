@@ -105,3 +105,26 @@ node /tmp/wp-test-body-size.mjs
 
 `web/src/vision.worker.ts`：MediaPipe Pose Landmarker lite ＋ MobileNetV2 ＋ 畫質計算。
 在 Chrome（桌機）實測：首張含模型載入約 2.4 秒、之後約 0.2 秒；主執行緒長任務 0 次、最長畫格間隔 17 ms。
+
+## 6. V2 瀏覽面板與本機視覺（Opus 整合 PR #2 後的版本）
+
+版面沿用 PR #2：標題顯示人物姓名（未知時顯示自動展示名稱），年齡與身高兩欄、胸圍／腰圍／臀圍／日規罩杯四欄，未知顯示「—」；
+「視覺分析細節」「資料來源與完整欄位」「進階尺寸工具」預設收合；「編輯」可手動輸入、儲存、清除全部 15 個欄位（只存在本機）。
+
+- **圖片理解**：使用 `web/src/vision.ts` 的常駐 Worker（Pose Landmarker Lite＋MobileNetV2＋畫質）。翻頁時以 `AbortSignal` 中止：正在運算的那張會直接結束 Worker（下一張自動重建，模型走瀏覽器快取）。結果存在 `localStorage['wp-persona-vision']`，同一張照片不重算。
+- **不在一般瀏覽產生輪廓**：搜尋結果與他人照片不做人體分割；輪廓與比例只在「進階尺寸工具」中、本人上傳並同意的照片上執行（PR #2 的 browse-vision 已移除）。
+- **圖片描述（選配）**：設定頁選擇 Qwen3.5-0.8B 後，面板出現「圖片描述」，見 `web/src/caption.ts`。
+- **公開資料**：讀取照片已帶入的標題、描述及標籤，保留原始來源連結；未新增原始頁擷取或跨站搜尋。
+- **尺寸資料**：優先使用可歸屬的公開數值，其次為已勾選「本人同意的皮尺實測」的使用者資料（`browse-persona.ts`）；日規罩杯需有日規來源或本人量測換算。
+
+### 多模態模型評估
+
+現有 MobileNetV2 是固定類別分類器，搭配姿勢、前景遮罩及像素特徵可產生欄位。現行文字助手亦無法看圖。自由描述已由 Opus 另行整合 Qwen3.5-0.8B（選配，見 `web/src/caption.ts`）；以下為 Codex 的候選評估紀錄。本次只查核候選模型的官方資料和公開匯出權重，未整合或下載候選模型。大小為指定量化組合的主要 ONNX 權重加總，未含執行檔、Tokenizer、解碼暫存及 GPU 記憶體。
+
+| 模型 | 權重與授權 | 手機瀏覽器評估 |
+|---|---|---|
+| [SmolVLM2 500M](https://huggingface.co/HuggingFaceTB/SmolVLM2-500M-Video-Instruct/tree/main/onnx) | q4 約 485 MB，Apache-2.0 | 可做圖像描述、問答，也能處理影片。有 ONNX 匯出，下載與記憶體成本仍高於目前瀏覽管線，手機 WebGPU 未實測。 |
+| [Qwen3-VL 2B](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) | [社群 WebGPU q4f16 匯出](https://huggingface.co/huggingworld/Qwen3-VL-2B-Instruct-ONNX)約 1.37 GB，兩方模型卡皆標 Apache-2.0 | 支援多語視覺問答與圖片文字理解。此匯出有 Transformers.js WebGPU 用法，權重下載及 GPU 記憶體需求偏高，手機未實測。 |
+| [Florence-2-base](https://huggingface.co/onnx-community/Florence-2-base) | q4 約 333 MB（合併解碼器、詞嵌入、編碼器及視覺編碼器），MIT | 有 Transformers.js WebGPU 示範，支援描述、物件及區域任務。是三款中權重較小的描述模型，手機未實測。 |
+
+[手機版面截圖](assets/persona-panel-v2-mobile.webp)取自桌面 Chromium 的 Pixel 7 模擬視窗，使用合成測試照片和人物資料。
