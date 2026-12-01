@@ -6,7 +6,9 @@ import { sourceUrl } from './sizes'
 export type Person = { id: number; name_zh: string; name_original: string; name_en: string; aliases: string[]; birth_date: string;
   measurements: Record<string, any>; intro_url?: string; profile_fetched_at?: string; merged_into?: number; age_status?: string }
 export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; note?: string; fields: Record<string, string | number> }
-export type Profile = { person: Person; overrides: Record<string, string>; observations: Observation[]; expires: string }
+export type LookupAttempt = { at: string; apiCalls: number; successful: number; hits: number; sources: number; fields: string[];
+  checks: { query: string; provider: string; status: string; hits: number }[] }
+export type Profile = { person: Person; overrides: Record<string, string>; observations: Observation[]; expires: string; lookupHistory?: LookupAttempt[] }
 const profiles = new Map<number, { profile: Profile; at: number }>()
 let sessionOwner: string | undefined
 sb.auth.onAuthStateChange((_event, session) => {
@@ -95,22 +97,26 @@ export async function readProfile(id: number, fresh = false): Promise<Profile> {
   if (person.merged_into) return readProfile(person.merged_into, fresh)
   const [override, lookup] = await Promise.all([
     sb.from('wp_person_field_overrides').select('fields').eq('person_id', id).maybeSingle(),
-    sb.from('wp_person_lookup_cache').select('observations,expires_at').eq('person_id', id).maybeSingle(),
+    sb.from('wp_person_lookup_cache').select('observations,expires_at,lookup_history').eq('person_id', id).maybeSingle(),
   ])
   if (lookup.error) diagnostic('公開資料', '人物查詢快取未取得')
   if (override.error) diagnostic('公開資料', '人物手動修正未取得')
   const row = lookup.data
   const profile = { person, overrides: override.error ? hit?.profile.overrides || {} : override.data?.fields || {},
     observations: lookup.error ? hit?.profile.observations || [] : row?.observations || [],
-    expires: lookup.error ? hit?.profile.expires || '' : row?.expires_at || '' }
+    expires: lookup.error ? hit?.profile.expires || '' : row?.expires_at || '',
+    lookupHistory: (lookup.error ? hit?.profile.lookupHistory : row?.lookup_history) as LookupAttempt[] | undefined }
   if (profiles.size >= 100) profiles.delete(profiles.keys().next().value!)
   profiles.set(id, { profile, at: Date.now() })
   return profile
 }
-export async function refreshProfile(id: number, refresh = false) {
+export async function lookupPublicProfile(id: number, refresh = false) {
   const result = await gwCall('person_profile', { personId: id, refresh })
   if (!result?.ok) throw new Error(result?.error || '公開搜尋目前無法使用')
-  return readProfile(id, true)
+  return { profile: await readProfile(id, true), cached: result.cached === true, attempt: result.attempt as LookupAttempt | undefined }
+}
+export async function refreshProfile(id: number, refresh = false) {
+  return (await lookupPublicProfile(id, refresh)).profile
 }
 export async function saveCorrection(id: number, field: string, value: string) {
   const result = await sb.rpc('wp_patch_person_correction', { pid: id, field, value })

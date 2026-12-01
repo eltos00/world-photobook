@@ -2,7 +2,7 @@ import { db } from './db.ts'
 
 type Hit = { url: string; title: string; desc: string; age?: string }
 type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number }) =>
-  Promise<{ ok: boolean; results?: Hit[]; api_calls?: number }>
+  Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
 const keyPatterns = {
   height: /(?:height|身高|身長|신장)\s*[:：]?\s*([^;；｜]{1,32})/iu,
   bust: /(?:bust|胸圍|胸围|バスト|가슴둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
@@ -29,7 +29,7 @@ function cm(value: string) {
   if (!metric) return NaN
   return +metric[1]*(metric[2].toLowerCase()==='m'?100:metric[2].toLowerCase()==='mm'?.1:/^(?:in|["″]|′′)/i.test(metric[2])?2.54:1)
 }
-const profile = /profile|biograph|プロフィール|プロフィル|프로필|個人資料|个人资料|人物介紹|基本資料|官方|agency/iu
+const profile = /profile|biograph|プロフィール|プロフィル|프로필|個人資料|个人资料|人物介紹|基本資料|明星資料|演員資料|星光大賞|官方|agency/iu
 function canonical(value: string) {
   try {
     const url = new URL(value)
@@ -76,7 +76,7 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
       }
     }
     const updated = /^\d{4}-\d{2}-\d{2}$/.test(hit.age || '') ? hit.age : undefined
-    return [{ url: hit.url, official, checkedAt, updated, fields }]
+    return Object.keys(fields).length ? [{ url: hit.url, official, checkedAt, updated, fields }] : []
   })
 }
 
@@ -140,19 +140,45 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   if (claim.error) throw new Error(claim.error.message)
   if (!claim.data) return { ok: true, cached: true, api_calls: 0 }
   const peers = await client.rpc('wp_person_lookup_has_peers', { pid: id, them: names })
-  const [result, wikidata] = await Promise.all([search({ kind: 'web', prefer: 'brave', exclude, count: 8, maxCalls: 1,
-    q: '(' + names.map((name) => '"' + name + '"').join(' OR ') + ') (profile OR プロフィール OR 個人資料 OR 三圍 OR 프로필)' }),
+  const previous = await client.from('wp_person_lookup_cache').select('observations,lookup_history').eq('person_id', id).single()
+  if (previous.error) throw new Error(previous.error.message)
+  const quoted = '"' + names[0] + '"'
+  const distinctAlias = names.find(name => /[a-z]/i.test(name) && name.toLowerCase() !== names[0].toLowerCase())
+  const queries = [
+    quoted + ' (身高 OR 三圍 OR 胸圍 OR 罩杯 OR 身長 OR スリーサイズ)',
+    '"' + (distinctAlias || names[0]) + '" (profile OR agency OR height OR measurements OR プロフィール OR 人物資料)',
+  ]
+  const [responses, wikidata] = await Promise.all([
+    Promise.all(queries.map(q => search({ kind: 'web', prefer: 'brave', exclude, count: 12, maxCalls: 1, q })
+      .catch((): Awaited<ReturnType<Search>> => ({ ok: false, switched: [{ provider: 'gateway', reason: 'network' }] })))),
     wikidataObservation(entry.wikidata_id || '', claim.data, names).catch(() => null),
   ])
-  if (!result.ok && !wikidata) {
-    await client.from('wp_person_lookup_cache').update({
-      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
-    }).eq('person_id', id).eq('looked_up_at', claim.data)
-    return { ok: false, api_calls: result.api_calls || 0, error: '公開搜尋目前無法使用' }
+  const results = responses.flatMap(result => result.results || [])
+  const found = extractObservations(results, names, String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || ''), claim.data, !peers.error && peers.data === false)
+  if (wikidata) found.push(wikidata)
+  const merged = new Map<string, typeof found[number]>()
+  const earlier = Array.isArray(previous.data.observations) ? previous.data.observations : []
+  for (const hit of [...earlier, ...found]) {
+    const key = canonical(hit?.url)
+    if (!key || !hit.fields || !Object.keys(hit.fields).length) continue
+    const old = merged.get(key)
+    merged.set(key, old ? { ...old, ...hit, official: old.official || hit.official,
+      updated: hit.updated || old.updated, fields: { ...old.fields, ...hit.fields } } : hit)
   }
-  const observations = extractObservations(result.results || [], names, String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || ''), claim.data, !peers.error && peers.data === false)
-  if (wikidata) observations.push(wikidata)
-  const saved = await client.from('wp_person_lookup_cache').update({ observations }).eq('person_id', id).eq('looked_up_at', claim.data)
+  const observations = [...merged.values()].sort((a,b) => Number(b.official) - Number(a.official) || String(b.checkedAt).localeCompare(String(a.checkedAt))).slice(0, 80)
+  const attempt = {
+    at: claim.data, apiCalls: responses.reduce((n,r) => n + (r.api_calls || 0), 0),
+    successful: responses.filter(r => r.ok).length, hits: results.length,
+    sources: new Set(found.map(hit => canonical(hit.url))).size,
+    fields: [...new Set(found.flatMap(hit => Object.keys(hit.fields)))],
+    checks: responses.map((r,index) => ({ query: queries[index], provider: r.provider || r.switched?.at(-1)?.provider || '',
+      status: r.ok ? 'ok' : r.switched?.at(-1)?.reason || 'unavailable', hits: r.results?.length || 0 })),
+  }
+  const history = Array.isArray(previous.data.lookup_history) ? previous.data.lookup_history : []
+  const saved = await client.from('wp_person_lookup_cache').update({
+    observations, lookup_history: [attempt, ...history].slice(0, 20),
+    ...(!attempt.successful ? { expires_at: new Date(Date.now() + 5 * 60_000).toISOString() } : {}),
+  }).eq('person_id', id).eq('looked_up_at', claim.data)
   if (saved.error) throw new Error(saved.error.message)
-  return { ok: true, api_calls: result.api_calls || 0, observations }
+  return { ok: true, api_calls: attempt.apiCalls, observations, attempt }
 }

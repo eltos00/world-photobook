@@ -20,6 +20,7 @@ assert.deepEqual(namesFromPhoto({ title: 'Hannah Quinlivan vogue Vogue Taiwan Vo
 assert.deepEqual(namesFromPhoto({ title: 'Hannah Quinlivan Chanel Fashion Show FW18 in Paris' }).candidates, ['Hannah Quinlivan'])
 assert.equal(mergePhotoEvidence({ article_title: '原始標題' }, { article_title: '' }).article_title, '原始標題')
 assert.equal(captionClothing('A person wearing a blue shirt and black pants, standing by a wall.'), 'a blue shirt and black pants')
+assert.equal(captionClothing('Top of head, black short hair'), '')
 assert.equal(captionClothing('Black jacket and white shirt; gray background.'), 'Black jacket and white shirt')
 assert.ok(namesFromPhoto({ title: '台灣啦啦隊女孩「小晴」登上寫真封面' }).candidates.includes('小晴'))
 const style = cleanImageDescription('Black short hair, black short hair, soft window light, green plants, 22 years old')

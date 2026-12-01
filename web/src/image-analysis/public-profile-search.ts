@@ -23,6 +23,9 @@ export function cachedProfileReferences(raw: string): Reference[] {
   return value?.until > Date.now() && Array.isArray(value.references) ? value.references : []
 }
 
+export const profileReferenceQuery = (name: string) =>
+  `"${normalize(name)}" (profile OR 出生日期 OR 身高 OR 三圍 OR プロフィール OR スリーサイズ OR 프로필 OR height OR measurements)`
+
 export function findProfileReferences(raw: string): Promise<Reference[]> {
   const name = raw.normalize('NFKC').trim().replace(/\s+/g, ' ')
   if (!/^[\p{L}\p{M}][\p{L}\p{M} .・·'’-]{1,59}$/u.test(name)) return Promise.resolve([])
@@ -35,7 +38,7 @@ export function findProfileReferences(raw: string): Promise<Reference[]> {
   retryAfter.delete(key)
   const request = (async () => {
     const result = await gwCall('search', { kind: 'web', prefer: 'brave', exclude: ['serper', 'serpapi', 'gemini'],
-      count: 8, q: `"${name}" (profile OR 出生日期 OR 身高 OR 三圍 OR プロフィール OR スリーサイズ OR 프로필 OR height OR measurements)` })
+      count: 8, q: profileReferenceQuery(name) })
     if (!result?.ok) {
       diagnostic('公開資料', 'Brave 未回傳可用結果')
       throw new Error('公開搜尋目前無法使用')
