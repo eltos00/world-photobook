@@ -23,3 +23,11 @@ export function fictionalTemplate(seed: number, typeIndex: number) {
   return { ...values, type, templateId: `v1-${type}-${n}`, templateSeed: n, cup: jpCup(values.bust, values.under) }
 }
 export const fictionalCup = (bust: number, under: number) => jpCup(bust, under)
+
+// 參考 https://www.wacoal.jp/advice/contents/post-15.html 的差值中心與底圍級距。
+export function fictionalJapaneseSize(bust: number, under: number) {
+  const cup = fictionalCup(bust, under)
+  const band = Math.round(under / 5) * 5
+  if (!cup || band < 60 || band > 120) return ''
+  return cup === 'K 以上' ? 'K 以上・底圍 ' + band : cup + band
+}

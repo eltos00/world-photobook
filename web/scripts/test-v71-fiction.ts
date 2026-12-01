@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { fictionalName, nameCapacity, sourceLanguage, type NameLanguage } from '../src/image-analysis/fiction/names'
-import { bodyTypes, fictionalTemplate, templateCapacity, templatesPerType } from '../src/image-analysis/fiction/templates'
-import { fictionalProfile, isFictionProfile, photoSeed, regenerate } from '../src/image-analysis/fiction/profile'
+import { bodyTypes, fictionalJapaneseSize, fictionalTemplate, templateCapacity, templatesPerType } from '../src/image-analysis/fiction/templates'
+import { fictionalProfile, isFictionProfile, photoSeed, regenerate, upgradeFictionName } from '../src/image-analysis/fiction/profile'
 import { readVisualDescription } from '../src/image-analysis/visual-language'
 
 const minimum: Partial<Record<NameLanguage, number>> = { ja: 40000, en: 40000, zh: 30000, ko: 20000, ru: 15000,
@@ -25,8 +25,18 @@ assert.equal(templateCapacity, 1_500_000)
 assert.equal(sourceLanguage('', 'https://example.jp/album', '新作写真集'), 'ja')
 assert.equal(sourceLanguage('ko-KR', '', ''), 'ko')
 assert.equal(sourceLanguage('', 'https://example.com', ''), '')
+assert.equal(fictionalJapaneseSize(87, 72), 'C70')
+assert.equal(fictionalJapaneseSize(99, 74), 'G75')
+assert.equal(fictionalJapaneseSize(112, 75), 'K 以上・底圍 75')
+assert.equal(fictionalJapaneseSize(68, 52), '')
 const seed = photoSeed('photo:test')
 const p = fictionalProfile(seed, 'ja', 1)
+assert.doesNotMatch(fictionalProfile(seed, '').name, /^角色 /)
+const legacy = { ...p, language: '' as const, name: '角色 1XZVFKR' }
+assert.notEqual(upgradeFictionName(legacy).name, legacy.name)
+assert.equal(upgradeFictionName(legacy).bust, legacy.bust)
+assert.equal(upgradeFictionName({ ...legacy, locks: ['name'] }).name, legacy.name)
+assert.equal(upgradeFictionName({ ...legacy, name: '林若彤' }).name, '林若彤')
 assert.deepEqual(p, fictionalProfile(seed, 'ja', 1))
 assert.deepEqual(fictionalProfile(seed, 'fr', 1).templateId, p.templateId)
 const locked = regenerate({ ...p, locks: ['name', 'age', 'height'] }, 'all', 'fr', 2)

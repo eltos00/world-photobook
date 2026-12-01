@@ -17,8 +17,11 @@ export function photoSeed(value: string) {
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
 export function fictionalProfile(seed: number, language: NameLanguage | '', type?: number): FictionProfile {
   const template = fictionalTemplate(photoSeed(`body:${seed}`), type ?? photoSeed(`type:${seed}`) % bodyTypes.length)
-  return { ...template, seed, language, name: language ? fictionalName(language, photoSeed(`name:${seed}`)) :
-    `角色 ${seed.toString(36).toUpperCase().padStart(7, '0')}`, age: 18 + photoSeed(`age:${seed}`) % 54, locks: [] }
+  return { ...template, seed, language, name: fictionalName(language || 'zh', photoSeed(`name:${seed}`)), age: 18 + photoSeed(`age:${seed}`) % 54, locks: [] }
+}
+export function upgradeFictionName(profile: FictionProfile): FictionProfile {
+  if (profile.language || profile.locks.includes('name') || !/^角色 [0-9A-Z]{7}$/.test(profile.name)) return profile
+  return { ...profile, name: fictionalName('zh', photoSeed('legacy:' + profile.name)) }
 }
 export function regenerate(current: FictionProfile, target: 'all' | 'name' | 'age' | 'body', language = current.language, type = current.type) {
   const next = fictionalProfile(randomSeed(), language, type)

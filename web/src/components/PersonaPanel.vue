@@ -2,7 +2,14 @@
   <button v-if="!open" class="pp-tab ui" aria-expanded="false" @pointerdown.stop @click.stop="toggle(true)">
     人物資訊
   </button>
-  <aside v-else class="pp" :class="{ expanded }" aria-label="人物資訊" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop>
+  <aside v-else class="pp" :class="{ expanded, resized: !expanded && panelHeight !== null }"
+    :style="panelHeight === null ? undefined : { '--pp-height': panelHeight + 'dvh' }" aria-label="人物資訊" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop>
+    <div class="pp-resize" role="slider" aria-label="調整人物面板高度" aria-orientation="vertical" tabindex="0"
+      :aria-valuemin="resizeLimits.low" :aria-valuemax="resizeLimits.high" :aria-valuenow="resizeValue"
+      @pointerdown.stop="beginResize" @pointermove.stop="moveResize" @pointerup.stop="endResize"
+      @pointercancel.stop="endResize" @lostpointercapture="endResize" @keydown.stop="resizeWithKeys">
+      <span></span>
+    </div>
     <header class="pp-head">
       <div class="pp-title">
         <h2 class="serif gold"><RouterLink v-if="profile" :to="{ name: 'person', params: { id: profile.person.id } }" class="gold">{{ heading }}</RouterLink><template v-else>{{ heading }} <small v-if="candidateName && !profile && heading === candidateName && !explicitName" class="muted tiny">候選</small></template></h2>
@@ -127,6 +134,63 @@ const open = ref((() => { try { return localStorage.getItem('wp-persona-open') =
 const photoSession = ref(0)
 const tab = ref<'person' | 'fiction'>('person')
 const expanded = ref(false)
+const desktopPanel = () => matchMedia('(min-width: 900px) and (hover: hover)').matches
+const viewport = ref(window.innerHeight)
+const syncViewport = () => { viewport.value = window.innerHeight }
+window.addEventListener('resize', syncViewport)
+const limits = () => {
+  const high = Math.max(5, Math.floor((viewport.value - (desktopPanel() ? 84 : 16)) / viewport.value * 100))
+  return { low: Math.min(high, Math.ceil(180 / viewport.value * 100)), high }
+}
+const resizeLimits = computed(limits)
+const clampHeight = (value: number) => {
+  const { low, high } = limits()
+  return Math.max(low, Math.min(high, value))
+}
+const panelHeight = ref<number | null>((() => {
+  try {
+    const saved = Number(localStorage.getItem('wp-persona-height'))
+    return saved > 0 ? clampHeight(saved) : null
+  } catch { return null }
+})())
+const resizeValue = computed(() => Math.round(clampHeight(expanded.value ? 72 : panelHeight.value ?? 35)))
+let resizeDrag: { pointer: number; y: number; height: number; direction: number; moved: boolean } | null = null
+function beginResize(event: PointerEvent) {
+  if (event.button !== 0 || resizeDrag) return
+  const handle = event.currentTarget as HTMLElement
+  const height = handle.parentElement?.getBoundingClientRect().height
+  if (!height) return
+  handle.setPointerCapture(event.pointerId)
+  resizeDrag = { pointer: event.pointerId, y: event.clientY, height, direction: desktopPanel() ? 1 : -1, moved: false }
+}
+function moveResize(event: PointerEvent) {
+  if (!resizeDrag || event.pointerId !== resizeDrag.pointer) return
+  const change = (event.clientY - resizeDrag.y) * resizeDrag.direction
+  if (!resizeDrag.moved && Math.abs(change) < 3) return
+  resizeDrag.moved = true
+  expanded.value = false
+  panelHeight.value = clampHeight((resizeDrag.height + change) / viewport.value * 100)
+}
+function saveResize() {
+  if (panelHeight.value === null) return
+  try { localStorage.setItem('wp-persona-height', String(panelHeight.value)) } catch { /* 儲存不可用 */ }
+}
+function endResize(event: PointerEvent) {
+  if (resizeDrag?.pointer !== event.pointerId) return
+  if (resizeDrag.moved) saveResize()
+  resizeDrag = null
+}
+function resizeWithKeys(event: KeyboardEvent) {
+  const current = resizeValue.value
+  const { low, high } = resizeLimits.value
+  const target = { ArrowUp: current + 5, ArrowDown: current - 5, Home: low, End: high }[event.key]
+  if (target === undefined) return
+  event.preventDefault()
+  expanded.value = false
+  panelHeight.value = clampHeight(target)
+  saveResize()
+}
+
 const editing = ref(false)
 const rev = ref(0)
 const busy = ref(false)
@@ -429,7 +493,7 @@ watch(() => [props.photo, props.src, open.value, capState.model, capState.auto] 
   // 自動描述：面板展開、照片停留 1.5 秒後才開始（快速翻頁不會排隊）
   if (capState.model && capState.auto && !caption.value && open.value) capTimer = window.setTimeout(runCaption, 1500)
 }, { immediate: true })
-onBeforeUnmount(() => { job?.abort(); stopCaption(); clearTimeout(capTimer); clearAppearance() })
+onBeforeUnmount(() => { window.removeEventListener('resize', syncViewport); job?.abort(); stopCaption(); clearTimeout(capTimer); clearAppearance() })
 
 const originCache = new Map<string, PhotoEvidence | null>()
 watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const, async ([photo, panelOpen, , imageCredit], previous, cleanup) => {
@@ -545,7 +609,11 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
 
 <style scoped>
 .pp-tab { position: absolute; left: 12px; bottom: 96px; z-index: 6; padding: 6px 12px; border-radius: 999px; background: #100e0be8; border: 1px solid #b19147; color: #e9c46a; }
-.pp { position: absolute; z-index: 7; inset: auto 0 0; max-height: 35vh; max-height: 35dvh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .96); border-top: 1px solid #8f753c; border-radius: 16px 16px 0 0; color: #eee; touch-action: pan-y; font-size: 13px; }
+.pp { --pp-max: calc(100dvh - 16px); position: absolute; z-index: 7; inset: auto 0 0; max-height: 35vh; max-height: 35dvh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .96); border-top: 1px solid #8f753c; border-radius: 16px 16px 0 0; color: #eee; touch-action: pan-y; font-size: 13px; }
+.pp-resize { display: grid; place-items: center; min-height: 22px; flex: none; cursor: ns-resize; touch-action: none; }
+.pp-resize span { width: 44px; height: 3px; border-radius: 4px; background: #b19147; }
+.pp-resize:focus-visible { outline: 1px solid #e9c46a; outline-offset: -3px; }
+.pp.resized { height: clamp(min(180px, var(--pp-max)), var(--pp-height), var(--pp-max)); max-height: var(--pp-max); }
 .pp-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px 7px; border-bottom: 1px solid #4c3f26; }
 .pp-title { min-width: 0; flex: 1; }
 .pp-title h2 { font-size: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -567,7 +635,8 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
 .value small { font-size: 10px; }
 .gold { color: #e9c46a; }
 @media (min-width: 900px) and (hover: hover) {
-  .pp { inset: 64px 0 auto auto; width: 340px; max-height: calc(100dvh - 84px); border-left: 1px solid #8f753c; border-radius: 0 0 0 12px; }
+  .pp { --pp-max: calc(100dvh - 84px); inset: 64px 0 auto auto; width: 340px; max-height: calc(100dvh - 84px); border-left: 1px solid #8f753c; border-radius: 0 0 0 12px; }
+  .pp-resize { order: 1; }
   .pp-tab { left: auto; right: 16px; }
 }
 .pp.expanded { max-height: 72vh; max-height: 72dvh; }
