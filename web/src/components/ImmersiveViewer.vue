@@ -56,7 +56,7 @@
       <button v-if="srBusy" class="chip" @click="srCancel">取消</button>
       <button v-else class="chip" @click="srMsg = ''; srDetail = ''">關閉</button>
     </div>
-    <PersonaPanel v-if="personaOn && cur" :photo="cur" :src="src" :loaded="loaded" />
+    <PersonaPanel v-if="personaOn && cur" :photo="cur" :src="src" :loaded="loaded" :album-photos="sameAlbum ? photos : undefined" @reveal="poke" />
     <slot />
   </div>
 </template>
@@ -71,7 +71,7 @@ import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, upscale } from '../sr'
 import { findSr, saveSr } from '../srstore'
 
-const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[] }>()
+const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number): void }>()
 
 const GAP = 24

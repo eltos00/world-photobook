@@ -16,11 +16,12 @@ export const setPersonaEnabled = (on: boolean) => { try { localStorage.setItem(S
 // ── 日本規格（JIS）罩杯：胸圍與下胸圍的差 ──
 // AA 7.5、A 10、B 12.5 … K 35 公分，每級 2.5 公分；以中心值 ±1.25 公分判斷
 export const JP_CUPS = ['AA', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']
+// 以日本罩杯差值的級距重建參考表，J／K 順延同一級距。
+export const JP_CUP_REFERENCE = JP_CUPS.map((label, i) => ({ label, differenceCm: 7.5 + i * 2.5 }))
 export function jpCup(bust: number, under: number): string {
   const d = bust - under
-  if (!(bust > 0 && under > 0) || d < 6.25) return ''
-  const i = Math.round((d - 7.5) / 2.5)
-  return i >= JP_CUPS.length ? 'K 以上' : JP_CUPS[Math.max(0, i)]
+  if (!Number.isFinite(d) || !(bust > 0 && under > 0) || d < 6.25) return ''
+  return JP_CUP_REFERENCE.find((row) => d < row.differenceCm + 1.25)?.label || 'K 以上'
 }
 const CUP_RE = '(AA|[A-K]|[Ａ-Ｋ])'
 const toHalf = (s: string) => s.replace(/[Ａ-Ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
