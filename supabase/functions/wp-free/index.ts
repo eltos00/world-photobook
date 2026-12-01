@@ -245,8 +245,8 @@ const braveImages = (p: any) => callFn("wp-search", { action: "multi_search", mo
   target: p.target || 100, max_calls: Math.min(5, p.max_calls || 1), min_edge: p.min_edge || 0, exclude_seen: p.exclude_seen !== false, seed: p.seed || "" });
 // Google 圖片：經由 wp-gw 搜尋閘道（Serper → SerpApi，原子化額度預留；Brave 由下方補充流程另行處理）
 const GL: Record<string, string> = { tw: "tw", jp: "jp", kr: "kr", cn: "tw", th: "th", vn: "vn", us: "us", gb: "gb", fr: "fr", de: "de", it: "it", es: "es", br: "br", global: "" };
-async function googleImages(p: { q: string; lang: string; region: string }) {
-  const d = await callFn("wp-gw", { action: "search", kind: "images", q: p.q, lang: p.lang, country: GL[p.region] || "", exclude: ["brave", "gemini"] });
+async function googleImages(p: { q: string; lang: string; region: string; page?: number }) {
+  const d = await callFn("wp-gw", { action: "search", kind: "images", q: p.q, lang: p.lang, country: GL[p.region] || "", page: p.page || 1, exclude: ["brave", "gemini"] });
   if (!d.ok) {
     const why = (d.switched || []).map((x: any) => `${x.name}：${x.message || x.reason}`).join("；");
     throw new ApiErr(d.switched?.every((x: any) => x.reason === "no_key") ? "no_key" : "quota", why || "Google 圖片來源目前不可用");
@@ -257,12 +257,13 @@ async function googleImages(p: { q: string; lang: string; region: string }) {
     return { id: `g:${x.image_url || x.thumb}`, key: `google:${x.image_url || x.thumb}`, engine: "google_images", engines: ["google_images"], title: String(x.title || host).slice(0, 200),
       page_url: x.page_url || "", host, source_kind: "web", thumb_url: x.thumb || x.image_url, preview_url: x.image_url || x.thumb, image_url: x.image_url || x.thumb,
       width: w, height: h, size_known: !!(w && h), display: false, grade: "C", license: "版權屬原網站，請至原網頁瀏覽", author: host, themes: [], brand: "",
-      album_key: host, album_title: host, score: 50 - i * 0.1 + (Math.max(w || 0, h || 0) >= 2048 ? 20 : 0), date: "" };
+      album_key: host, album_title: host, score: 50 - ((p.page || 1) - 1) * 2 - i * 0.1 + (Math.max(w || 0, h || 0) >= 2048 ? 20 : 0), date: "" };
   });
   return { items, api_calls: d.api_calls || 1, provider: d.name, hidden: d.hidden || {} };
 }
 const braveWeb = (p: any) => callFn("wp-agent", { action: "tool", name: "search_web", args: { q: p.q, country: p.country || "", lang: p.lang || "", count: 20 } });
 
+const SAFE_STRICT_HIT = /內衣|内衣|睡衣|lingerie|underwear|\bbras?\b|ランジェリー|下着|란제리|속옷|lencería|ชุดชั้นใน/i;
 // ── 多引擎聯合搜尋：先用免費圖庫，數量不足再由 Brave 補充 ──
 function queryFor(theme: string, q: string, lang: string) {
   if (q) return q;
@@ -316,6 +317,20 @@ async function union(p: any) {
     } catch (e) { for (const k of old) { const s = stat(k); s.status = "failed"; s.note = (e as Error).message; s.ms = Date.now() - t1; } }
   })());
   await Promise.all(jobs);
+  // Google 圖片續頁：其他來源合計太少（例如 Brave 安全搜尋把內衣類關鍵字整批過濾）時，再多取最多 2 頁（每頁 10 張＝1 點）
+  const gs = per.google_images;
+  if (gs && gs.ok && !gs.errors && picked.includes("google_images")) {
+    const enough = Math.min(40, target);
+    for (let page = 2; page <= 3 && all.length < enough; page++) {
+      const t1 = Date.now();
+      try {
+        const d = await googleImages({ q: queryFor(theme, q, lang), lang, region: p.region || "global", page });
+        gs.calls += d.api_calls ?? 1; gs.ok++; gs.raw += d.items.length; all.push(...d.items); addHidden(d.hidden);
+        gs.pages = page; gs.ms += Date.now() - t1;
+        if (d.items.length < 8) break; // 已到最後一頁
+      } catch { gs.ms += Date.now() - t1; break; } // 額度用完就停在已取得的結果，不影響本次搜尋
+    }
+  }
 
   // 去重：同引擎 ID ＋ 圖片網址正規化
   const seen = new Map<string, Item>();
@@ -343,6 +358,9 @@ async function union(p: any) {
     try {
       const d = await braveImages({ theme: theme === "custom" ? "custom" : theme, q, region: p.region, target: target - uniq.length, max_calls: braveCalls, min_edge: minEdge, seed: p.seed, exclude_seen: p.exclude_seen });
       per.brave_images = { ...(d.per_engine?.brave_images || {}), name: name.brave_images || "Brave", note: "免費圖庫數量不足，由 Brave 補充" };
+      // Brave 圖片 API 的安全搜尋只有 off／strict；本站固定 strict，內衣類關鍵字常被整批過濾（回應成功但 0 張）
+      if (per.brave_images.ok && !per.brave_images.raw && SAFE_STRICT_HIT.test(q || queryFor(theme, "", lang)))
+        per.brave_images.hint = `Brave 安全搜尋（嚴格）會過濾內衣類關鍵字，這次 0 張${picked.includes("google_images") ? "；改由 Google 圖片補充" : "；請勾選 Google 圖片"}`;
       braveUsed = d.totals?.api_calls || 0;
       const have = new Set(uniq.map((x) => normImg(x.image_url)));
       for (const x of d.items || []) if (!have.has(normImg(x.image_url))) uniq.push(x);

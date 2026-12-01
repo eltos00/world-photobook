@@ -138,6 +138,8 @@ async function serperWeb(key: string, a: any): Promise<WebHit[]> {
 }
 async function serperImages(key: string, a: any): Promise<ImgHit[]> {
   const body: any = { q: a.q, num: 10 };
+  const page = Math.min(5, Math.max(1, Math.floor(Number(a.page) || 1)));
+  if (page > 1) body.page = page; // 每頁 10 張＝1 點
   if (glOf(a.country)) body.gl = glOf(a.country);
   if (LANG_HL[a.lang]) body.hl = LANG_HL[a.lang];
   const j = await fetchJson("https://google.serper.dev/images", { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, "Serper");
@@ -153,6 +155,8 @@ async function serpapiWeb(key: string, a: any): Promise<WebHit[]> {
 }
 async function serpapiImages(key: string, a: any): Promise<ImgHit[]> {
   const p = new URLSearchParams({ engine: "google_images", q: a.q, api_key: key, safe: "active" });
+  const page = Math.min(5, Math.max(1, Math.floor(Number(a.page) || 1)));
+  if (page > 1) p.set("ijn", String(page - 1));
   if (glOf(a.country)) p.set("gl", glOf(a.country));
   if (LANG_HL[a.lang]) p.set("hl", LANG_HL[a.lang]);
   const j = await fetchJson(`https://serpapi.com/search.json?${p}`, {}, "SerpApi");
@@ -261,7 +265,7 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
       case "search": return json(await search(b));
-      case "person_profile": return json(await lookupPerson(b, PROVIDERS.filter((p) => p.key !== "brave").map((p) => p.key), search));
+      case "person_profile": return json(await lookupPerson(b, ["gemini"], search)); // 與線上版一致：Brave 停用或用完時改用 Serper／SerpApi（只用免費額度）
       case "status": return json(await status());
       case "set_key": {
         const p = P[s(b.provider, 20)];
