@@ -408,7 +408,9 @@ async function runCaption() {
     const input = await pendingInput.promise
     if (capCtl !== ctl || ctl.signal.aborted || pendingInput.signal.aborted) return
     if (!input) { capMsg.value = '目前沒有可供本機理解的圖片'; return }
-    const value = await describe(props.photo, input, ctl.signal)
+    const value = await describe(props.photo, input, ctl.signal, text => {
+      if (capCtl === ctl && !ctl.signal.aborted && text.length >= 35) caption.value = { text, ms: 0 }
+    })
     if (capCtl === ctl) { caption.value = value; capMsg.value = '' }
   } catch (error) {
     if (capCtl === ctl && !ctl.signal.aborted) {
@@ -464,10 +466,20 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
       if (!ctl.signal.aborted) diagnostic('來源文字', '原頁無法讀取，已使用現有來源文字', { host: requestHost(page) })
       return null
     })) : Promise.resolve(null)
-  try {
-    publicState.value = '正在讀取人物快取'
-    const tag = await tagTask
-    if (ctl.signal.aborted) return
+  const pageTask = remote.then(result => {
+    if (ctl.signal.aborted || !result) return null
+    if (page) {
+      if (originCache.size >= 40) originCache.delete(originCache.keys().next().value!)
+      originCache.set(page, result)
+    }
+    evidence.value = result
+    updateNames(mergePhotoEvidence(photo, result))
+    diagnostic('來源文字', '已讀取原頁文字', { host: requestHost(page) })
+    return result
+  })
+  publicState.value = '正在讀取人物快取'
+  const confirmedTask = tagTask.then(async tag => {
+    if (ctl.signal.aborted) return tag
     if (tag === null) profile.value = null
     const id = tag === undefined && photo.person_confirmed ? Number(photo.person_id) : tag
     if (id) {
@@ -475,20 +487,13 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
         if (!ctl.signal.aborted) diagnostic('公開資料', '共用人物檔案讀取失敗')
         return null
       })
-      if (ctl.signal.aborted) return
-      profile.value = found
+      if (!ctl.signal.aborted) profile.value = found
     }
-    publicState.value = '正在擷取人物姓名'
-    const result = await remote
+    return tag
+  })
+  try {
+    const [tag, result] = await Promise.all([confirmedTask, pageTask])
     if (ctl.signal.aborted) return
-    if (page && result) {
-      if (originCache.size >= 40) originCache.delete(originCache.keys().next().value!)
-      originCache.set(page, result)
-    }
-    if (result) {
-      evidence.value = result; updateNames(mergePhotoEvidence(photo, result))
-      diagnostic('來源文字', '已讀取原頁文字', { host: requestHost(page) })
-    }
     if (!profile.value && tag === undefined && candidateName.value) {
       const name = candidateName.value.normalize('NFKC').toLocaleLowerCase()
       const matches = (await findPeople(candidateName.value).catch(() => [])).filter(person =>

@@ -35,7 +35,7 @@ let seq = 0
 let readyP: Promise<void> | null = null
 let cancelLoad: (() => void) | undefined
 let generation = 0
-const waiting = new Map<number, { ok: (r: any) => void; fail: (e: Error) => void }>()
+const waiting = new Map<number, { ok: (r: any) => void; fail: (e: Error) => void; partial: (value: string) => void }>()
 function getWorker() {
   if (worker) return worker
   worker = new Worker(new URL('./caption.worker.ts', import.meta.url), { type: 'module' })
@@ -54,6 +54,7 @@ function getWorker() {
     const m = e.data
     if (m.type === 'fallback') { capState.device = 'wasm'; capState.progress = {} }
     else if (m.type === 'progress') { if (m.file && m.total) capState.progress[m.file] = { loaded: m.loaded, total: m.total } }
+    else if (m.type === 'partial') waiting.get(m.id)?.partial(m.text)
     else if (m.type === 'result') { waiting.get(m.id)?.ok(m); waiting.delete(m.id) }
     else if (m.type === 'error' && m.id !== undefined && waiting.has(m.id)) { waiting.get(m.id)!.fail(new Error(m.message)); waiting.delete(m.id) }
   }
@@ -138,7 +139,7 @@ function putCaption(p: any, v: { text: string; ms: number }) {
 }
 
 /** 描述一張照片；signal 中止時立即停止生成（翻頁時使用）。圖片由瀏覽器直接向原站讀取，不經代理。 */
-export async function describe(p: any, source: ImageInput | string, signal: AbortSignal): Promise<{ text: string; ms: number }> {
+export async function describe(p: any, source: ImageInput | string, signal: AbortSignal, onPartial?: (text: string) => void): Promise<{ text: string; ms: number }> {
   const hit = getCaption(p); if (hit) return hit
   const input = typeof source === 'string' ? await resolveImageInput(p || {}, source, signal) : source
   if (!input) throw new Error('目前沒有可供本機理解的圖片')
@@ -161,13 +162,16 @@ export async function describe(p: any, source: ImageInput | string, signal: Abor
         w.postMessage({ type: 'interrupt', id })
         fail(new Error('已取消'))
       }
+      let received = false
       const timer = setTimeout(() => {
         clear()
-        unloadVision()
-        fail(new Error('圖片理解超時，已沿用輕量分析'))
-      }, 75_000)
+        if (received) w.postMessage({ type: 'interrupt', id })
+        else unloadVision()
+        fail(new Error(received ? '圖片理解逾時，已保留目前的描述' : '圖片理解超時，已沿用輕量分析'))
+      }, selection === 'smolvlm2-500m' ? 95_000 : 75_000)
       signal.addEventListener('abort', onAbort, { once: true })
-      waiting.set(id, { ok: (r) => { clear(); ok(r) }, fail: (e) => { clear(); fail(e) } })
+      waiting.set(id, { ok: (r) => { clear(); ok(r) }, fail: (e) => { clear(); fail(e) },
+        partial: (value) => { received = true; onPartial?.(value) } })
       w.postMessage({ type: 'describe', id, blob: input.blob })
     })
   })

@@ -15,7 +15,7 @@ let activeModel = ''
 let inference = Promise.resolve()
 const cancelled = new Set<number>()
 
-const IMAGE_PROMPT = 'Describe the visible clothing and setting in one short sentence. Only describe what is visible.'
+const IMAGE_PROMPT = 'List the visible clothing and setting in under twelve words. Start with the clothing, no introduction.'
 const post = (m: any) => (self as any).postMessage(m)
 
 async function getLib() {
@@ -105,7 +105,17 @@ self.onmessage = async (e: MessageEvent) => {
         stopper = new L.InterruptableStoppingCriteria()
         const t0 = performance.now()
         stage = '圖片推論'
-        const out = await model.generate({ ...inputs, max_new_tokens: smol ? 32 : 220, do_sample: false, repetition_penalty: 1.05, stopping_criteria: stopper })
+        let partial = ''
+        const streamer = smol && L.TextStreamer ? new L.TextStreamer(processor.tokenizer, {
+          skip_prompt: true, skip_special_tokens: true,
+          callback_function: (piece: string) => {
+            if (cancelled.has(id)) return
+            partial += piece
+            if (partial.trim().length >= 14) post({ type: 'partial', id, text: partial.trim() })
+          },
+        }) : undefined
+        const out = await model.generate({ ...inputs, max_new_tokens: smol ? 22 : 220, do_sample: false,
+          repetition_penalty: 1.05, stopping_criteria: stopper, ...(streamer ? { streamer } : {}) })
         const interrupted = stopper.interrupted
         stopper = null
         const gen = out.slice(null, [inputs.input_ids.dims.at(-1), null])
