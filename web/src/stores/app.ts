@@ -57,6 +57,10 @@ export const useApp = defineStore('app', {
     async toggleFav(type: 'album' | 'person' | 'source' | 'photobook', id: number, on: boolean) {
       if (on) await post('/favorites', { type, id })
       else await del(`/favorites/${type}/${id}`)
+      if (on && !this.privateMode && this.settings.personalization !== false) {
+        void import('../global-search/engine').then(({ recordSearchPreference })=>
+          recordSearchPreference(type==='person'?'person':'favorite',type+':'+id,String(id))).catch(()=>undefined)
+      }
       this.toast(on ? '已加入收藏' : '已取消收藏')
       return on
     },

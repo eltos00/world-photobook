@@ -27,7 +27,7 @@ const route=useRoute(), router=useRouter()
 let initial=true
 function routeKey(owner:string) { return 'wp-v8-route:'+owner }
 watch(()=>route.fullPath,path=>{
-  if (initial || !searchState.owner || !authState.isOwner || path.includes('access_token') || path.includes('code=')) return
+  if (sessionStorage.getItem('wp-private')==='1' || initial || !searchState.owner || !authState.isOwner || path.includes('access_token') || path.includes('code=')) return
   try { localStorage.setItem(routeKey(searchState.owner),path) } catch { /* 裝置儲存不可用 */ }
 })
 watch(()=>authState.isOwner,async(owner)=> {

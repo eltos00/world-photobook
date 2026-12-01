@@ -81,10 +81,10 @@
           </button>
           <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold">{{ item.title || item.host }}</a>
           <span class="muted small">{{ broken.has(item.key) ? '來源縮圖無法載入' : sourceNames[item.source] }} · {{ item.license || '來源頁授權待核對' }}<template v-if="item.author"> · {{ item.author }}</template></span>
-          <div class="row opts"><button class="chip" @click="changePhoto(item,'favorite')">{{ item.favorite ? '取消收藏' : '收藏' }}</button>
+          <div class="row opts"><button v-if="canKeepPhoto(item)" class="chip" @click="changePhoto(item,'favorite')">{{ item.favorite ? '取消收藏' : '收藏' }}</button>
             <button class="chip" @click="changePhoto(item,'dislike')">不感興趣</button>
             <button class="chip" @click="similar(item)">相近主題</button>
-            <button v-if="history && !searchState.running" class="chip" @click="removeItem(item.key)">刪除</button></div>
+            <button v-if="history && !searchState.running && !item.favorite" class="chip" @click="removeItem(item.key)">刪除</button></div>
         </article>
       </div>
       <button v-if="limit<shown.length" class="btn" @click="limit+=60">顯示更多</button>

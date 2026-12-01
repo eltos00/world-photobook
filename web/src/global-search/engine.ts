@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { sb, SUPABASE_KEY, SUPABASE_URL } from '../sb'
 import { createRound,recoveredRound,schedule,type Round } from './scheduler'
-import { defaultPreference,defaultSettings,learn,sources,type Settings,type Task } from './plan'
+import { defaultPreference,defaultSettings,learn,sources,type Settings,type Task,type preferenceWeights } from './plan'
 import { canKeepPhoto,type Photo } from './results'
 import { readSearchMemory,writeSearchMemory,syncSearchMemory } from './memory'
 
@@ -160,7 +160,7 @@ export function selectRound(id:string) {
 export function savePreferences() { return memory({preference:searchState.pref,settings:settingsRecord()}) }
 export function changePhoto(photo:Photo,action:'view'|'favorite'|'dislike') {
   const target=searchState.photos[photo.key]
-  if (!target) return
+  if (!target || (action==='view' && sessionStorage.getItem('wp-private')==='1')) return
   if (action==='favorite') {
     target.favorite=!target.favorite
     if (!target.favorite) { if (canKeepPhoto(target)) void memory({['photo:'+target.key]:target}); return }
@@ -182,7 +182,7 @@ export async function deleteRounds(ids:string[]) {
     ...Object.fromEntries(removed.filter(canKeepPhoto).map(p=>['photo:'+p.key,null])), settings:settingsRecord() })
 }
 export async function deletePhoto(key:string) {
-  if (searchState.running) return
+  if (searchState.running || searchState.photos[key]?.favorite) return
   delete searchState.photos[key]
   const records:Record<string,unknown>={['photo:'+key]:null}
   for (const round of Object.values(searchState.rounds)) if (round.keys.includes(key)) {
@@ -190,4 +190,10 @@ export async function deletePhoto(key:string) {
     records[keyFor(round.id)]=savedRound(round)
   }
   await memory(records)
+}
+
+export function recordSearchPreference(action:keyof typeof preferenceWeights,key:string,entry:string) {
+  if (!searchState.owner || !searchState.ready || sessionStorage.getItem('wp-private')==='1') return
+  learn(searchState.pref,action,key,entry)
+  void memory({preference:searchState.pref})
 }
