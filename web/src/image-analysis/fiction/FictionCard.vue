@@ -15,7 +15,7 @@
         <button class="chip" @click="editing = !editing">{{ editing ? '完成' : '編輯與鎖定' }}</button>
       </div>
       <template v-if="editing">
-        <button v-if="albumPhotos.length > 1" class="chip" :disabled="saving || !ready" @click="shareAlbum">與此寫真集共用角色</button>
+        <button v-if="!previewOnly && albumPhotos.length > 1" class="chip" :disabled="saving || !ready" @click="shareAlbum">與此寫真集共用角色</button>
         <div class="actions">
           <label>姓名語系
             <select v-model="language" class="input">
@@ -50,7 +50,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { sb } from '../../sb'
-import { photoTagRows } from '../people-store'
+import { missingPersonaMigration, photoTagRows } from '../people-store'
 import { nameLanguages, type NameLanguage } from './names'
 import { bodyTypes, fictionalCup } from './templates'
 import { fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, type FictionField, type FictionProfile } from './profile'
@@ -60,6 +60,8 @@ const character = ref<FictionProfile>()
 const original = ref<FictionProfile>()
 const status = ref('')
 const ready = ref(false)
+const previewOnly = ref(false)
+const previewMessage = '角色試用模式。完成資料庫更新後可跨裝置保存。'
 const saving = ref(false)
 const editing = ref(false)
 const language = ref<NameLanguage | ''>('')
@@ -71,6 +73,7 @@ watch(() => props.photoKey, async (key) => {
   saving.value = false
   editing.value = false
   ready.value = false
+  previewOnly.value = false
   if (!key) { character.value = undefined; status.value = '目前照片沒有可保存的來源識別'; return }
   original.value = fictionalProfile(photoSeed(key), props.initialLanguage)
   character.value = original.value
@@ -79,6 +82,12 @@ watch(() => props.photoKey, async (key) => {
   status.value = '正在讀取角色設定'
   const { data, error } = await sb.from('wp_fictional_profiles').select('settings').eq('photo_key', key).maybeSingle()
   if (current !== generation) return
+  if (missingPersonaMigration(error)) {
+    ready.value = true
+    previewOnly.value = true
+    status.value = previewMessage
+    return
+  }
   if (error) { status.value = '角色設定暫無法同步'; return }
   if (isFictionProfile(data?.settings)) {
     character.value = data.settings
@@ -92,6 +101,11 @@ watch(() => props.photoKey, async (key) => {
 async function save(next: FictionProfile, related: unknown[] = []) {
   if (!ready.value || saving.value) return
   if (!isFictionProfile(next)) { status.value = '請檢查角色設定，年齡須成年，上胸圍須高於下胸圍'; return }
+  if (previewOnly.value) {
+    character.value = next
+    status.value = previewMessage
+    return
+  }
   const current = generation
   saving.value = true
   const { error } = await sb.rpc('wp_save_fictional_profile', {

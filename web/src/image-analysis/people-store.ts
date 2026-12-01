@@ -27,6 +27,9 @@ function data<T>(result: { data: T; error: { message: string } | null }) {
   if (result.error) throw new Error(result.error.message)
   return result.data
 }
+export function missingPersonaMigration(error: { code?: string } | null) {
+  return error?.code === 'PGRST202' || error?.code === 'PGRST205' || error?.code === '42P01'
+}
 export async function findPeople(value: string): Promise<Person[]> {
   const q = value.trim().replace(/[%_,()\\]/g, ' ').trim().slice(0, 80)
   if (!q) return []
@@ -49,8 +52,26 @@ export async function tagPhotos(photos: any[], personId: number | null,
   const rows = photoTagRows(photos)
   if (!rows.length) throw new Error('照片沒有可保存的來源識別')
   const scope = options.rememberAlbum && photos.every(p => albumScope(p) === albumScope(photos[0])) ? albumScope(photos[0]) : ''
-  return data(await sb.rpc('wp_record_person_tags', { rows, pid: personId, new_name: options.newName || null,
-    scope_key: scope || null, former_name: options.formerName || '', sync_fiction: options.syncFiction === true })) as { personId: number | null; count: number }
+  const result = await sb.rpc('wp_record_person_tags', { rows, pid: personId, new_name: options.newName || null,
+    scope_key: scope || null, former_name: options.formerName || '', sync_fiction: options.syncFiction === true })
+  if (!missingPersonaMigration(result.error)) {
+    const saved = data(result) as { personId: number | null; count: number }
+    return { ...saved, historyAvailable: true }
+  }
+  let id = personId
+  if (options.newName) {
+    const name = options.newName.trim().slice(0, 80)
+    if (!name || id !== null) throw new Error('請選擇既有人物或建立新人物')
+    const person = data(await sb.from('wp_people').insert({
+      name_original: name, search_text: name.toLocaleLowerCase(), discovered_by: 'manual', needs_review: true,
+    }).select('id').single())
+    if (!person) throw new Error('無法建立人物')
+    id = person.id
+  }
+  data(await sb.from('wp_photo_person_tags').upsert(rows.map(row => ({
+    ...row, person_id: id, updated_at: new Date().toISOString(),
+  }))))
+  return { personId: id, count: rows.length, historyAvailable: false }
 }
 export async function taggedPerson(photo: any) {
   const key = taggedKey(photo)
@@ -60,8 +81,9 @@ export async function taggedPerson(photo: any) {
   if (photo.person_confirmed && Number(photo.person_id) > 0) return Number(photo.person_id)
   const scope = albumScope(photo)
   if (!scope) return undefined
-  const learned = data(await sb.from('wp_person_source_associations').select('person_id').eq('scope_key', scope).maybeSingle())
-  return learned?.person_id as number | undefined
+  const learned = await sb.from('wp_person_source_associations').select('person_id').eq('scope_key', scope).maybeSingle()
+  if (missingPersonaMigration(learned.error)) return undefined
+  return data(learned)?.person_id as number | undefined
 }
 export async function readProfile(id: number, fresh = false): Promise<Profile> {
   const hit = profiles.get(id)
@@ -85,8 +107,16 @@ export async function refreshProfile(id: number, refresh = false) {
   return readProfile(id, true)
 }
 export async function saveCorrection(id: number, field: string, value: string) {
-  const count = data(await sb.rpc('wp_patch_person_correction', { pid: id, field, value })) as number
-  return { profile: await readProfile(id, true), count }
+  const result = await sb.rpc('wp_patch_person_correction', { pid: id, field, value })
+  if (!missingPersonaMigration(result.error)) {
+    const count = data(result) as number
+    return { profile: await readProfile(id, true), count }
+  }
+  if (field === 'aliases' || field === 'locked') throw new Error('此功能需完成資料庫更新')
+  const before = await readProfile(id, true)
+  const fields = { ...before.overrides, [field]: value }
+  data(await sb.rpc('wp_save_person_override', { pid: id, values: fields }))
+  return { profile: await readProfile(id, true), count: null }
 }
 export async function correctionHistory() {
   return data(await sb.from('wp_person_correction_history').select('id,kind,person_id,occurred_at,undone_at')

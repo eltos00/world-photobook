@@ -16,7 +16,7 @@
     <div v-for="person in matches" :key="person.id" class="actions">
       <span>{{ personName(person) }} <small>#{{ person.id }} {{ person.birth_date || '' }}</small></span>
       <button class="chip" :disabled="busy" @click="apply(person.id)">標記此人物</button>
-      <button v-if="profile && profile.person.id !== person.id" class="chip" :disabled="busy" @click="merge(person)">合併人物</button>
+      <button v-if="related && profile && profile.person.id !== person.id" class="chip" :disabled="busy" @click="merge(person)">合併人物</button>
     </div>
     <label v-if="profile"><input v-model="onlyPhoto" type="checkbox" /> 只更改目前照片的人物關聯</label>
     <label v-if="!profile && (related?.fiction || 0) > 1"><input v-model="syncFiction" type="checkbox" />
@@ -25,7 +25,7 @@
     <label v-if="albumPhotos.length > 1"><input v-model="batch" type="checkbox" />
       此寫真集的 {{ albumPhotos.length }} 張照片明確屬於同一人，批次標記
     </label>
-    <details @toggle="loadHistory">
+    <details v-if="related" @toggle="loadHistory">
       <summary>修正紀錄與復原</summary>
       <div v-for="record in history" :key="record.id" class="actions">
         <span>{{ record.kind === 'merge' ? '人物合併' : record.kind === 'tags' ? '人物關聯' : '人物欄位' }} {{ new Date(record.occurred_at).toLocaleString() }}</span>
@@ -34,7 +34,7 @@
     </details>
     <fieldset>
       <legend>手動修正</legend>
-      <label v-for="field in correctionRows.filter(row => !minor || ['name', 'age', 'birth', 'clothing'].includes(row.key))" :key="field.key">{{ field.label }}
+      <label v-for="field in correctionRows.filter(row => (related || row.key !== 'aliases') && (!minor || ['age', 'birth', 'clothing'].includes(row.key)))" :key="field.key">{{ field.label }}
         <input :value="fields[field.key] || ''" class="input small" :placeholder="displayed[field.key] || ''"
           maxlength="80" @change="correct(field.key, $event)" />
       </label>
@@ -42,8 +42,8 @@
     <div v-if="profile" class="actions">
       <button class="btn small" :disabled="busy || profile.overrides.locked === '1'" @click="refresh">重新搜尋公開資料</button>
       <button class="btn small" :disabled="busy" @click="apply(null)">解除此照片標記</button>
-      <button class="btn small" :disabled="busy" @click="toggleLock">{{ profile.overrides.locked === '1' ? '解除資料鎖定' : '鎖定人物資料' }}</button>
-      <button v-if="albumScope(photo)" class="btn small" :disabled="busy" @click="forgetScope">移除寫真集學習關聯</button>
+      <button v-if="related" class="btn small" :disabled="busy" @click="toggleLock">{{ profile.overrides.locked === '1' ? '解除資料鎖定' : '鎖定人物資料' }}</button>
+      <button v-if="related && albumScope(photo)" class="btn small" :disabled="busy" @click="forgetScope">移除寫真集學習關聯</button>
     </div>
     <p v-if="status" role="status" class="muted tiny">{{ status }}</p>
   </section>
@@ -107,7 +107,7 @@ async function writeTag(id: number | null, newName?: string) {
     { newName, rememberAlbum: many, formerName: props.suggested, syncFiction: !props.profile && syncFiction.value })
   batch.value = false
   emit('changed')
-  status.value = `已記住此次修正，更新 ${result.count} 張照片`
+  status.value = result.historyAvailable ? `已記住此次修正，更新 ${result.count} 張照片` : `已更新 ${result.count} 張照片`
 }
 function apply(id: number | null) { return action(() => writeTag(id)) }
 function create() { return action(() => writeTag(null, query.value)) }
@@ -118,7 +118,7 @@ function rename() {
     emit('saving', request.then(result => result.profile))
     const result = await request
     emit('changed')
-    status.value = `已記住姓名修正，同步更新 ${result.count} 張已確認照片`
+    status.value = result.count === null ? '姓名已儲存並套用至已確認照片' : `已記住姓名修正，同步更新 ${result.count} 張已確認照片`
   })
 }
 async function loadHistory(event: Event) {
