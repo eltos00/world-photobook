@@ -5,7 +5,7 @@ import { sourceUrl } from './sizes'
 
 export type Person = { id: number; name_zh: string; name_original: string; name_en: string; aliases: string[]; birth_date: string;
   measurements: Record<string, any>; intro_url?: string; profile_fetched_at?: string; merged_into?: number; age_status?: string }
-export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string, string | number> }
+export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; note?: string; fields: Record<string, string | number> }
 export type Profile = { person: Person; overrides: Record<string, string>; observations: Observation[]; expires: string }
 const profiles = new Map<number, { profile: Profile; at: number }>()
 let sessionOwner: string | undefined

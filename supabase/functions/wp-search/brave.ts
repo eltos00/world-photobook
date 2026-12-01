@@ -172,7 +172,10 @@ export function parseResults(raw: any[], d: any, theme: string, query: string) {
     const thumb = String(x.thumbnail?.src || "");
     if (!page || !thumb) continue;
     const title = String(x.title || "");
-    const text = `${title} ${page} ${img}`;
+    const description = typeof x.description === "string" ? x.description.replace(/<[^>]+>/g, "").slice(0, 500) : "";
+    const alt = x.properties?.alt || x.alt;
+    const alt_text = typeof alt === "string" ? alt.replace(/<[^>]+>/g, "").slice(0, 300) : "";
+    const text = `${title} ${description} ${alt_text} ${page} ${img}`;
     if (NSFW.test(text)) { nsfw++; continue; }
     if (MINOR.test(text)) { minor++; continue; }
     let host = ""; try { host = new URL(page).hostname.replace(/^www\./, ""); } catch { /* 略過 */ }
@@ -183,7 +186,7 @@ export function parseResults(raw: any[], d: any, theme: string, query: string) {
     const edge = fromProps ? Math.max(w || 0, h || 0) : 0;
     const score = (themes.length ? 30 : 0) + (theme && themes.includes(theme === "swimwear" ? "swimsuit" : theme) ? 15 : 0) + Math.min(edge, 4000) / 4000 * 30 + (RELIABLE.test(host) ? 10 : 0) + (SOCIAL.test(host) ? 3 : 0);
     out.push({
-      id: "b:" + (img || page), engine: "brave_images", title, page_url: page, source: String(x.source || host), host,
+      id: "b:" + (img || page), engine: "brave_images", title, description, alt_text, page_url: page, source: String(x.source || host), host,
       thumb_url: thumb, image_url: img, width: fromProps ? w : null, height: fromProps ? h : null, size_known: fromProps,
       // Brave 的來源圖片網址是網頁上的圖片，不一定是攝影者原始檔，只在原站觀看；站內只顯示 Brave 提供的縮圖
       display: false, grade: "C", source_kind: SOCIAL.test(host) ? "social" : "web", themes, score: Math.round(score * 10) / 10, query,

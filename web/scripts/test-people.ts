@@ -6,6 +6,7 @@ import { setUser } from '../src/persona'
 import { browsePersona } from '../src/image-analysis/browse-persona'
 import { enrichAlbumPhotos } from '../src/image-analysis/album-photo-metadata'
 import { sourceUrl } from '../src/image-analysis/sizes'
+import { buildStylePrompt, cleanImageDescription } from '../src/image-analysis/style-prompt'
 import { captionClothing } from '../src/image-analysis/visual-language'
 import type { Profile } from '../src/image-analysis/people-store'
 
@@ -20,6 +21,11 @@ assert.deepEqual(namesFromPhoto({ title: 'Hannah Quinlivan Chanel Fashion Show F
 assert.equal(mergePhotoEvidence({ article_title: '原始標題' }, { article_title: '' }).article_title, '原始標題')
 assert.equal(captionClothing('A person wearing a blue shirt and black pants, standing by a wall.'), 'a blue shirt and black pants')
 assert.equal(captionClothing('Black jacket and white shirt; gray background.'), 'Black jacket and white shirt')
+assert.ok(namesFromPhoto({ title: '台灣啦啦隊女孩「小晴」登上寫真封面' }).candidates.includes('小晴'))
+const style = cleanImageDescription('Black short hair, black short hair, soft window light, green plants, 22 years old')
+assert.equal(style, 'Black short hair, soft window light, green plants')
+assert.equal(buildStylePrompt(style, {}, null), 'portrait photography, soft window light, green foliage in the background, dark hairstyle')
+assert.equal(buildStylePrompt('Unconfirmed outfit', {}, null), '')
 assert.equal(checkedCandidate('John Smith', evidenceText({ title: 'Editorial, Photography by John Smith' })), '')
 assert.equal(checkedCandidate('Invented Name', evidenceText({ title: 'Jane Doe | profile' })), '')
 assert.equal(ageFromBirth('2000-12-02', new Date('2026-12-01T00:00:00Z')), 25)
@@ -37,6 +43,14 @@ const fields = profileFacts(profile, true)
 assert.equal(fields.height.field.value, '168 cm')
 assert.equal(fields.bust.field.value, '84 cm')
 assert.equal(fields.bust.history.length, 2)
+const historical = profileFacts({ ...profile, overrides: {}, observations: [], person: { ...profile.person,
+  measurements: { reference_observations: [{ url: 'https://example.invalid/2015', checkedAt: '2026-12-02',
+    updated: '2015', official: false, fields: { height: 164, waist: 58.4, hip: 87.6 } }] } } }, true)
+assert.equal(historical.height.field.value, '164 cm')
+assert.equal(historical.waist.field.value, '58.4 cm')
+assert.equal(historical.hip.field.value, '87.6 cm')
+assert.equal(historical.bust, undefined)
+assert.equal(historical.cup, undefined)
 
 const store = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', { value: {

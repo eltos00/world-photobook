@@ -40,6 +40,10 @@ export function namesFromPhoto(photo: PhotoEvidence) {
     if (candidate && /^(?:[A-Z][\p{L}’'-]+ ){1,3}[A-Z][\p{L}’'-]+$/u.test(candidate) &&
         !/\b(?:cover|fashion|studio|vogue|editorial|collection|portrait|photoshoot|featuring)\b/i.test(candidate)) leading.push(candidate)
   }
+  for (const line of lines) {
+    const quoted = line.match(/(?:啦啦隊(?:成員|女孩|女神)?|寫真女星|模特兒)\s*[「『]([\p{L}・·]{2,10})[」』]/u)?.[1]
+    if (quoted && !personRole.test(quoted) && !/台灣|臺灣|日本|韓國|寫真|女神|美照|女孩|隊員|球隊/u.test(quoted)) leading.push(quoted)
+  }
   const structured = Array.isArray(photo.subject_names) ? photo.subject_names.map(text).filter(Boolean) : []
   const firm = [...new Set([...structured, ...named])]
   return { name: firm.length === 1 ? firm[0] : '', candidates: [...new Set([...firm, ...leading])].slice(0, 8) }

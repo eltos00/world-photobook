@@ -31,7 +31,13 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
     for (const key of ['height', 'bust', 'waist', 'hip']) dbFields[key] = stored[key + '_cm']
   }
   const dbSource: Observation = { url: dbUrl, checkedAt: p.profile_fetched_at || '', official: false, fields: dbFields }
-  const entries = [dbSource, ...profile.observations].filter(entry => sourceUrl(entry.url))
+  const references: Observation[] = Array.isArray(stored.reference_observations) ? stored.reference_observations.filter((entry: unknown): entry is Observation => {
+    if (!entry || typeof entry !== 'object') return false
+    const source = entry as Observation
+    return typeof source.url === 'string' && !!sourceUrl(source.url) &&
+      !!source.fields && typeof source.fields === 'object' && typeof source.checkedAt === 'string'
+  }) : []
+  const entries = [dbSource, ...references, ...profile.observations].filter(entry => sourceUrl(entry.url))
   for (const key of profileKeys) {
     const history = entries.filter(entry => fieldValue(key, entry.fields[key])).sort((a, b) =>
       Number(b.official) - Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
@@ -41,7 +47,7 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
     if (!raw) continue
     const value = key === 'birth' ? ageFromBirth(raw) + ' 歲' : key === 'cup' ? raw : raw + ' cm'
     output[key === 'birth' ? 'age' : key] = { field: { value, src: explicit ? 'user' : source?.official ? 'official' : 'page',
-      note: explicit ? '使用者修正' : '公開參考資料' }, history }
+      note: explicit ? '使用者修正' : source?.official ? '公開參考資料' : source?.note || '網路參考資料' }, history }
   }
   const manualAge = fieldValue('age', profile.overrides.age)
   if (manualAge) {

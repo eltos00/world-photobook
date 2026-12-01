@@ -67,6 +67,14 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
         if (value >= 40 && value <= 220) fields[key] ??= value
       }
     }
+    // 只有明示英吋的舊式三圍才換算。帶杯別的 32B 等是內衣尺碼，不能當上胸圍。
+    const imperial = text.match(/(?:三圍|三围|スリーサイズ|measurements?)\s*[:：]?\s*(\d{2}(?:\.\d+)?)([A-Z]{1,3})?\s*[、,・/-]\s*(\d{2}(?:\.\d+)?)\s*[、,・/-]\s*(\d{2}(?:\.\d+)?)\s*[（(]?\s*(?:英吋|英寸|インチ|in(?:ches)?\b)/iu)
+    if (imperial) {
+      for (const [key, raw] of [['bust', imperial[2] ? '' : imperial[1]], ['waist', imperial[3]], ['hip', imperial[4]]]) {
+        const value = Number(raw) * 2.54
+        if (value >= 40 && value <= 220) fields[key] = Math.round(value * 10) / 10
+      }
+    }
     const updated = /^\d{4}-\d{2}-\d{2}$/.test(hit.age || '') ? hit.age : undefined
     return [{ url: hit.url, official, checkedAt, updated, fields }]
   })
