@@ -1,4 +1,5 @@
 import { diagnostic } from './image-analysis/diagnostics'
+import { enrichAlbumPhotos } from './image-analysis/album-photo-metadata'
 // 雲端版 API：把網頁原本的 /api/* 呼叫轉成 Supabase 資料庫函式、資料表與雲端引擎呼叫
 import { reactive } from 'vue'
 import { sb } from './sb'
@@ -126,7 +127,7 @@ const on = (method: string, pattern: string, h: Handler) => routes.push([method,
 
 // ---------- 一般
 on('GET', '/meta', async () => meta(await rpc('wp_meta_counts')))
-on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.1', cloud: true }))
+on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.2', cloud: true }))
 on('PUT', '/settings', async (_m, _q, b) => {
   const rows = Object.entries(b).filter(([k]) => k in SETTING_DEFAULTS || ['discovery', 'ai'].includes(k)).map(([key, value]) => ({ key, value }))
   if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ sched_hours: Number(b.default_interval) || 12, interval_hours: 0, next_run_at: null }).neq('adapter', 'manual'))
@@ -198,6 +199,19 @@ on('GET', '/albums/:id/photos', async (m) => {
   if (!a.display_allowed) return { display_allowed: false, photos: [], url: a.url, message: '此相簿沒有站內展示授權，請前往原始網站瀏覽。' }
   let photos = unwrap(await sb.from('wp_album_photos').select('*').eq('album_id', a.id).order('idx')) as any[]
   if (!photos.length || (photos.length < Math.min(a.photo_count || 0, 300) && photos.length < 50)) photos = (await engine('album_photos', { album_id: a.id })).photos
+  if (photos.length) {
+    try {
+      const rowSet = await sb.from('wp_photos').select('image_url,title,description,person_id,person_confirmed,identity_basis').eq('album_id', a.id)
+      if (rowSet.error) throw rowSet.error
+      const index = rowSet.data || []
+      const ids = [...new Set(index.flatMap(row => row.person_confirmed && row.person_id && /category/i.test(row.identity_basis || '') ? [row.person_id] : []))]
+      const people = ids.length ? await sb.from('wp_people').select('id,name_zh,name_original,name_en,aliases').in('id', ids) : null
+      if (people?.error) diagnostic('公開資料', '相簿人物別名暫不可用', { http: people.status || undefined })
+      photos = enrichAlbumPhotos(photos, index, people?.data || [])
+    } catch {
+      diagnostic('公開資料', '相簿照片索引暫不可用')
+    }
+  }
   return { display_allowed: true, photos, license: a.license, license_url: a.license_url }
 })
 on('POST', '/albums/:id/history', async (m, _q, b) => isPrivate() ? { saved: false, private: true } : rpc('wp_save_history', { aid: Number(m[1]), idx: Number(b.index || 0), is_open: !!b.open }))
