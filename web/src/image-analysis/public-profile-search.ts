@@ -97,3 +97,12 @@ export function findSourcePersonCandidates(raw: string): Promise<string[]> {
   sourceRequests.set(page.href, request)
   return request
 }
+export function publicQueryUrl(query?: string, provider?: string) {
+  if (!query?.trim()) return ''
+  const endpoint = provider === 'brave' ? 'https://search.brave.com/search' :
+    provider === 'serper' || provider === 'serpapi' || provider === 'google' ? 'https://www.google.com/search' : ''
+  if (!endpoint) return ''
+  const url = new URL(endpoint)
+  url.searchParams.set('q', query)
+  return url.href
+}

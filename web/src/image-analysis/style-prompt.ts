@@ -1,5 +1,6 @@
 import type { Vision } from '../persona'
 import type { VisualKey } from './visual-language'
+import { captionClothing } from './visual-language'
 
 export function cleanImageDescription(value: string) {
   const deduplicated = value.trim().replace(/\b((?:[a-z]+\s+){1,4}[a-z]+)(?:\s*[,;/]?\s+\1\b)+/gi, '$1')
@@ -26,12 +27,31 @@ const styleTerms: [RegExp, string][] = [
   [/\b(?:lavender|lilac)\b|淡紫/iu, 'lavender color accent'],
   [/\b(?:blue shirt|blue top|藍色上衣)\b/iu, 'blue top'],
   [/\b(?:knit|knitted|knitwear)\b|針織/iu, 'knit texture'],
-  [/\b(?:smile|smiling)\b|微笑/iu, 'relaxed smile'],
-  [/\bblack and white\b|黑白/iu, 'black-and-white photography'],
+  [/\b(?:stage lighting|spotlight|stage backdrop)\b|舞台燈/iu, 'stage lighting'],
+  [/\bplain white background\b/i, 'plain white background'],
+  [/\beven and bright lighting\b|\blighting (?:appears to be|is) even and bright\b/i, 'even, bright lighting'],
+  [/\bsoft side lighting\b/i, 'soft side lighting'],
+  [/\bpurple stage light(?:ing|s)?\b/i, 'purple stage lighting'],
+  [/\bsheer overlay at the neckline\b/i, 'sheer neckline overlay'],
+  [/\blighting (?:appears to be|is) focused on (?:her|his|their|the) face\b/i, 'face-focused lighting'],
 ]
-export function buildStylePrompt(description: string, fields: Partial<Record<VisualKey, string>>, vision: Vision | null) {
-  const text = [description, fields.scene, fields.genre, fields.hairStyle, fields.clothing, fields.fashion].filter(Boolean).join(' ')
+export function buildStylePrompt(description: string, fields: Partial<Record<VisualKey, string>>, vision: Vision | null, allowSilhouette = true) {
+  // 舊快取和模型自由文字只擷取能對應明確可見描述的片語。
+  const text = description + ' ' + [fields.scene, fields.genre, fields.lighting].filter(Boolean).join(' ')
+  const hair = [fields.hairColor, fields.hairStyle].filter(Boolean).join(' ') ||
+    description.match(/\b(?:(?:long|short|dark|black|brown|red|auburn|blonde|straight|wavy|curly)\s+){1,4}hair\b/i)?.[0]
+  const legacyClothing = captionClothing(description) || description.match(/\b(?:and|in)\s+(a\s+(?:(?:black|white|red|blue|sleeveless|long|short)\s+){0,3}dress)\b/i)?.[1]
+  const face = fields.face || [...description.matchAll(/\b(?:oval face|round face|arched brows|almond-shaped eyes|(?:defined )?eyeliner|(?:(?:pink|red) )?lipstick|make[ -]?up)\b/gi)]
+    .map(([phrase]) => phrase).join(', ')
+  const details = [face, hair, allowSilhouette && fields.silhouette, fields.clothing || legacyClothing, fields.scene, fields.lighting]
+    .filter((value): value is string => !!value)
   const derived = styleTerms.filter(([pattern]) => pattern.test(text)).map(([, phrase]) => phrase)
+  if (hair) {
+    const dark = derived.indexOf('dark hairstyle')
+    if (dark >= 0) derived.splice(dark, 1)
+  }
+  if (/\b(?:smile|smiling)\b|微笑/iu.test(description) && !fields.face) derived.push('relaxed smile')
+  if (vision?.tone === '低飽和柔和' && /\bblack[- ]and[- ]white\b|黑白/iu.test(text)) derived.push('black-and-white photography')
   if (vision?.ok) {
     const { w, h } = vision.quality
     if (w > 0 && h > 0) derived.push(w < h ? 'vertical composition' : w > h ? 'horizontal composition' : 'square composition')
@@ -40,10 +60,17 @@ export function buildStylePrompt(description: string, fields: Partial<Record<Vis
     else if (vision.shot === '全身') derived.push('full-length framing')
     if (vision.composition?.startsWith('置中')) derived.push('centered subject')
     if (vision.composition?.includes('三分法')) derived.push('rule-of-thirds composition')
-    if (vision.pose === '坐姿') derived.push('seated pose')
-    if (vision.pose === '站姿') derived.push('standing pose')
     if (vision.angle === '仰拍傾向') derived.push('slightly low camera angle')
     if (vision.angle === '俯拍傾向') derived.push('slightly elevated camera angle')
   }
-  return derived.length ? [vision?.people === 0 ? 'photography' : 'portrait photography', ...new Set(derived)].join(', ') : ''
+  const parts = [...new Set([...details, ...derived])]
+  return parts.length ? [vision?.people === 0 ? 'photography' : 'portrait photography', ...parts].join(', ') : ''
+}
+
+export function originalPose(fields: Partial<Record<VisualKey, string>>, vision: Vision | null, description = '') {
+  const described = description.match(/\b(?:standing upright|standing with (?:arms crossed|hands at (?:their|her|his) sides)|seated|sitting|walking|turning (?:her|his|their) head)\b[^.,;]{0,36}/i)?.[0]
+  if (fields.pose || described) return fields.pose || described || ''
+  if (vision?.pose === '坐姿') return 'seated pose'
+  if (vision?.pose === '站姿') return 'standing pose'
+  return ''
 }

@@ -4,18 +4,20 @@ type Hit = { url: string; title: string; desc: string; age?: string }
 type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
 const keyPatterns = {
-  height: /(?:height|身高|身長|신장)\s*[:：]?\s*([^;；｜]{1,32})/iu,
+  height: /(?:\bheight\b|身高|身長|신장|키)\s*[:：]?\s*(?:約|约|為|为|about\b|is\b)?\s*([^;；｜]{1,32})/iu,
   bust: /(?:bust|胸圍|胸围|バスト|가슴둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
   waist: /(?:waist|腰圍|腰围|ウエスト|허리둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
   hip: /(?:hips?|臀圍|臀围|ヒップ|엉덩이둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
-  cup: /(?:日規(?:罩杯)?\s*[:：]?\s*(AA|[A-K])\b|(AA|[A-K])\s*カップ)/iu,
-  birth: /(?:出生日期|生年月日|出生|born|birth date|date of birth|생년월일)\s*[:：]?\s*(.{8,30})/iu,
+  cup: /(?:日規(?:罩杯|尺碼)?\s*[:：]?\s*((?:AA|[A-Z])(?:\s*(?:[6-9]\d|1[0-4]\d))?)\b|(AA|[A-Z])\s*カップ)/iu,
+  birth: /(?:出生日期|出生年月日|生年月日|生日|出生|born|birth\s*date|date of birth|birthday|생년월일|생일)\s*[:：]?\s*(?:on\s+)?(.{8,40})/iu,
 }
 function dateOf(value: string) {
   const date=value.match(/^(\d{4})\s*[-年/.년]\s*(\d{1,2})\s*[-月/.월]\s*(\d{1,2})(?=\D|$)/u)
   const eng=value.match(/^([a-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})(?=\D|$)/i)
-  const m=eng ? 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(eng[1].slice(0,3).toLowerCase())+1 : 0
-  const parts=date?date.slice(1,4):eng&&m?[eng[3],String(m),eng[2]]:[]
+  const reverse=value.match(/^(\d{1,2})\s+([a-z]{3,9})\s+(\d{4})(?=\D|$)/i)
+  const month=eng?.[1] || reverse?.[2]
+  const m=month ? 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(month.slice(0,3).toLowerCase())+1 : 0
+  const parts=date?date.slice(1,4):eng&&m?[eng[3],String(m),eng[2]]:reverse&&m?[reverse[3],String(m),reverse[1]]:[]
   if (parts.length!==3 || +parts[0]<1900) return ''
   const iso=parts.map((part,i)=>i===0?part:part.padStart(2,'0')).join('-')
   const parsed=new Date(iso+'T00:00:00Z')
@@ -23,7 +25,7 @@ function dateOf(value: string) {
 }
 function cm(value: string) {
   const normalized=value.replace(/(\d),(\d)/g,'$1.$2')
-  const feet=normalized.match(/^(\d)\s*(?:['′]|ft|feet)\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:["″]|′′|in|inches))?/i)
+  const feet=normalized.match(/^(\d)\s*(?:['’′]|ft|feet)\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:["”″]|′′|in|inches))?/i)
   if (feet) return (+feet[1]*12+Number(feet[2]||0))*2.54
   const metric=normalized.match(/^(\d{1,3}(?:\.\d+)?)\s*(cm\b|m\b|mm\b|in(?:ches)?\b|["″]|′′|公分|厘米|センチ)/iu)
   if (!metric) return NaN
@@ -51,7 +53,7 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
       const found = text.match(pattern)
       if (!found) continue
       if (key === 'cup') {
-        if (official) fields.cup = (found[1] || found[2]).toUpperCase()
+        fields.cup = (found[1] || found[2]).replace(/\s+/g, '').toUpperCase()
       } else if (key === 'birth') {
         const date=dateOf(found[1])
         if (date) fields.birth=date
@@ -70,11 +72,14 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
     // 只有明示英吋的舊式三圍才換算。帶杯別的 32B 等是內衣尺碼，不能當上胸圍。
     const imperial = text.match(/(?:三圍|三围|スリーサイズ|measurements?)\s*[:：]?\s*(\d{2}(?:\.\d+)?)([A-Z]{1,3})?\s*[、,・/-]\s*(\d{2}(?:\.\d+)?)\s*[、,・/-]\s*(\d{2}(?:\.\d+)?)\s*[（(]?\s*(?:英吋|英寸|インチ|in(?:ches)?\b)/iu)
     if (imperial) {
+      if (imperial[2]) fields.braLabel = (imperial[1] + imperial[2]).toUpperCase()
       for (const [key, raw] of [['bust', imperial[2] ? '' : imperial[1]], ['waist', imperial[3]], ['hip', imperial[4]]]) {
         const value = Number(raw) * 2.54
         if (value >= 40 && value <= 220) fields[key] = Math.round(value * 10) / 10
       }
     }
+    const listed = text.match(/(?:\bbra size\b|內衣尺碼|内衣尺码|胸罩尺碼|胸罩尺码|(?:罩杯|三圍|三围)\s*[:：])\s*[:：]?\s*(\d{2,3}\s*[A-Z]{1,3}|[A-Z]{1,3}\s*\d{2,3}|AA|[A-Z])(?![A-Z0-9])/iu)
+    if (listed) fields.braLabel ??= listed[1].replace(/\s+/g, '').toUpperCase()
     const updated = /^\d{4}-\d{2}-\d{2}$/.test(hit.age || '') ? hit.age : undefined
     return Object.keys(fields).length ? [{ url: hit.url, official, checkedAt, updated, fields }] : []
   })
@@ -145,8 +150,8 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   const quoted = '"' + names[0] + '"'
   const distinctAlias = names.find(name => /[a-z]/i.test(name) && name.toLowerCase() !== names[0].toLowerCase())
   const queries = [
-    quoted + ' (身高 OR 三圍 OR 胸圍 OR 罩杯 OR 身長 OR スリーサイズ)',
-    '"' + (distinctAlias || names[0]) + '" (profile OR agency OR height OR measurements OR プロフィール OR 人物資料)',
+    quoted + ' (身高 OR 身長 OR height OR 三圍 OR 胸圍 OR 罩杯 OR measurements)',
+    '"' + (distinctAlias || names[0]) + '" (出生日期 OR 生日 OR 生年月日 OR birthday OR "date of birth" OR profile OR 프로필)',
   ]
   const [responses, wikidata] = await Promise.all([
     Promise.all(queries.map(q => search({ kind: 'web', prefer: 'brave', exclude, count: 12, maxCalls: 1, q })

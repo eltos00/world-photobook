@@ -6,8 +6,8 @@ import { setUser } from '../src/persona'
 import { browsePersona } from '../src/image-analysis/browse-persona'
 import { enrichAlbumPhotos } from '../src/image-analysis/album-photo-metadata'
 import { sourceUrl } from '../src/image-analysis/sizes'
-import { buildStylePrompt, cleanImageDescription } from '../src/image-analysis/style-prompt'
-import { captionClothing } from '../src/image-analysis/visual-language'
+import { buildStylePrompt, cleanImageDescription, originalPose } from '../src/image-analysis/style-prompt'
+import { captionClothing, readVisualDescription } from '../src/image-analysis/visual-language'
 import type { Profile } from '../src/image-analysis/people-store'
 
 assert.equal(namesFromPhoto({ title: '模特兒林予安（28）棚拍｜攝影：陳小明' }).name, '林予安')
@@ -25,13 +25,24 @@ assert.equal(captionClothing('Black jacket and white shirt; gray background.'), 
 assert.ok(namesFromPhoto({ title: '台灣啦啦隊女孩「小晴」登上寫真封面' }).candidates.includes('小晴'))
 const style = cleanImageDescription('Black short hair, black short hair, soft window light, green plants, 22 years old')
 assert.equal(style, 'Black short hair, soft window light, green plants')
-assert.equal(buildStylePrompt(style, {}, null), 'portrait photography, soft window light, green foliage in the background, dark hairstyle')
+assert.equal(buildStylePrompt(style, {}, null), 'portrait photography, Black short hair, soft window light, green foliage in the background')
 assert.equal(buildStylePrompt('Unconfirmed outfit', {}, null), '')
+const portrait = readVisualDescription('Face: oval face, defined eyeliner | Hair: long auburn hair | Silhouette: visible shoulder outline | Clothing: black stage top | Scene: violet background | Pose: looking left')
+assert.equal(buildStylePrompt('', portrait, null), 'portrait photography, oval face, defined eyeliner, long auburn hair, visible shoulder outline, black stage top, violet background')
+assert.ok(!buildStylePrompt('', portrait, null, false).includes('shoulder'))
+assert.equal(originalPose(portrait, null), 'looking left')
+const stagePortrait = 'The woman is wearing a black top with a sheer overlay at the neckline. She has long hair that falls to her shoulders. Her makeup includes eyeliner and lipstick. The lighting appears to be focused on her face and torso.'
+assert.equal(buildStylePrompt(stagePortrait, {}, null),
+  'portrait photography, makeup, eyeliner, lipstick, long hair, a black top, sheer neckline overlay, face-focused lighting')
+assert.match(buildStylePrompt('A black and white photo of a woman with long hair and a dress', {}, {
+  ok: true, ms: 1, people: 1, tone: '色彩鮮明', quality: { level: '高', w: 320, h: 400, luma: 120, sharp: 50 },
+}), /^portrait photography, long hair, a dress, vertical composition$/)
 assert.equal(checkedCandidate('John Smith', evidenceText({ title: 'Editorial, Photography by John Smith' })), '')
 assert.equal(checkedCandidate('Invented Name', evidenceText({ title: 'Jane Doe | profile' })), '')
 assert.equal(ageFromBirth('2000-12-02', new Date('2026-12-01T00:00:00Z')), 25)
 assert.equal(ageFromBirth('2000-02-31'), null)
 assert.equal(fieldValue('cup', 'K 以上'), 'K 以上')
+assert.equal(fieldValue('cup', 'G75'), 'G75')
 
 const profile: Profile = {
   person: { id: 1, name_zh: '', name_original: '測試', name_en: '', aliases: [], birth_date: '', measurements: {} },
@@ -41,6 +52,14 @@ const profile: Profile = {
   ],
 }
 const fields = profileFacts(profile, true)
+const withSize = { ...profile, observations: [...profile.observations,
+  { url: 'https://example.invalid/label', checkedAt: '2026-12-02', official: false, fields: { braLabel: '32B' } }] }
+assert.equal(profileFacts(withSize, true).cup.field.note, '原刊尺碼')
+assert.equal(profileFacts(withSize, true).cup.field.value, '32B')
+assert.equal(profileFacts(withSize, false).cup, undefined)
+assert.equal(profileFacts({ ...withSize, observations: [...withSize.observations,
+  { url: 'https://example.invalid/jp', checkedAt: '2026-12-02', official: false, fields: { cup: 'G75' } },
+] }, true).cup.field.value, 'G75')
 assert.equal(fields.height.field.value, '168 cm')
 assert.equal(fields.bust.field.value, '84 cm')
 assert.equal(fields.bust.history.length, 2)

@@ -128,7 +128,7 @@ export async function deleteVisionModel() {
 
 // ── 描述結果快取（只存在這支裝置）──
 const CKEY = 'wp-caption-v8.1'
-const itemKey = (p: any) => JSON.stringify([capState.model, photoKey(p), p?.image_url || ''])
+const itemKey = (p: any) => JSON.stringify([capState.model === 'smolvlm2-500m' ? 'smolvlm2-500m:portrait-1' : capState.model, photoKey(p), p?.image_url || ''])
 const load = (): Record<string, { text: string; ms: number; at: number }> => { try { return JSON.parse(localStorage.getItem(CKEY) || '{}') } catch { return {} } }
 export const getCaption = (p: any) => load()[itemKey(p)] || null
 export function forgetCaption(p: any) { const all = load(); delete all[itemKey(p)]; try { localStorage.setItem(CKEY, JSON.stringify(all)) } catch { /* 略過 */ } }
