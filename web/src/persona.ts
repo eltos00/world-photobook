@@ -175,13 +175,12 @@ export function buildPersona(p: any, v: Vision | null, extra: Record<string, Ext
   // 年齡
   F.age = ud.age ? f(ud.age + ' 歲', 'user', uNote) : pg.age ? f(pg.age + ' 歲', ps, '網頁文字明寫（可能是發布當時的年齡）') : none()
   // 身形
-  const fromUser = (k: 'height' | 'bust' | 'waist' | 'hip', unit = ' cm') => num(ud[k]) ? f(ud[k] + unit, 'user', ud.consent ? '本人同意的皮尺實測' : uNote || '你輸入的資料') : null
+  const fromUser = (k: 'height' | 'bust' | 'waist' | 'hip', unit = ' cm') => num(ud[k]) ? f(ud[k] + unit, 'user', uNote || '手動修正') : null
   F.height = fromUser('height') || (pg.height ? f(pg.height + ' cm', ps) : none())
   F.bust = fromUser('bust') || (pg.bust ? f(pg.bust + ' cm', ps) : none('不從照片推測身形尺寸'))
   F.waist = fromUser('waist') || (pg.waist ? f(pg.waist + ' cm', ps) : none('不從照片推測身形尺寸'))
   F.hip = fromUser('hip') || (pg.hip ? f(pg.hip + ' cm', ps) : none('不從照片推測身形尺寸'))
-  const uc = num(ud.bust) && num(ud.under) ? jpCup(num(ud.bust), num(ud.under)) : ''
-  F.cup = ud.cup ? f(ud.cup, 'user', uc && uc !== ud.cup ? `依胸圍／下胸圍換算為 ${uc}` : uNote) : uc ? f(uc, 'user', `依 JIS 規格由胸圍 ${ud.bust}／下胸圍 ${ud.under} cm 換算（皮尺誤差約 ±1 級）`) : pg.cup ? f(pg.cup, ps) : none('需本人提供胸圍與下胸圍')
+  F.cup = ud.cup ? f(ud.cup, 'user', uNote || '手動修正') : pg.cup ? f(pg.cup, ps) : none('沒有公開資料')
   // 本機 AI
   const top = (a?: { label: string; p: number }[]) => (a && a[0] && a[0].p >= 0.15 ? a[0] : null)
   const vc = top(v?.clothing)

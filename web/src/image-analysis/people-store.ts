@@ -26,10 +26,10 @@ export async function findPeople(value: string): Promise<Person[]> {
   if (!q) return []
   return data(await sb.from('wp_people').select(columns).is('merged_into', null).ilike('search_text', `%${q}%`).limit(12)) || []
 }
-export async function createPerson(name: string) {
+export async function createPerson(name: string, by: 'manual' | 'auto_photo' = 'manual') {
   const clean = name.trim().slice(0, 80)
   if (!clean) throw new Error('請填入人物姓名')
-  const person = data(await sb.from('wp_people').insert({ name_original: clean, search_text: clean.toLocaleLowerCase(), discovered_by: 'manual', needs_review: true }).select(columns).single())
+  const person = data(await sb.from('wp_people').insert({ name_original: clean, search_text: clean.toLocaleLowerCase(), discovered_by: by, needs_review: true }).select(columns).single())
   if (!person) throw new Error('無法建立人物')
   return person
 }
@@ -74,4 +74,13 @@ export async function refreshProfile(id: number, refresh = false) {
 export async function saveOverride(id: number, fields: Record<string, string>) {
   data(await sb.rpc('wp_save_person_override', { pid: id, values: fields }))
   return readProfile(id, true)
+}
+
+/** 依姓名找唯一的站內人物（姓名、原名、英文名或別名完全相同，且只有一位） */
+export async function exactPerson(name: string): Promise<Person | null> {
+  const n = name.normalize('NFKC').toLocaleLowerCase().trim()
+  if (n.length < 2) return null
+  const list = (await findPeople(name)).filter((p) => [p.name_zh, p.name_original, p.name_en, ...(p.aliases || [])]
+    .some((alias) => alias?.normalize('NFKC').toLocaleLowerCase().trim() === n))
+  return list.length === 1 ? list[0] : null
 }

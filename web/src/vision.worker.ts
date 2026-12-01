@@ -103,7 +103,9 @@ function readPose(all: L[][], ar: number) {
   const lm = [...all].sort((a, b) => areaOf(b) - areaOf(a))[0]
   const [nose, , , , , , , earL, earR, , , shL, shR, , , , , , , , , , , hipL, hipR, kneeL, kneeR, ankL, ankR] = lm
   const V = 0.5
-  const shot = vis(ankL) > V || vis(ankR) > V ? '全身' : vis(kneeL) > V || vis(kneeR) > V ? '七分身' : vis(hipL) > V || vis(hipR) > V ? '半身' : vis(shL) > V || vis(shR) > V ? '胸上特寫' : '局部'
+  // 部位必須「可見且在畫面內」才算：模型會對畫面外的腳踝給出推測座標，不能據此判定為全身照
+  const inFrame = (l?: L) => !!l && vis(l) > V && l.y >= 0 && l.y <= 0.99 && l.x >= 0 && l.x <= 1
+  const shot = inFrame(ankL) || inFrame(ankR) ? '全身' : inFrame(kneeL) || inFrame(kneeR) ? '七分身' : inFrame(hipL) || inFrame(hipR) ? '半身' : inFrame(shL) || inFrame(shR) ? '胸上特寫' : '局部'
   const sh = mid(shL, shR), hp = mid(hipL, hipR)
   const shoulderW = dist(shL, shR, ar), torso = dist(sh, hp, ar)
   const ratio = torso > 0.01 ? shoulderW / torso : 0
