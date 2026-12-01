@@ -1,21 +1,21 @@
 <template>
   <section class="fiction-card">
-    <header><b>虛構設定</b><span>僅供角色創作</span></header>
+    <header><b>角色設定</b><span>{{ confirmedName ? '已確認人物 · 缺少資料的欄位以虛構補充' : '虛構設定 · 僅供角色創作' }}</span></header>
     <div v-if="character">
-      <strong>{{ character.name }}</strong>
+      <strong>{{ confirmedName || character.name }}</strong>
       <details v-if="stylePrompt" class="size-settings">
         <summary>照片風格提示</summary><p lang="en">{{ stylePrompt }}</p>
       </details>
       <div class="facts">
-        <span>設定年齡<br>{{ character.age }} 歲</span><span>設定身高<br>{{ character.height }} cm</span>
+        <span>年齡<br>{{ sourceAge || character.age }} 歲 <small>{{ sourceAge ? '人物資料' : '虛構' }}</small></span><span>身高<br>{{ displayValue('height') }} <small>{{ knownFields?.height ? '人物資料' : '虛構' }}</small></span>
       </div>
       <div v-if="showSizes" class="size-settings">
-        <p>虛構模板尺寸</p>
+        <p>尺寸設定</p>
         <div class="facts dimensions">
-          <span>上胸圍<br>{{ character.bust }} cm</span><span>腰圍<br>{{ character.waist }} cm</span>
-          <span>臀圍<br>{{ character.hip }} cm</span><span>日規參考尺碼<br>{{ japaneseSize || '—' }}</span>
+          <span>上胸圍<br>{{ displayValue('bust') }} <small>{{ knownFields?.bust ? '人物資料' : '虛構' }}</small></span><span>腰圍<br>{{ displayValue('waist') }} <small>{{ knownFields?.waist ? '人物資料' : '虛構' }}</small></span>
+          <span>臀圍<br>{{ displayValue('hip') }} <small>{{ knownFields?.hip ? '人物資料' : '虛構' }}</small></span><span>日規參考尺碼<br>{{ knownFields?.cup || japaneseSize || '—' }} <small>{{ knownFields?.cup ? '人物資料' : '虛構' }}</small></span>
         </div>
-        <p>下胸圍 {{ character.under }} cm · 上下胸圍差 {{ difference }} cm</p>
+        <p>設定下胸圍 {{ character.under }} cm · 差值 {{ difference === null ? '—' : difference + ' cm' }}</p>
         <a href="https://www.wacoal.jp/advice/contents/post-15.html" target="_blank" rel="noopener noreferrer">日規換算參考 ↗</a>
       </div>
       <div class="actions">
@@ -44,14 +44,12 @@
           </label>
         </div>
         <div class="actions">
-          <button class="chip" :disabled="saving || !ready" @click="generate('name')">更換姓名</button>
-          <button class="chip" :disabled="saving || !ready" @click="generate('age')">更換年齡</button>
-          <button v-if="sourceAge" class="chip" :disabled="saving || !ready || character.locks.includes('age')"
-            @click="save({ ...character, age: sourceAge })">套用人物資料年齡 {{ sourceAge }} 歲</button>
+          <button class="chip" :disabled="saving || !ready" @click="generate('name')" v-if="!confirmedName">更換姓名</button>
+          <button class="chip" :disabled="saving || !ready" @click="generate('age')" v-if="!sourceAge">更換年齡</button>
           <button class="chip" :disabled="saving || !ready" @click="generate('body')">更換體型</button>
           <button class="chip" :disabled="saving || !ready" @click="restore">恢復原始設定</button>
         </div>
-        <label v-for="(label, key) in fictionFields" :key="key" class="edit-field">
+        <label v-for="(label, key) in editableFields" :key="key" class="edit-field">
           {{ label }}
           <input :type="key === 'name' ? 'text' : 'number'" :value="character[key]" :disabled="saving || !ready || character.locks.includes(key)"
             class="input" maxlength="80" @change="change(key, $event)" />
@@ -71,11 +69,18 @@ import { nameLanguages, type NameLanguage } from './names'
 import { bodyTypes, fictionalCup, fictionalJapaneseSize } from './templates'
 import { fictionAgeRanges, type FictionAgeRange, fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, upgradeFictionName, type FictionField, type FictionProfile } from './profile'
 
-const props = defineProps<{ photoKey: string; photo: unknown; albumPhotos: unknown[]; initialLanguage: NameLanguage | ''; stylePrompt?: string; sourceAge?: number }>()
+const props = defineProps<{ photoKey: string; photo: unknown; albumPhotos: unknown[]; initialLanguage: NameLanguage | ''; stylePrompt?: string; sourceAge?: number; confirmedName?: string; knownFields?: Record<string,string> }>()
 const character = ref<FictionProfile>()
 const showSizes = ref(false)
-const japaneseSize = computed(() => character.value ? fictionalJapaneseSize(character.value.bust, character.value.under) : '')
-const difference = computed(() => character.value ? Math.round((character.value.bust - character.value.under) * 100) / 100 : 0)
+const upper = computed(() => props.knownFields?.bust ? Number.parseFloat(props.knownFields.bust) : character.value?.bust)
+const japaneseSize = computed(() => character.value && upper.value ? fictionalJapaneseSize(upper.value, character.value.under) : '')
+const difference = computed(() => character.value && upper.value && upper.value > character.value.under
+  ? Math.round((upper.value - character.value.under) * 100) / 100 : null)
+const editableFields = computed(() => Object.fromEntries(Object.entries(fictionFields).filter(([key]) =>
+  !props.knownFields?.[key] && !(key === 'name' && props.confirmedName) && !(key === 'age' && props.sourceAge))) as Partial<typeof fictionFields>)
+function displayValue(key: 'height' | 'bust' | 'waist' | 'hip') {
+  return props.knownFields?.[key] || (character.value ? character.value[key] + ' cm' : '—')
+}
 const original = ref<FictionProfile>()
 const status = ref('')
 const ready = ref(false)

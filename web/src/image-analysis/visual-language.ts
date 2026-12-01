@@ -29,6 +29,6 @@ export function captionClothing(output: string) {
   const phrase = (wearing || first).trim()
   if (phrase.length > 70 || (!wearing && /\b(?:scene|person|image|shows|features)\b/i.test(phrase))) return ''
   if (!/\b(?:shirt|pants|jeans|dress|jacket|coat|top|skirt|suit|sweater|hoodie|blouse|tee|shorts|uniform|vest|clothing|outfit)\b/i.test(phrase) ||
-      /\d|[<>\n\r]|size|body|underwear/i.test(phrase)) return ''
+      /\d|[<>\n\r]|size|body|underwear|top of|\b(?:head|hair|forehead|scalp)\b/i.test(phrase)) return ''
   return phrase
 }
