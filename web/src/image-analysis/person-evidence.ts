@@ -7,7 +7,7 @@ const staff = /(?:攝影|摄影|写真撮影|촬영|記者|记者|編輯|编辑|
 const personRole = /模特[兒儿]?|偶像|女星|藝人|艺人|啦啦隊|写真集|寫真集|グラビアアイドル|モデル|女優|모델|배우|\bmodel\b/iu
 
 export function evidenceText(photo: PhotoEvidence) {
-  return [photo.title, photo.article_title, photo.og_title, photo.alt, photo.alt_text, photo.desc, photo.description, photo.og_description]
+  return [photo.title, photo.article_title, photo.og_title, photo.alt, photo.alt_text, photo.desc, photo.description, photo.og_description, photo.article_excerpt, photo.album_title]
     .map(text).filter(Boolean).map((line) => line.split(staff)[0].trim()).filter(Boolean)
 }
 
@@ -50,7 +50,6 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
       if (part.done) break
       size += part.value.byteLength
       markup += decoder.decode(part.value.subarray(0, Math.max(0, 320_000 - size + part.value.byteLength)), { stream: true })
-      if (/<\/head\s*>/i.test(markup) && /application\/ld\+json/i.test(markup)) break
     }
     markup += decoder.decode()
   } finally { await reader.cancel().catch(() => undefined) }
@@ -86,6 +85,8 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
     } catch { /* 頁面結構資料不完整 */ }
   }
   return {
+    article_excerpt: text(fragment.content.querySelector('article p, main article, [itemprop=articleBody]')?.textContent),
+    page_language: meta('og:locale') || text(fragment.content.querySelector('[lang]')?.getAttribute('lang')) || text(markup.match(/<html[^>]*\blang=["']([^"']+)/i)?.[1]),
     article_title: text(fragment.content.querySelector('title')?.textContent),
     og_title: meta('og:title'), og_description: meta('og:description') || meta('description'),
     subject_names: [...subject.keys()],

@@ -5,7 +5,13 @@ export type Person = { id: number; name_zh: string; name_original: string; name_
   measurements: Record<string, any>; intro_url?: string; profile_fetched_at?: string; merged_into?: number; age_status?: string }
 export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string, string | number> }
 export type Profile = { person: Person; overrides: Record<string, string>; observations: Observation[]; expires: string }
-const profiles = new Map<number, Profile>()
+const profiles = new Map<number, { profile: Profile; at: number }>()
+let sessionOwner: string | undefined
+sb.auth.onAuthStateChange((_event, session) => {
+  const owner = session?.user.id
+  if (owner !== sessionOwner) profiles.clear()
+  sessionOwner = owner
+})
 const columns = 'id,name_zh,name_original,name_en,aliases,birth_date,measurements,intro_url,profile_fetched_at,merged_into,age_status'
 export const personName = (p: Person) => p.name_zh || p.name_original || p.name_en
 export function taggedKey(photo: any) {
@@ -21,38 +27,67 @@ function data<T>(result: { data: T; error: { message: string } | null }) {
   if (result.error) throw new Error(result.error.message)
   return result.data
 }
+export function missingPersonaMigration(error: { code?: string } | null) {
+  return error?.code === 'PGRST202' || error?.code === 'PGRST205' || error?.code === '42P01'
+}
 export async function findPeople(value: string): Promise<Person[]> {
   const q = value.trim().replace(/[%_,()\\]/g, ' ').trim().slice(0, 80)
   if (!q) return []
   return data(await sb.from('wp_people').select(columns).is('merged_into', null).ilike('search_text', `%${q}%`).limit(12)) || []
 }
-export async function createPerson(name: string) {
-  const clean = name.trim().slice(0, 80)
-  if (!clean) throw new Error('請填入人物姓名')
-  const person = data(await sb.from('wp_people').insert({ name_original: clean, search_text: clean.toLocaleLowerCase(), discovered_by: 'manual', needs_review: true }).select(columns).single())
-  if (!person) throw new Error('無法建立人物')
-  return person
+export function albumScope(photo: any) {
+  return Number.isSafeInteger(Number(photo?.album_id)) && Number(photo?.album_id) > 0 ? 'album:' + Number(photo.album_id) : ''
 }
-export async function tagPhotos(photos: any[], personId: number | null) {
-  const rows = [...new Map(photos.flatMap((p) => {
+export function photoTagRows(photos: any[]) {
+  return [...new Map(photos.flatMap((p) => {
     const key = taggedKey(p)
-    return key ? [[key, { photo_key: key, person_id: personId, updated_at: new Date().toISOString(), photo: {
+    return key ? [[key, { photo_key: key, photo: {
       title: String(p.title || '').slice(0, 400), page_url: sourceUrl(p.page_url || ''), image_url: sourceUrl(p.image_url || ''),
       thumb_url: sourceUrl(p.thumb_url || p.thumbnail || ''), display: p.display === true,
     } }]] as const : []
   })).values()]
+}
+export async function tagPhotos(photos: any[], personId: number | null,
+  options: { newName?: string; rememberAlbum?: boolean; formerName?: string; syncFiction?: boolean } = {}) {
+  const rows = photoTagRows(photos)
   if (!rows.length) throw new Error('照片沒有可保存的來源識別')
-  data(await sb.from('wp_photo_person_tags').upsert(rows))
+  const scope = options.rememberAlbum && photos.every(p => albumScope(p) === albumScope(photos[0])) ? albumScope(photos[0]) : ''
+  const result = await sb.rpc('wp_record_person_tags', { rows, pid: personId, new_name: options.newName || null,
+    scope_key: scope || null, former_name: options.formerName || '', sync_fiction: options.syncFiction === true })
+  if (!missingPersonaMigration(result.error)) {
+    const saved = data(result) as { personId: number | null; count: number }
+    return { ...saved, historyAvailable: true }
+  }
+  let id = personId
+  if (options.newName) {
+    const name = options.newName.trim().slice(0, 80)
+    if (!name || id !== null) throw new Error('請選擇既有人物或建立新人物')
+    const person = data(await sb.from('wp_people').insert({
+      name_original: name, search_text: name.toLocaleLowerCase(), discovered_by: 'manual', needs_review: true,
+    }).select('id').single())
+    if (!person) throw new Error('無法建立人物')
+    id = person.id
+  }
+  data(await sb.from('wp_photo_person_tags').upsert(rows.map(row => ({
+    ...row, person_id: id, updated_at: new Date().toISOString(),
+  }))))
+  return { personId: id, count: rows.length, historyAvailable: false }
 }
 export async function taggedPerson(photo: any) {
   const key = taggedKey(photo)
   if (!key) return undefined
   const row = data(await sb.from('wp_photo_person_tags').select('person_id').eq('photo_key', key).maybeSingle())
-  return row ? row.person_id as number | null : undefined
+  if (row) return row.person_id as number | null
+  if (photo.person_confirmed && Number(photo.person_id) > 0) return Number(photo.person_id)
+  const scope = albumScope(photo)
+  if (!scope) return undefined
+  const learned = await sb.from('wp_person_source_associations').select('person_id').eq('scope_key', scope).maybeSingle()
+  if (missingPersonaMigration(learned.error)) return undefined
+  return data(learned)?.person_id as number | undefined
 }
 export async function readProfile(id: number, fresh = false): Promise<Profile> {
   const hit = profiles.get(id)
-  if (hit && !fresh) return hit
+  if (hit && !fresh && Date.now() - hit.at < 15_000) return hit.profile
   const person = data(await sb.from('wp_people').select(columns).eq('id', id).single())
   if (!person) throw new Error('找不到人物')
   if (person.merged_into) return readProfile(person.merged_into, fresh)
@@ -63,7 +98,7 @@ export async function readProfile(id: number, fresh = false): Promise<Profile> {
   const row = data(lookup)
   const profile = { person, overrides: data(override)?.fields || {}, observations: row?.observations || [], expires: row?.expires_at || '' }
   if (profiles.size >= 100) profiles.delete(profiles.keys().next().value!)
-  profiles.set(id, profile)
+  profiles.set(id, { profile, at: Date.now() })
   return profile
 }
 export async function refreshProfile(id: number, refresh = false) {
@@ -71,7 +106,36 @@ export async function refreshProfile(id: number, refresh = false) {
   if (!result?.ok) throw new Error(result?.error || '公開搜尋目前無法使用')
   return readProfile(id, true)
 }
-export async function saveOverride(id: number, fields: Record<string, string>) {
+export async function saveCorrection(id: number, field: string, value: string) {
+  const result = await sb.rpc('wp_patch_person_correction', { pid: id, field, value })
+  if (!missingPersonaMigration(result.error)) {
+    const count = data(result) as number
+    return { profile: await readProfile(id, true), count }
+  }
+  if (field === 'aliases' || field === 'locked') throw new Error('此功能需完成資料庫更新')
+  const before = await readProfile(id, true)
+  const fields = { ...before.overrides, [field]: value }
   data(await sb.rpc('wp_save_person_override', { pid: id, values: fields }))
-  return readProfile(id, true)
+  return { profile: await readProfile(id, true), count: null }
+}
+export async function correctionHistory() {
+  return data(await sb.from('wp_person_correction_history').select('id,kind,person_id,occurred_at,undone_at')
+    .order('id', { ascending: false }).limit(20)) || []
+}
+export async function revertCorrection(id: number) {
+  data(await sb.rpc('wp_revert_person_correction', { history_id: id }))
+  profiles.clear()
+}
+
+export async function mergePhotoPeople(target: number, source: number) {
+  data(await sb.rpc('wp_merge_photo_people', { pid: target, other: source }))
+  profiles.clear()
+}
+export async function forgetPersonScope(photo: unknown) {
+  const scope = albumScope(photo)
+  if (scope) data(await sb.rpc('wp_forget_person_scope', { scope }))
+}
+
+export async function personRelatedCount(photo: unknown, id: number | null) {
+  return data(await sb.rpc('wp_person_related_count', { photo_ref: taggedKey(photo), pid: id })) as { confirmed: number; fiction: number } | null
 }

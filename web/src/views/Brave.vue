@@ -88,6 +88,7 @@
       <div class="pe">
         <span v-for="(s, k) in res.per_engine" :key="k" class="pill" :class="s.status">{{ s.name || k }}：{{ statusText(s) }}</span>
       </div>
+      <div v-for="h in engineHints" :key="h" class="muted hint">{{ h }}</div>
       <div v-if="res.errors?.length" class="warn">{{ res.errors.map((e: any) => e.message).join('；') }}</div>
     </div>
 
@@ -303,6 +304,9 @@ const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${enc
 const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
 const fbWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').trim().slice(0, 80))
 const tpe = (iso: string) => iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+// 成功但 0 張時說明原因（例如 Brave 安全搜尋過濾內衣類關鍵字）；Google 續頁時標示頁數
+const engineHints = computed(() => Object.values(res.value?.per_engine || {}).flatMap((s: any) =>
+  s?.hint ? [`${s.name}：${s.hint}`] : s?.pages > 1 ? [`${s.name}：結果偏少，已多取到第 ${s.pages} 頁（每頁 1 點）`] : []))
 function statusText(s: any) {
   if (s.status === 'not_configured') return '未設定金鑰'
   if (s.status === 'not_used') return '未使用'
