@@ -24,7 +24,7 @@
       <button class="chip expand" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '縮小面板' : '展開面板' }}</button>
     </nav>
     <div v-if="tab === 'fiction'" class="pp-body">
-      <FictionCard :photo-key="taggedKey(photo)" :photo="photo" :album-photos="batchPhotos" :initial-language="fictionLanguage" />
+      <FictionCard :photo-key="taggedKey(photo)" :photo="photo" :album-photos="batchPhotos" :initial-language="fictionLanguage" :style-prompt="stylePrompt" :source-age="sourceAge" />
     </div>
     <div v-else class="pp-body">
       <template v-if="!editing">
@@ -45,11 +45,18 @@
             <span v-for="tag in visualTags" :key="tag.label" class="chip">{{ tag.label }} {{ tag.value }}</span>
           </div>
           <p v-if="captionText && !Object.keys(visualLanguage).length" class="cap-text">{{ captionText }}</p>
+          <details v-if="stylePrompt" class="pp-more">
+            <summary>生成類似風格的提示詞</summary>
+            <p class="cap-text" lang="en">{{ stylePrompt }}</p>
+            <button class="chip" @click="copyStylePrompt">{{ promptCopied ? '已複製' : '複製提示詞' }}</button>
+          </details>
           <p v-if="!minor && appearanceStatus" class="muted tiny">{{ appearanceStatus }}</p>
           <p v-if="error" class="muted tiny">{{ error }}</p>
           <div class="pp-actions">
             <RouterLink v-if="profile" :to="{ name: 'person', params: { id: profile.person.id } }" class="chip gold">瀏覽其他寫真</RouterLink>
             <button v-if="!minor && (profile || candidateName)" class="chip" :disabled="profile?.overrides.locked === '1' || publicState === '正在查詢公開資料'" @click="searchAgain">搜尋公開資料</button>
+            <button v-if="!minor && !profile && !candidateName && origin" class="chip"
+              :disabled="publicState === '正在依來源查找人名'" @click="searchSource">依來源查找人名</button>
             <button class="chip" :disabled="busy || appearanceBusy || capBusy" @click="reanalyze">重新分析</button>
             <button v-if="!capState.model" class="chip" @click="enableVision">啟用 SmolVLM2</button>
           </div>
@@ -89,6 +96,7 @@
             <span>{{ sourceRows.find(row => row.key === key)?.label }}</span>
             <a v-for="hit in entry.history" :key="hit.url" :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">
               {{ hit.official ? '官方或本人網站' : '網路參考' }} · {{ hit.fields[key === 'age' ? 'birth' : key] }} · {{ (hit.updated || hit.checkedAt).slice(0, 10) || '日期未知' }} ↗
+              <small v-if="hit.note"> · {{ hit.note }}</small>
             </a>
           </div>
         </details>
@@ -115,9 +123,10 @@ import { appearanceConflict } from '../image-analysis/appearance-consistency'
 import { appearanceLabels } from '../image-analysis/modules/appearance-geometry'
 import { photoCorrections } from '../image-analysis/person-corrections'
 import type { AnalysisResult } from '../image-analysis/types'
-import { cachedProfileReferences, findProfileReferences } from '../image-analysis/public-profile-search'
+import { cachedProfileReferences, findProfileReferences, findSourcePersonCandidates } from '../image-analysis/public-profile-search'
 import { captionClothing, readVisualDescription, visualLabels, type VisualKey } from '../image-analysis/visual-language'
 import { sourceLanguage } from '../image-analysis/fiction/names'
+import { buildStylePrompt, cleanImageDescription } from '../image-analysis/style-prompt'
 import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 
 const props = defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[] }>()
@@ -299,6 +308,7 @@ const missingFacts = computed(() => publicFactKeys.some((key) => F(key).src === 
 const profileStatus = computed(() => {
   if (!missingFacts.value) return ''
   if (!publicChecked.value || publicState.value.startsWith('正在')) return publicState.value || '正在擷取人物姓名'
+  if (publicState.value.startsWith('已找到') || publicState.value.startsWith('來源未提供')) return publicState.value
   if (references.value.length) return '找到候選人物參考，請確認人物關聯'
   if (publicState.value === '公開資料暫不可用') return publicState.value
   if (!profile.value && !candidateName.value) return '缺少可確認的人名，部分人物資料未知'
@@ -308,7 +318,7 @@ function sourceLabel(key: string) {
   const field = F(key)
   switch (field.src) {
     case 'official':
-    case 'page': return field === referenceFacts.value[key]?.field ? '候選資料' : '公開資料'
+    case 'page': return field === referenceFacts.value[key]?.field ? '候選資料' : key !== 'age' && sharedFacts.value[key]?.field === field ? '網路參考' : '公開資料'
     case 'user': return '手動修正'
     case 'ai': return 'AI 粗估'
     default: return '—'
@@ -414,9 +424,22 @@ function reanalyze() {
 
 // ── 既有選配圖片描述 ──
 const caption = ref<{ text: string; ms: number } | null>(null)
-const captionText = computed(() => (caption.value?.text || '').split(/(?<=[。！？])|\n/)
-  .filter(line => !/身材|身高|三圍|罩杯|腰圍|臀圍|胸圍|纖細|豐滿|瘦小|胖|腿長|肩寬|窄肩|頭身|\d\s*(?:歲|公分|cm)/iu.test(line)).join('').trim())
+const captionText = computed(() => cleanImageDescription(caption.value?.text || ''))
 const visualLanguage = computed(() => capState.model === 'smolvlm2-500m' ? readVisualDescription(caption.value?.text || '') : {})
+const stylePrompt = computed(() => buildStylePrompt(captionText.value, visualLanguage.value, vision.value))
+const promptCopied = ref(false)
+watch(stylePrompt, () => { promptCopied.value = false })
+async function copyStylePrompt() {
+  try { await navigator.clipboard.writeText(stylePrompt.value); promptCopied.value = true }
+  catch { promptCopied.value = false }
+}
+const sourceAge = computed(() => {
+  if (minor.value) return undefined
+  const field = F('age')
+  const age = Number.parseInt(field.value, 10)
+  return (field.src === 'official' || field.src === 'page' || field.src === 'user') &&
+    field !== referenceFacts.value.age?.field && Number.isInteger(age) && age >= 18 && age <= 125 ? age : undefined
+})
 const ocrName = computed(() => {
   const value = visualLanguage.value.text || ''
   if (!/^(?:model|featuring|模特兒|模特儿|モデル|모델)[：:\s]/iu.test(value)) return ''
@@ -434,6 +457,18 @@ const visualTags = computed(() => {
   return visible
 })
 function enableVision() { setVisionModel('smolvlm2-500m'); setAutoCaption(true) }
+async function searchSource() {
+  const session = photoSession.value
+  publicState.value = '正在依來源查找人名'
+  try {
+    const names = await findSourcePersonCandidates(origin.value)
+    if (session !== photoSession.value) return
+    candidates.value = [...new Set([...candidates.value, ...names])]
+    publicState.value = names.length ? '已找到姓名候選，請確認人物關聯' : '來源未提供可確認的人名'
+  } catch {
+    if (session === photoSession.value) publicState.value = '公開資料暫不可用'
+  }
+}
 async function searchAgain() {
   const id = profile.value?.person.id
   const candidate = candidateName.value

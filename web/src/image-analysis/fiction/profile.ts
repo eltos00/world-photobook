@@ -15,16 +15,19 @@ export function photoSeed(value: string) {
   return seed >>> 0
 }
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
-export function fictionalProfile(seed: number, language: NameLanguage | '', type?: number): FictionProfile {
+export const fictionAgeRanges = { '20–29': [20, 29], '30–39': [30, 39], '40–49': [40, 49], '50–59': [50, 59], '60–69': [60, 69], '成人全範圍': [18, 71] } as const
+export type FictionAgeRange = keyof typeof fictionAgeRanges
+export function fictionalProfile(seed: number, language: NameLanguage | '', type?: number, range: FictionAgeRange = '20–29'): FictionProfile {
   const template = fictionalTemplate(photoSeed(`body:${seed}`), type ?? photoSeed(`type:${seed}`) % bodyTypes.length)
-  return { ...template, seed, language, name: fictionalName(language || 'zh', photoSeed(`name:${seed}`)), age: 18 + photoSeed(`age:${seed}`) % 54, locks: [] }
+  const [min, max] = fictionAgeRanges[range]
+  return { ...template, seed, language, name: fictionalName(language || 'zh', photoSeed(`name:${seed}`)), age: min + photoSeed(`age:${seed}`) % (max - min + 1), locks: [] }
 }
 export function upgradeFictionName(profile: FictionProfile): FictionProfile {
   if (profile.language || profile.locks.includes('name') || !/^角色 [0-9A-Z]{7}$/.test(profile.name)) return profile
   return { ...profile, name: fictionalName('zh', photoSeed('legacy:' + profile.name)) }
 }
-export function regenerate(current: FictionProfile, target: 'all' | 'name' | 'age' | 'body', language = current.language, type = current.type) {
-  const next = fictionalProfile(randomSeed(), language, type)
+export function regenerate(current: FictionProfile, target: 'all' | 'name' | 'age' | 'body', language = current.language, type = current.type, range: FictionAgeRange = '20–29') {
+  const next = fictionalProfile(randomSeed(), language, type, range)
   const output: FictionProfile = {
     ...current,
     ...(target === 'all' || target === 'body' ? {

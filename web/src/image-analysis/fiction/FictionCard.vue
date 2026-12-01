@@ -3,6 +3,9 @@
     <header><b>虛構設定</b><span>僅供角色創作</span></header>
     <div v-if="character">
       <strong>{{ character.name }}</strong>
+      <details v-if="stylePrompt" class="size-settings">
+        <summary>照片風格提示</summary><p lang="en">{{ stylePrompt }}</p>
+      </details>
       <div class="facts">
         <span>設定年齡<br>{{ character.age }} 歲</span><span>設定身高<br>{{ character.height }} cm</span>
       </div>
@@ -29,6 +32,11 @@
               <option v-for="(label, key) in nameLanguages" :key="key" :value="key">{{ label }}</option>
             </select>
           </label>
+          <label>成年角色年齡範圍
+            <select v-model="ageRange" class="input">
+              <option v-for="range in Object.keys(fictionAgeRanges)" :key="range" :value="range">{{ range }}</option>
+            </select>
+          </label>
           <label>體型設定
             <select v-model.number="bodyType" class="input">
               <option v-for="(label, index) in bodyTypes" :key="label" :value="index">{{ label }}</option>
@@ -38,6 +46,8 @@
         <div class="actions">
           <button class="chip" :disabled="saving || !ready" @click="generate('name')">更換姓名</button>
           <button class="chip" :disabled="saving || !ready" @click="generate('age')">更換年齡</button>
+          <button v-if="sourceAge" class="chip" :disabled="saving || !ready || character.locks.includes('age')"
+            @click="save({ ...character, age: sourceAge })">套用人物資料年齡 {{ sourceAge }} 歲</button>
           <button class="chip" :disabled="saving || !ready" @click="generate('body')">更換體型</button>
           <button class="chip" :disabled="saving || !ready" @click="restore">恢復原始設定</button>
         </div>
@@ -59,9 +69,9 @@ import { sb } from '../../sb'
 import { photoTagRows } from '../people-store'
 import { nameLanguages, type NameLanguage } from './names'
 import { bodyTypes, fictionalCup, fictionalJapaneseSize } from './templates'
-import { fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, upgradeFictionName, type FictionField, type FictionProfile } from './profile'
+import { fictionAgeRanges, type FictionAgeRange, fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, upgradeFictionName, type FictionField, type FictionProfile } from './profile'
 
-const props = defineProps<{ photoKey: string; photo: unknown; albumPhotos: unknown[]; initialLanguage: NameLanguage | '' }>()
+const props = defineProps<{ photoKey: string; photo: unknown; albumPhotos: unknown[]; initialLanguage: NameLanguage | ''; stylePrompt?: string; sourceAge?: number }>()
 const character = ref<FictionProfile>()
 const showSizes = ref(false)
 const japaneseSize = computed(() => character.value ? fictionalJapaneseSize(character.value.bust, character.value.under) : '')
@@ -77,12 +87,14 @@ const saving = ref(false)
 const editing = ref(false)
 const language = ref<NameLanguage | ''>('')
 const bodyType = ref(0)
+const ageRange = ref<FictionAgeRange>('20–29')
 let generation = 0
 
 watch(() => props.photoKey, async (key) => {
   const current = ++generation
   saving.value = false
   showSizes.value = false
+  ageRange.value = '20–29'
   editing.value = false
   ready.value = false
   localScope = ''
@@ -145,7 +157,7 @@ function shareAlbum() {
 function generate(target: Parameters<typeof regenerate>[1]) {
   if (!character.value) return
   if (target === 'all' || target === 'body') showSizes.value = true
-  void save(regenerate(character.value, target, language.value, bodyType.value))
+  void save(regenerate(character.value, target, language.value, bodyType.value, ageRange.value))
 }
 function restore() {
   const p = character.value, base = original.value

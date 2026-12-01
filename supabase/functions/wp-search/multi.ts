@@ -39,6 +39,7 @@ function hostOf(u: string) { try { return new URL(u).hostname.replace(/^www\./, 
 
 export interface Item {
   id: string; key: string; engine: string; engines: string[]; title: string; page_url: string; host: string; source_kind: string;
+  description?: string; alt_text?: string;
   thumb_url: string; preview_url: string; image_url: string; width: number | null; height: number | null; size_known: boolean;
   display: boolean; grade: string; license: string; author: string; themes: string[]; brand: string; album_key: string; album_title: string; score: number; date: string;
 }
@@ -56,14 +57,14 @@ function fromHit(h: Hit, d: any, theme: string): Item {
   const yr = /^\d{4}/.test(h.published_at || "") ? Number(h.published_at!.slice(0, 4)) : 0;
   const recent = yr ? Math.max(0, 15 - (new Date().getUTCFullYear() - yr) * 2) : 0;
   const score = (themes.length ? 30 : 0) + (theme && themes.includes(STORE_THEME[theme] || theme) ? 15 : 0) + Math.min(edge, 6000) / 6000 * 35 + (display ? 12 : 0) + 6 + recent;
-  return { id: `${h.engine}:${h.image_url || h.page_url}`, key: sameKey(h.page_url, h.image_url), engine: h.engine, engines: [h.engine], title: h.title || "", page_url: h.page_url,
+  return { id: `${h.engine}:${h.image_url || h.page_url}`, key: sameKey(h.page_url, h.image_url), engine: h.engine, engines: [h.engine], title: h.title || "", description: h.description || "", page_url: h.page_url,
     host, source_kind: SOCIAL.test(host) ? "social" : "web", thumb_url: h.thumb_url || "", preview_url: h.preview_url || "", image_url: h.image_url || "",
     width: h.width || null, height: h.height || null, size_known: !!edge, display, grade: h.grade, license: h.license || "", author: h.author || "",
     themes, brand: brandOf(`${text} ${host}`), album_key: album.key, album_title: album.title, score: Math.round(score * 10) / 10, date: h.published_at || "" };
 }
 function fromBrave(b: any): Item {
   const text = `${b.title} ${b.host} ${b.page_url}`;
-  return { id: b.id, key: sameKey(b.image_url, b.page_url), engine: "brave_images", engines: ["brave_images"], title: b.title, page_url: b.page_url, host: b.host,
+  return { id: b.id, key: sameKey(b.image_url, b.page_url), engine: "brave_images", engines: ["brave_images"], title: b.title, description: b.description, alt_text: b.alt_text, page_url: b.page_url, host: b.host,
     source_kind: b.source_kind, thumb_url: b.thumb_url, preview_url: "", image_url: b.image_url, width: b.width, height: b.height, size_known: b.size_known,
     display: false, grade: "C", license: "未授權／僅供原站觀看", author: "", themes: b.themes, brand: brandOf(text), album_key: b.host ? "site:" + b.host : "",
     album_title: b.host || "", score: b.score, date: "" };

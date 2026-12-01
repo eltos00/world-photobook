@@ -314,10 +314,13 @@ export async function enrichPerson(personId: number): Promise<any> {
   report.books = rows.length;
 
   const hasMeas = !!(meas.height_cm || meas.bust_cm || meas.cup);
+  const measurements = { ...(hasMeas ? meas : {}),
+    ...(Array.isArray(p.measurements?.reference_observations) ? { reference_observations: p.measurements.reference_observations } : {}),
+  };
   const aliases = [...new Set([...(p.aliases || []), ...Object.values(labels)])].slice(0, 60);
   await db().from("wp_people").update({
     intro, intro_lang: introLang, intro_url: introUrl, intro_source: introSrc,
-    measurements: hasMeas ? meas : {}, labels, aliases, profile_fetched_at: now, profile_error: report.errors.join("；").slice(0, 1000),
+    measurements, labels, aliases, profile_fetched_at: now, profile_error: report.errors.join("；").slice(0, 1000),
     search_text: norm([p.name_zh, p.name_original, p.name_en, aliases.join(" ")].join(" | ")).slice(0, 6000),
   }).eq("id", personId);
   report.intro = !!intro;

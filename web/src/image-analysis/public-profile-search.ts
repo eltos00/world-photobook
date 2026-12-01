@@ -1,4 +1,5 @@
 import { gwCall } from '../api'
+import { namesFromPhoto } from './person-evidence'
 import { browsePersona, publicFactKeys } from './browse-persona'
 import type { Field } from '../persona'
 import { diagnostic } from './diagnostics'
@@ -64,5 +65,32 @@ export function findProfileReferences(raw: string): Promise<Reference[]> {
     throw error
   }).finally(() => pending.delete(key))
   pending.set(key, request)
+  return request
+}
+
+const sourceRequests = new Map<string, Promise<string[]>>()
+export function findSourcePersonCandidates(raw: string): Promise<string[]> {
+  const url = sourceUrl(raw)
+  if (!url) return Promise.resolve([])
+  const page = new URL(url)
+  if (page.pathname === '/' || page.pathname.length < 4) return Promise.resolve([])
+  const prior = sourceRequests.get(page.href)
+  if (prior) return prior
+  const request = gwCall('search', { kind: 'web', prefer: 'brave', exclude: ['serper', 'serpapi', 'gemini'],
+    count: 5, maxCalls: 1, q: (page.origin + page.pathname).replace(/["\s]/g, '').slice(0, 380) })
+    .then(result => {
+      if (!result?.ok) throw new Error('來源搜尋暫不可用')
+      return [...new Set<string>((Array.isArray(result.results) ? result.results : []).flatMap((row: { url: string; title: string; desc: string }) => {
+        const matched = sourceUrl(row.url)
+        if (!matched) return []
+        const candidateUrl = new URL(matched)
+        if (candidateUrl.hostname.replace(/^www\./, '') !== page.hostname.replace(/^www\./, '') ||
+            candidateUrl.pathname.replace(/\/$/, '') !== page.pathname.replace(/\/$/, '') ||
+            (page.search && page.search !== candidateUrl.search)) return []
+        return namesFromPhoto({ title: row.title, desc: row.desc }).candidates
+      }))].slice(0, 6)
+    }).catch(error => { sourceRequests.delete(page.href); throw error })
+  if (sourceRequests.size >= 64) sourceRequests.delete(sourceRequests.keys().next().value!)
+  sourceRequests.set(page.href, request)
   return request
 }
