@@ -4,21 +4,15 @@
     <div v-if="data && !data.hero.length && empty" class="welcome panel">
       <div class="eyebrow">WELCOME</div>
       <h1 class="serif">歡迎來到世界寫真館</h1>
-      <p class="muted">不需要認識任何女星，也不用輸入人名。按下「開始全球探索」，系統會在雲端從合法公開來源自動發現各國成年公眾人物與公開授權相簿，結果會陸續出現在首頁。</p>
+      <p class="muted">選擇主題和語言後，按下開始搜尋。進度和可保存的照片會出現在搜尋控制中心。</p>
       <div class="row"><router-link to="/discovery" class="btn primary"><Icon name="globe" :size="16" />開始全球探索</router-link></div>
     </div>
-    <router-link v-if="job" to="/discovery" class="jobbar panel">
-      <span class="dot" :class="job.status" />
-      <span><b>{{ job.status === 'running' ? '全球探索進行中' : job.status === 'paused' ? '全球探索已暫停' : '探索排隊中' }}</b>
-        <span class="muted"> · {{ app.countryName(job.current_country) || '準備中' }} · 新增相簿 {{ job.stats?.albums_new || 0 }} · 新人物 {{ job.stats?.people_new || 0 }} · 新照片 {{ job.stats?.photos_new || 0 }}</span></span>
-      <span class="spacer" /><span class="gold small">查看進度 ›</span>
-    </router-link>
     <router-link v-if="queued" to="/check" class="jobbar panel">
       <span class="dot paused" />
-      <span><b>{{ queued }} 張新照片等你審核</b><span class="muted"> · 找到的照片中，不確定的都放在待審核區，由你判定後才會顯示</span></span>
+      <span><b>{{ queued }} 張照片待確認</b><span class="muted"> · 查看來源、內容條件及背景處理狀態</span></span>
       <span class="spacer" /><span class="gold small">前往審核 ›</span>
     </router-link>
-    <router-link v-if="!job && data && !empty" to="/discovery" class="explore-cta"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 自動發現新人物與公開相簿</span></router-link>
+    <router-link v-if="data && !empty" to="/discovery" class="explore-cta"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 可續搜及瀏覽歷史結果</span></router-link>
     <section v-if="data?.photobooks?.length" class="shelf">
       <div class="head"><div><div class="eyebrow">VIRTUAL PHOTOBOOKS</div><h2 class="serif">系統虛擬寫真集</h2></div><router-link to="/photobooks" class="more gold">查看全部 ›</router-link></div>
       <div class="track"><PhotobookCard v-for="b in data.photobooks" :key="b.id" :b="b" /></div>
@@ -35,7 +29,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import Hero from '../components/Hero.vue'
 import Shelf from '../components/Shelf.vue'
 import Icon from '../components/Icon.vue'
@@ -59,20 +53,11 @@ async function load() {
   loading.value = true
   try { data.value = await get('/home'); lastLoad = Date.now() } finally { loading.value = false }
 }
-const job = ref<any>(null)
-const queued = ref(0)
-get('/check/count').then((r: any) => { queued.value = r.count || 0 }).catch(() => {})
-async function loadJob() {
-  try {
-    const d = await get('/discovery')
-    const prev = job.value?.stats?.albums_new
-    job.value = d.jobs.find((j: any) => ['running', 'paused', 'queued'].includes(j.status)) || null
-    if (job.value && prev !== undefined && job.value.stats?.albums_new !== prev) load()
-  } catch { /* 略過 */ }
-}
-let jt = 0
-onMounted(() => { load(); loadJob(); jt = window.setInterval(loadJob, 15000) })
-onBeforeUnmount(() => clearInterval(jt))
+const queued=ref(0)
+onMounted(()=>{
+  void load()
+  get('/check/count').then((r:any)=>{queued.value=r.count||0}).catch(()=>undefined)
+})
 onActivated(() => { if (Date.now() - lastLoad > 60000) load() })
 </script>
 <style scoped>
@@ -82,8 +67,6 @@ onActivated(() => { if (Date.now() - lastLoad > 60000) load() })
 .cats { margin-top: 22px; }
 .jobbar { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 16px; font-size: 14px; flex-wrap: wrap; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-.dot.running { background: var(--gold); animation: blink 1.4s infinite; }
-@keyframes blink { 50% { opacity: .3 } }
 .explore-cta { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 12px 16px; border: 1px dashed var(--line-strong); border-radius: 14px; color: var(--gold); flex-wrap: wrap; }
 .shelf { margin: 30px 0 8px; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 14px; }

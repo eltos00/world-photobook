@@ -3,11 +3,10 @@ import { db, log } from "./db.ts";
 import { FetchError, safeFetch, validateUrl } from "./net.ts";
 import * as A from "./adapters.ts";
 import { checkLinks, collectOne, ensureAlbumPhotos, loadSource, runSource, sourceByAdapter, testSource } from "./sources.ts";
-import { discoveryTick } from "./discovery.ts";
 import { analyzePending, harvestPhotos } from "./photos.ts";
 import { entities } from "./wikidata.ts";
 import { ingestAlbum, upsertPerson } from "./ingest.ts";
-import { enrichPending, enrichPerson } from "./profile.ts";
+import { enrichPerson } from "./profile.ts";
 import { reclassifyAlbums, reclassifyPhotos } from "./reclass.ts";
 
 const CORS = {
@@ -44,12 +43,8 @@ async function tick(budgetMs = 110000) {
   const out: any = {};
   try {
     if (!locked[0].first_run_done) {
-      const { count } = await db().from("wp_albums").select("id", { count: "exact", head: true });
-      if (!count) await db().rpc("wp_discovery_start", { p: { mode: "global", target: 50 } });
       await db().from("wp_config").update({ first_run_done: true }).eq("id", 1);
-      out.first_run = true;
     }
-    const { data: auto } = await db().from("wp_settings").select("value").eq("key", "auto_update").maybeSingle();
     out.analysis = await analyzePending(5, Date.now() + 25000);
     if (out.analysis.analyzed) {
       out.refresh = (await db().rpc("wp_refresh_photobooks", { only_id: null })).data;
@@ -64,15 +59,6 @@ async function tick(budgetMs = 110000) {
         await db().from("wp_settings").upsert({ key: "albums_reclassified_v2", value: true });
       }
     }
-    // 新人物：補上介紹、公開身材數據與出版寫真集書目（每輪最多 2 位）
-    if (Date.now() < deadline - 50000) out.enriched = (await enrichPending(2, Date.now() + 30000).catch(() => [])).length;
-    out.discovery = await discoveryTick(deadline - 10000);
-    if (auto?.value !== false && Date.now() < deadline - 40000) {
-      const { data: due } = await db().from("wp_sources").select("id").eq("enabled", true).eq("auto_collect_allowed", true).gt("interval_hours", 0)
-        .not("status", "in", "(disabled,no_auto,login_required)").or(`next_run_at.is.null,next_run_at.lte.${new Date().toISOString()}`).order("next_run_at", { nullsFirst: true }).limit(1);
-      if (due?.length) out.source = await runSource(due[0].id, false, deadline - 30000, 10);
-    }
-    if (Date.now() < deadline - 15000 && new Date().getUTCMinutes() % 30 === 0) out.links = await checkLinks(5, null, deadline - 8000);
   } finally {
     await db().from("wp_config").update({ worker_lock_until: null }).eq("id", 1);
   }

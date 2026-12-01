@@ -192,13 +192,6 @@ async function addPerson(qid: string) {
     router.push(`/person/${r.person_id}`)
   } catch (e: any) { app.toast(e.message, 'error') } finally { adding.value = false }
 }
-// 搜尋到資料庫裡還沒有的明星：符合收錄條件（Wikidata 女性、公開出生日期確認成年）就自動收錄並蒐集公開照片，不必再按按鈕
-const autoTried = new Set<string>()
-watch(() => lastRes.value?.name, (nm: any) => {
-  if (!nm || nm.in_db || !nm.qid || !nm.female || !nm.adult || autoTried.has(nm.qid) || adding.value) return
-  autoTried.add(nm.qid)
-  addPerson(nm.qid)
-})
 const parsed = computed(() => lastRes.value?.parsed)
 const groupedExt = computed(() => {
   const m: Record<string, any[]> = {}

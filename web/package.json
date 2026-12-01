@@ -1,7 +1,7 @@
 {
   "name": "world-photobook",
   "private": true,
-  "version": "7.1.0",
+  "version": "8.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,8 @@
     "typecheck": "vue-tsc --noEmit -p .",
     "test:people": "esbuild scripts/test-people.ts --bundle --platform=node --format=esm --outfile=/tmp/wp-test-people.mjs --log-level=error && node /tmp/wp-test-people.mjs",
     "test:v6": "esbuild scripts/test-appearance.ts --bundle --platform=node --format=esm --outfile=/tmp/wp-test-appearance.mjs --log-level=error && node /tmp/wp-test-appearance.mjs",
-    "test:v71": "esbuild scripts/test-v71-fiction.ts --bundle --platform=node --format=esm --outfile=/tmp/wp-test-v71.mjs --log-level=error && node /tmp/wp-test-v71.mjs"
+    "test:v71": "esbuild scripts/test-v71-fiction.ts --bundle --platform=node --format=esm --outfile=/tmp/wp-test-v71.mjs --log-level=error && node /tmp/wp-test-v71.mjs",
+    "test:v8": "esbuild scripts/test-v8-search.ts --bundle --platform=node --format=esm --outfile=/tmp/wp-test-v8.mjs --log-level=error && node /tmp/wp-test-v8.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",

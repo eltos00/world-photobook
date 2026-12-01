@@ -1,5 +1,6 @@
 // 本機 AI 助手：模型清單、下載／載入／刪除，以及翻譯與多語言搜尋詞擴充
 import { reactive } from 'vue'
+import { modelLoaded,modelSettings,modelWork,registerModel } from './model-manager'
 
 export interface AiModel { id: string; name: string; size: string; note: string }
 export const MODELS: AiModel[] = [
@@ -30,7 +31,7 @@ function getWorker() {
     if (m.type === 'progress') {
       if (m.file && m.total) aiState.progress[m.file] = { loaded: m.loaded, total: m.total }
     } else if (m.type === 'ready') {
-      aiState.status = 'ready'; aiState.error = ''
+      aiState.status = 'ready'; aiState.error = ''; modelLoaded('text')
       readyWaiters.forEach((w) => w.ok()); readyWaiters = []
     } else if (m.type === 'result') {
       waiting.get(m.id)?.ok(m.text); waiting.delete(m.id)
@@ -57,7 +58,13 @@ export const totalProgress = () => {
 // 下載（第一次）或從快取載入模型
 export async function loadModel(id: string) {
   const gpu = await detectWebGPU()
-  aiState.model = id; aiState.device = gpu ? 'webgpu' : 'wasm'
+  const device = gpu && modelSettings.device !== 'wasm' ? 'webgpu' : 'wasm'
+  if (aiState.model===id && aiState.device===device && aiState.status==='ready') return
+  if (aiState.status==='loading') {
+    if (aiState.model!==id) throw new Error('另一個文字模型正在載入')
+    return new Promise<void>((ok,fail)=>readyWaiters.push({ok,fail}))
+  }
+  aiState.model = id; aiState.device = device
   aiState.status = 'loading'; aiState.progress = {}; aiState.error = ''
   localStorage.setItem('wp-ai-model', id)
   const p = new Promise<void>((ok, fail) => readyWaiters.push({ ok, fail }))
@@ -76,12 +83,17 @@ async function ensure() {
 }
 
 export async function aiChat(messages: { role: string; content: string }[], max_new_tokens = 400): Promise<string> {
-  await ensure()
-  const id = ++seq
-  aiState.busy = true
-  try {
-    return await new Promise<string>((ok, fail) => { waiting.set(id, { ok, fail }); getWorker().postMessage({ type: 'generate', id, messages, max_new_tokens }) })
-  } finally { aiState.busy = false }
+  return modelWork('text',undefined,async()=>{
+    await ensure()
+    const id=++seq
+    aiState.busy=true
+    try {
+      return await new Promise<string>((ok,fail)=>{
+        waiting.set(id,{ok,fail})
+        getWorker().postMessage({type:'generate',id,messages,max_new_tokens})
+      })
+    } finally { aiState.busy=false }
+  })
 }
 
 export async function aiTranslate(text: string, target = '繁體中文（台灣用語）') {
@@ -113,12 +125,21 @@ export async function unloadModel() {
   worker?.postMessage({ type: 'unload' })
   worker?.terminate(); worker = null
   aiState.status = 'idle'
+  const error=new Error('文字模型已釋放')
+  readyWaiters.forEach(item=>item.fail(error)); readyWaiters=[]
+  for (const item of waiting.values()) item.fail(error)
+  waiting.clear()
 }
 
 // 刪除已下載的模型檔（瀏覽器快取）
+registerModel('text',()=>{void unloadModel()})
 export async function deleteModels() {
   await unloadModel()
-  for (const k of await caches.keys()) if (/transformers/i.test(k)) await caches.delete(k)
+  for (const k of await caches.keys()) {
+    if (!/transformers/i.test(k)) continue
+    const cache=await caches.open(k)
+    for (const request of await cache.keys()) if (/Qwen2\.5-(?:0\.5|1\.5)B-Instruct/i.test(request.url)) await cache.delete(request)
+  }
   aiState.model = ''; localStorage.removeItem('wp-ai-model')
 }
 
@@ -129,7 +150,7 @@ export async function cachedSizeMB(): Promise<number> {
       for (const k of await caches.keys()) {
         if (!/transformers/i.test(k)) continue
         const c = await caches.open(k)
-        for (const req of await c.keys()) { const r = await c.match(req); const n = Number(r?.headers.get('content-length') || 0); size += n }
+        for (const req of await c.keys()) { if (!/Qwen2\.5-(?:0\.5|1\.5)B-Instruct/i.test(req.url)) continue; const r = await c.match(req); const n = Number(r?.headers.get('content-length') || 0); size += n }
       }
       return Math.round(size / 1048576)
     }

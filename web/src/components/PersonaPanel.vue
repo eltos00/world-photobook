@@ -41,7 +41,7 @@
           <p v-if="error" class="muted tiny">{{ error }}</p>
           <div class="pp-actions">
             <RouterLink v-if="profile" :to="{ name: 'person', params: { id: profile.person.id } }" class="chip gold">瀏覽其他寫真</RouterLink>
-            <button v-if="profile" class="chip" :disabled="profile.overrides.locked === '1' || publicState === '正在查詢公開資料'" @click="searchAgain">重新搜尋</button>
+            <button v-if="!minor && (profile || candidateName)" class="chip" :disabled="profile?.overrides.locked === '1' || publicState === '正在查詢公開資料'" @click="searchAgain">重新搜尋</button>
             <button class="chip" :disabled="busy || appearanceBusy || !loaded" @click="reanalyze">重新分析</button>
             <button v-if="!capState.model" class="chip" @click="enableVision">啟用 SmolVLM2</button>
           </div>
@@ -344,10 +344,19 @@ const visualTags = computed(() => {
 function enableVision() { setVisionModel('smolvlm2-500m'); setAutoCaption(true) }
 async function searchAgain() {
   const id = profile.value?.person.id
-  if (!id || profile.value?.overrides.locked === '1') return
+  const candidate = candidateName.value
+  if (minor.value || (!id && !candidate) || profile.value?.overrides.locked === '1') return
   const session = photoSession.value
   publicState.value = '正在查詢公開資料'
   try {
+    if (!id) {
+      const hits = await findProfileReferences(candidate)
+      if (session !== photoSession.value) return
+      references.value = hits
+      referenceName.value = candidate
+      publicState.value = hits.length ? '已取得候選人物參考' : '未找到相符的公開人物資料'
+      return
+    }
     const refreshed = await refreshProfile(id, true)
     if (session !== photoSession.value) return
     applyPublicProfile(refreshed)
@@ -456,24 +465,6 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
         if (name) candidates.value = [...new Set([name, ...candidates.value])]
       }).catch(() => undefined)
     }
-    if (ctl.signal.aborted || !missingFacts.value || minor.value) return
-    const current = profile.value
-    if (!current) {
-      const name = candidateName.value
-      if (!name || tag === null) return
-      publicState.value = '正在查詢公開資料'
-      const hits = await findProfileReferences(name)
-      if (!ctl.signal.aborted) {
-        references.value = hits
-        referenceName.value = name
-        publicState.value = hits.length ? '已取得候選人物參考' : '未找到相符的公開人物資料'
-      }
-      return
-    }
-    if (current.overrides.locked === '1' || Date.parse(current.expires) > Date.now()) return
-    publicState.value = '正在查詢公開資料'
-    const refreshed = await refreshProfile(current.person.id)
-    if (!ctl.signal.aborted) { applyPublicProfile(refreshed); publicState.value = refreshed.observations.length ? '已讀取公開資料' : '沒有可靠的公開資料' }
   } catch {
     if (!ctl.signal.aborted) publicState.value = '公開資料暫不可用'
   } finally { clearTimeout(timer); if (!ctl.signal.aborted) publicChecked.value = true }

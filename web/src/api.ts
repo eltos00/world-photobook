@@ -125,7 +125,7 @@ const on = (method: string, pattern: string, h: Handler) => routes.push([method,
 
 // ---------- 一般
 on('GET', '/meta', async () => meta(await rpc('wp_meta_counts')))
-on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '2.0.0-cloud', cloud: true }))
+on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.0', cloud: true }))
 on('PUT', '/settings', async (_m, _q, b) => {
   const rows = Object.entries(b).filter(([k]) => k in SETTING_DEFAULTS || ['discovery', 'ai'].includes(k)).map(([key, value]) => ({ key, value }))
   if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ sched_hours: Number(b.default_interval) || 12, interval_hours: 0, next_run_at: null }).neq('adapter', 'manual'))
@@ -159,7 +159,7 @@ on('GET', '/search', async (_m, q) => {
   return r
 })
 on('POST', '/search/live', async (_m, _q, b) => {
-  const nm = await resolveName(b.q).catch(() => null)
+  const nm = await resolveName(b.q, true).catch(() => null)
   const live = await engine('live_search', { queries: b.queries?.length ? b.queries.slice(0, 3) : nm ? [...new Set([nm.label, ...nm.names.filter((x: string) => /[a-z\u3040-\u30ff\uac00-\ud7af]/i.test(x))])].slice(0, 3) : (await multilingualQueries(b.q)).slice(0, 3) })
   const r = await searchAlbums({ q: b.q })
   r.live = live
@@ -236,8 +236,8 @@ on('POST', '/photos/import', async (_m, _q, b) => engine('import_photo', b))
 
 // ---------- 探索
 on('GET', '/discovery', async () => rpc('wp_discovery_status'))
-on('POST', '/discovery/start', async (_m, _q, b) => { const r = await rpc('wp_discovery_start', { p: b }); engine('tick').catch(() => {}); return r })
-on('POST', '/discovery/:id/:action', async (m) => { const r = await rpc('wp_discovery_control', { jid: Number(m[1]), action: m[2] }); if (m[2] !== 'pause' && m[2] !== 'stop') engine('tick').catch(() => {}); return r })
+on('POST', '/discovery/start', async () => { throw new ApiError(410, '請在全球智慧搜尋開始新任務') })
+on('POST', '/discovery/:id/:action', async (m) => { const r = await rpc('wp_discovery_control', { jid: Number(m[1]), action: m[2] }); return r })
 on('PATCH', '/discovery/countries/:c', async (m, _q, b) => { unwrap(await sb.from('wp_discovery_countries').update(b).eq('country', m[1])); return { ok: true } })
 
 // ---------- 收藏、資料夾、追蹤、紀錄
@@ -337,7 +337,7 @@ on('DELETE', '/sources/:id', async (m) => {
 })
 on('POST', '/sources/:id/test', async (m) => engine('test_source', { id: Number(m[1]) }))
 on('POST', '/sources/:id/run', async (m) => engine('run_source', { id: Number(m[1]) }))
-on('POST', '/sources/run-all', async () => { unwrap(await sb.from('wp_sources').update({ next_run_at: new Date(0).toISOString() }).eq('enabled', true)); engine('tick').catch(() => {}); return { started: true } })
+on('POST', '/sources/run-all', async () => { throw new ApiError(410, '請開啟指定來源並手動搜尋') })
 on('POST', '/sources/detect', async (_m, _q, b) => engine('detect_feeds', { url: b.url }))
 on('POST', '/import-url', async (_m, _q, b) => engine('import_url', b))
 on('POST', '/link-check', async (_m, _q, b) => engine('check_links', { limit: b.limit || 10 }))

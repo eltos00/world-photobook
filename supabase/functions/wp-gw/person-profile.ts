@@ -4,12 +4,30 @@ type Hit = { url: string; title: string; desc: string; age?: string }
 type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number }>
 const keyPatterns = {
-  height: /(?:height|身高|身長|신장)\s*[:：]?\s*(\d{3}(?:\.\d+)?)\s*(?:cm|公分|センチ)/iu,
-  bust: /(?:bust|胸圍|胸围|バスト)\s*[:：]?\s*(\d{2,3}(?:\.\d+)?)\s*(?:cm|公分|センチ)/iu,
-  waist: /(?:waist|腰圍|腰围|ウエスト)\s*[:：]?\s*(\d{2,3}(?:\.\d+)?)\s*(?:cm|公分|センチ)/iu,
-  hip: /(?:hips?|臀圍|臀围|ヒップ)\s*[:：]?\s*(\d{2,3}(?:\.\d+)?)\s*(?:cm|公分|センチ)/iu,
+  height: /(?:height|身高|身長|신장)\s*[:：]?\s*([^;；｜]{1,32})/iu,
+  bust: /(?:bust|胸圍|胸围|バスト|가슴둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
+  waist: /(?:waist|腰圍|腰围|ウエスト|허리둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
+  hip: /(?:hips?|臀圍|臀围|ヒップ|엉덩이둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
   cup: /(?:日規(?:罩杯)?\s*[:：]?\s*(AA|[A-K])\b|(AA|[A-K])\s*カップ)/iu,
-  birth: /(?:出生日期|生年月日|出生|born|birth date|생년월일)\s*[:：]?\s*(\d{4})[-年/.]\s*(\d{1,2})[-月/.]\s*(\d{1,2})/iu,
+  birth: /(?:出生日期|生年月日|出生|born|birth date|date of birth|생년월일)\s*[:：]?\s*(.{8,30})/iu,
+}
+function dateOf(value: string) {
+  const date=value.match(/^(\d{4})\s*[-年/.년]\s*(\d{1,2})\s*[-月/.월]\s*(\d{1,2})(?=\D|$)/u)
+  const eng=value.match(/^([a-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})(?=\D|$)/i)
+  const m=eng ? 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(eng[1].slice(0,3).toLowerCase())+1 : 0
+  const parts=date?date.slice(1,4):eng&&m?[eng[3],String(m),eng[2]]:[]
+  if (parts.length!==3 || +parts[0]<1900) return ''
+  const iso=parts.map((part,i)=>i===0?part:part.padStart(2,'0')).join('-')
+  const parsed=new Date(iso+'T00:00:00Z')
+  return Number.isFinite(+parsed) && parsed.toISOString().slice(0,10)===iso && +parsed<=Date.now()?iso:''
+}
+function cm(value: string) {
+  const normalized=value.replace(/(\d),(\d)/g,'$1.$2')
+  const feet=normalized.match(/^(\d)\s*(?:['′]|ft|feet)\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:["″]|′′|in|inches))?/i)
+  if (feet) return (+feet[1]*12+Number(feet[2]||0))*2.54
+  const metric=normalized.match(/^(\d{1,3}(?:\.\d+)?)\s*(cm\b|m\b|mm\b|in(?:ches)?\b|["″]|′′|公分|厘米|センチ)/iu)
+  if (!metric) return NaN
+  return +metric[1]*(metric[2].toLowerCase()==='m'?100:metric[2].toLowerCase()==='mm'?.1:/^(?:in|["″]|′′)/i.test(metric[2])?2.54:1)
 }
 const profile = /profile|biograph|プロフィール|プロフィル|프로필|個人資料|个人资料|人物介紹|基本資料|官方|agency/iu
 function canonical(value: string) {
@@ -35,12 +53,11 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
       if (key === 'cup') {
         if (official) fields.cup = (found[1] || found[2]).toUpperCase()
       } else if (key === 'birth') {
-        const y = Number(found[1]), m = Number(found[2]), d = Number(found[3])
-        const date = new Date(Date.UTC(y, m - 1, d))
-        if (y >= 1900 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d && date < new Date()) fields.birth = date.toISOString().slice(0, 10)
+        const date=dateOf(found[1])
+        if (date) fields.birth=date
       } else {
-        const value = Number(found[1])
-        if (value >= (key === 'height' ? 100 : 40) && value <= (key === 'height' ? 240 : 220)) fields[key] = value
+        const value=cm(found[1])
+        if (value >= (key === 'height' ? 100 : 40) && value <= (key === 'height' ? 240 : 220)) fields[key]=Math.round(value*10)/10
       }
     }
     const measures = text.match(/(?:\bB\s*[:：]?|三圍\s*[:：])\s*(\d{2,3})\s*(?:[・/、, -]*W\s*[:：]?|[・/、-])\s*(\d{2,3})\s*(?:[・/、, -]*H\s*[:：]?|[・/、-])\s*(\d{2,3})/iu)

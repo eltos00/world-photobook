@@ -3,7 +3,8 @@
 // (2) MobileNetV2（ImageNet，ONNX）：服裝與場景類別
 // (3) 直接計算：清晰度（拉普拉斯變異數）、亮度、色彩
 // 不做人臉身分辨識、不估計年齡、不推測身形尺寸。所有模型與執行檔放在本站，不呼叫任何外部 API。
-import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision'
+import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision'
+import { appearanceFields } from './image-analysis/modules/appearance-geometry'
 
 const ORT_VER = '1.31.1'
 let ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`
@@ -15,13 +16,31 @@ let cls: any = null
 let clsPromise: Promise<any> | null = null
 const post = (m: any) => (self as any).postMessage(m)
 
+const assetFetch=self.fetch.bind(self)
+self.fetch=(input,init)=>{
+  const request=new Request(input,init)
+  const url=new URL(request.url)
+  if (request.method!=='GET' || (url.origin!==self.location.origin && !request.url.startsWith(ORT_BASE))) {
+    return Promise.reject(new Error('視覺工作執行緒只讀取已設定的模型資源'))
+  }
+  return assetFetch(request)
+}
+let segmenter:Promise<ImageSegmenter> | undefined
+async function getSegmenter() {
+  return segmenter ||= (async()=>{
+    const fs=await FilesetResolver.forVisionTasks(base+'mp',true)
+    return ImageSegmenter.createFromOptions({...fs,wasmLoaderPath:fs.wasmLoaderPath+'#segment'},
+      { baseOptions:{modelAssetPath:base+'models/selfie_segmenter.tflite',delegate:'CPU'},
+        runningMode:'IMAGE',outputConfidenceMasks:true,outputCategoryMask:false })
+  })().catch(error=>{segmenter=undefined;throw error})
+}
 async function getPose() {
   if (pose) return pose
   posePromise ||= (async () => {
     const fs = await FilesetResolver.forVisionTasks(base + 'mp', true)
     pose = await PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: base + 'models/pose_landmarker_lite.task', delegate: 'CPU' }, runningMode: 'IMAGE', numPoses: 4, minPoseDetectionConfidence: 0.4 })
     return pose
-  })()
+  })().catch(error=>{posePromise=null;throw error})
   return posePromise
 }
 async function getCls() {
@@ -32,7 +51,7 @@ async function getCls() {
     ort.env.wasm.numThreads = 1
     cls = await ort.InferenceSession.create(base + 'models/mobilenetv2-12.onnx', { executionProviders: ['wasm'] })
     return cls
-  })()
+  })().catch(error=>{clsPromise=null;throw error})
   return clsPromise
 }
 
@@ -153,11 +172,31 @@ self.onmessage = async (e: MessageEvent) => {
   if (e.data.type === 'init') { base = e.data.base; if (e.data.ortBase) ORT_BASE = e.data.ortBase; return }
   const t0 = performance.now()
   try {
+    if (e.data.type==='warm') {
+      await getPose()
+      if (e.data.classifier) await getCls()
+      post({id,result:true})
+      return
+    }
+    if (e.data.type==='outline') {
+      const landmarks=(await getPose()).detect(bmp).landmarks
+      if (landmarks.length!==1) throw new Error('畫面需有一位清楚可見的人物')
+      const model=await getSegmenter()
+      let fields={}
+      model.segment(bmp,data=>{
+        const mask=data.confidenceMasks?.[data.confidenceMasks.length-1]
+        if (!mask) return
+        const values=mask.getAsFloat32Array()
+        if (values.some(value=>value>=.5)) fields=appearanceFields(values,mask.width,mask.height,landmarks[0],e.data.appearance)
+      })
+      post({id,result:{ok:Object.keys(fields).length>0,fields,module:'appearance',version:'1.0.0',ms:Math.round(performance.now()-t0)}})
+      return
+    }
     const q = quality(bmp, srcW, srcH)
     const res: any = { ok: true, people: 0, quality: { level: q.level, w: q.w, h: q.h, sharp: q.sharp, luma: q.luma }, tone: q.tone }
     const [pr, cr] = await Promise.allSettled([
       getPose().then((p) => readPose(p.detect(bmp).landmarks as any, bmp.width / bmp.height)),
-      getCls().then(() => classify(bmp)),
+      e.data.classifier ? classify(bmp) : Promise.resolve({}),
     ])
     if (pr.status === 'fulfilled') Object.assign(res, pr.value)
     else { res.ok = false; res.error = '姿勢模型載入失敗：' + String((pr.reason as Error)?.message || pr.reason).slice(0, 120) }
@@ -167,6 +206,7 @@ self.onmessage = async (e: MessageEvent) => {
     res.ms = Math.round(performance.now() - t0)
     post({ id, result: res })
   } catch (err) {
+    if (e.data.type==='warm' || e.data.type==='outline') { post({id,error:String((err as Error)?.message||err)}); return }
     post({ id, result: { ok: false, error: String((err as Error)?.message || err).slice(0, 160), ms: Math.round(performance.now() - t0), people: 0, quality: { level: '無法判斷', w: srcW, h: srcH, sharp: 0, luma: 0 } } })
   } finally { try { bmp.close() } catch { /* 略過 */ } }
 }

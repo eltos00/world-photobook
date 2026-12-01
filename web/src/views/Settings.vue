@@ -52,7 +52,6 @@
 
     <section class="panel">
       <h2 class="serif">雲端自動更新</h2>
-      <label class="check"><input v-model="s.auto_update" type="checkbox" @change="save({ auto_update: s.auto_update })" />自動更新已啟用的來源（雲端排程每分鐘檢查一次到期工作，電腦與手機關機也會執行）</label>
       <div class="row">
         <span class="muted">預設更新頻率</span>
         <select v-model.number="s.default_interval" class="select" style="max-width:180px">
@@ -94,25 +93,11 @@
       <label class="check"><input type="checkbox" :checked="personaOn" @change="setPersona(($event.target as HTMLInputElement).checked)" />在照片檢視器顯示「人物資訊」面板（預設收合）</label>
       <p class="muted small">姓名、年齡、身高、三圍只取自原始網頁文字或你自己輸入的資料；服裝、攝影風格、姿勢、構圖與畫質由本機 AI 在你的裝置上分析（MediaPipe Pose ＋ MobileNetV2，首次使用約下載 35 MB，不消耗任何搜尋 API 額度）。不做人臉辨識、不以外貌推測年齡、國籍或身形尺寸。</p>
       <button class="btn small" @click="clearPersona">清除本機分析紀錄</button>
-      <h3 class="serif" style="margin:14px 0 6px;font-size:16px">圖片內容理解模型</h3>
-      <label class="field">選擇模型
-        <select class="input" :value="capState.model" @change="setVisionModel(($event.target as HTMLSelectElement).value)">
-          <option v-for="m in VISION_MODELS" :key="m.id" :value="m.id">{{ m.name }}（{{ m.size }}）</option>
-        </select>
-      </label>
-      <p class="muted small">{{ VISION_MODELS.find((m) => m.id === capState.model)?.note }}</p>
-      <template v-if="capState.model">
-        <label class="check"><input type="checkbox" :checked="capState.auto" @change="setAutoCaption(($event.target as HTMLInputElement).checked)" />打開人物資訊面板時自動描述照片（較耗電）</label>
-        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
-          <button class="btn small primary" :disabled="capState.status === 'loading'" @click="loadVision().catch(() => {})">{{ capState.status === 'ready' ? '已載入' : capState.status === 'loading' ? `下載／載入中 ${capProgress()}%` : '下載並載入模型' }}</button>
-          <button class="btn small" @click="delVision">刪除已下載的模型</button>
-        </div>
-        <p class="muted small">裝置：{{ capState.device ? (capState.device === 'webgpu' ? (capState.f16 ? 'WebGPU（支援 f16）' : 'WebGPU') : 'WASM（CPU 備援）') : '載入時自動偵測' }}<template v-if="capState.error">｜錯誤：{{ capState.error }}</template></p>
-      </template>
     </section>
+    <ModelCenter />
 
     <section class="panel">
-      <h2 class="serif">AI 輔助（選配）</h2>
+      <h2 class="serif">自訂 AI 搜尋輔助（選配）</h2>
       <p class="small">推薦改用免費的 <router-link to="/ai" class="gold">本機 AI 助手</router-link>：模型直接在手機上執行，不需金鑰也不收費。下方雲端 API 設定可留空。</p>
       <p class="muted small">雲端無法連到你電腦上的 Ollama；請使用可從網際網路存取的 OpenAI 相容 API。AI 不是必要功能。只用於翻譯標題、擴充搜尋詞、整理別名；AI 產生的內容一律標記為待確認，不會建立人物、網址或來源資料。</p>
       <label class="check"><input v-model="aiCfg.enabled" type="checkbox" />啟用 AI 輔助</label>
@@ -147,7 +132,6 @@
       <h2 class="serif">一鍵清除資料</h2>
       <p class="muted small">照片本身從未下載或存到網站：雲端只存原站圖片網址、作者、授權與比對用的雜湊值；圖片都是瀏覽時直接從原站（Wikimedia Commons 等）載入。下列項目可分別清除。</p>
       <label class="check"><input v-model="clr.collected" type="checkbox" />雲端收錄資料：人物、相簿、照片索引、寫真集書目、虛擬寫真集、探索紀錄</label>
-      <label v-if="clr.collected" class="check sub"><input v-model="clr.restart" type="checkbox" />清除後自動重新開始全球探索</label>
       <label class="check"><input v-model="clr.personal" type="checkbox" :disabled="clr.collected" />個人紀錄：收藏、追蹤、瀏覽紀錄、閱讀進度{{ clr.collected ? '（清除收錄資料時會一併清除）' : '' }}</label>
       <label class="check"><input v-model="clr.device" type="checkbox" />這台裝置：照片縮圖快取、本機 AI 模型、本機設定（不會登出）</label>
       <p class="muted small">保留：帳號、來源設定、授權規則、字典與系統設定。</p>
@@ -167,11 +151,10 @@ import { api, get, post, put, searchEngine } from '../api'
 import { sb } from '../sb'
 import { useApp } from '../stores/app'
 import { personaEnabled, setPersonaEnabled } from '../persona'
-import { VISION_MODELS, capState, capProgress, loadVision, setVisionModel, setAutoCaption, deleteVisionModel } from '../caption'
+import ModelCenter from '../components/ModelCenter.vue'
 const app = useApp()
 const personaOn = ref(personaEnabled())
 function setPersona(on: boolean) { setPersonaEnabled(on); personaOn.value = on; app.toast(on ? '已啟用（重新打開照片後生效）' : '已停用') }
-async function delVision() { if (!confirm('刪除已下載的圖片理解模型檔？之後使用需重新下載。')) return; try { await deleteVisionModel(); app.toast('已刪除') } catch { app.toast('模型快取暫無法刪除') } }
 function clearPersona() { try { localStorage.removeItem('wp-persona-vision') } catch { /* 略過 */ } app.toast('已清除本機 AI 分析紀錄（你輸入的人物資料保留）') }
 const s = reactive<any>({})
 const themes = [
@@ -223,7 +206,7 @@ async function changePw() {
   if (error) app.toast(error.message, 'error'); else { pw.new = pw.again = ''; app.toast('密碼已更新') }
 }
 async function logout() { await sb.auth.signOut(); location.reload() }
-const clr = reactive({ collected: false, personal: false, device: false, restart: false })
+const clr = reactive({ collected: false, personal: false, device: false })
 const clrConfirm = ref('')
 const clrBusy = ref(false)
 async function clearAll() {
@@ -233,7 +216,7 @@ async function clearAll() {
   try {
     const scopes = [clr.collected && 'collected', (clr.personal || clr.collected) && 'personal'].filter(Boolean)
     if (scopes.length) {
-      const { error } = await sb.rpc('wp_clear_data', { scopes, restart: clr.collected && clr.restart })
+      const { error } = await sb.rpc('wp_clear_data', { scopes, restart: false })
       if (error) throw new Error(error.message)
       done.push(clr.collected ? '雲端收錄資料與個人紀錄' : '個人紀錄')
     }

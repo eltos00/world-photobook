@@ -1,3 +1,4 @@
+import { commonsSearch } from './commons-search.ts';
 import { lookupPerson } from './person-profile.ts';
 // 世界寫真館 V3.2：搜尋閘道（多搜尋引擎自動切換＋原子化額度管理）
 // 所有網頁／圖片搜尋都經過這裡：先以資料庫原子化預留額度（並行也不會超出上限），額度不足、未設定或失敗時自動改用下一個來源。
@@ -8,6 +9,7 @@ import { bad, hostOf, sourceType } from "./filters.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-wp-worker", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+const CANDID = /偷拍|盜拍|非自願|paparazzi|creepshot|hidden camera|voyeur|candid stranger/i;
 const UA = "WorldPhotobook/3.2 (https://eltos00.github.io/world-photobook/; private personal photo index)";
 
 class GwErr extends Error { kind: string; constructor(kind: string, message: string) { super(message); this.kind = kind; } }
@@ -216,7 +218,7 @@ async function search(a: any) {
         const results = [];
         for (const x of raw as WebHit[]) {
           const url = String(x.url || ""), title = String(x.title || "").replace(/<[^>]+>/g, ""), desc = String(x.desc || "").replace(/<[^>]+>/g, "");
-          if (!/^https?:\/\//.test(url)) continue;
+          if (!/^https?:\/\//.test(url)) { hidden.invalid_url = (hidden.invalid_url || 0) + 1; continue; }
           const w = bad(`${title} ${desc} ${url}`); if (w) { hidden[w] = (hidden[w] || 0) + 1; continue; }
           const host = hostOf(url);
           const type = sourceType(host, `${title} ${desc}`);
@@ -227,9 +229,10 @@ async function search(a: any) {
       }
       const items = [];
       for (const x of raw as ImgHit[]) {
-        if (!x.page_url || !x.thumb) continue;
-        const w = bad(`${x.title} ${x.page_url} ${x.image_url}`); if (w) { hidden[w] = (hidden[w] || 0) + 1; continue; }
-        items.push({ ...x, host: hostOf(x.page_url), provider: k });
+        if (!x.page_url || !x.thumb || !x.image_url) { hidden.missing_image = (hidden.missing_image || 0) + 1; continue; }
+        const text = `${x.title} ${x.desc || ''} ${x.page_url} ${x.image_url}`;
+        const w = bad(text) || (CANDID.test(text) ? 'nonconsensual_hint' : ''); if (w) { hidden[w] = (hidden[w] || 0) + 1; continue; }
+        items.push({ ...x, host: hostOf(x.page_url), type: sourceType(hostOf(x.page_url), x.title), provider: k });
       }
       return { ok: true, provider: k, name: p.name, items, raw: raw.length, hidden, switched, api_calls: apiCalls, quota };
     } catch (e) {
@@ -266,6 +269,7 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
       case "search": return json(await search(b));
+      case "commons_search": return json(await commonsSearch(b));
       case "person_profile": return json(await lookupPerson(b, ["gemini"], search)); // 與線上版一致：Brave 停用或用完時改用 Serper／SerpApi（只用免費額度）
       case "status": return json(await status());
       case "set_key": {
