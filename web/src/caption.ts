@@ -10,7 +10,7 @@ export const VISION_MODELS: VisionModel[] = [
 
 export const capState = reactive({
   model: (() => { try { return localStorage.getItem('wp-vlm') || '' } catch { return '' } })(),
-  auto: (() => { try { return localStorage.getItem('wp-vlm-auto') === '1' } catch { return false } })(),
+  auto: (() => { try { return localStorage.getItem('wp-vlm-auto') !== '0' } catch { return true } })(), // V6：預設自動描述
   status: 'idle' as 'idle' | 'loading' | 'ready' | 'error',
   device: '' as '' | 'webgpu' | 'wasm',
   f16: false,
@@ -95,6 +95,7 @@ export async function deleteVisionModel() {
 const CKEY = 'wp-caption'
 const load = (): Record<string, { text: string; ms: number; at: number }> => { try { return JSON.parse(localStorage.getItem(CKEY) || '{}') } catch { return {} } }
 export const getCaption = (p: any) => load()[photoKey(p)] || null
+export function forgetCaption(p: any) { const all = load(); delete all[photoKey(p)]; try { localStorage.setItem(CKEY, JSON.stringify(all)) } catch { /* 略過 */ } }
 function putCaption(p: any, v: { text: string; ms: number }) {
   const all = load(); all[photoKey(p)] = { ...v, at: Date.now() }
   const ks = Object.keys(all); if (ks.length > 300) for (const k of ks.slice(0, ks.length - 300)) delete all[k]

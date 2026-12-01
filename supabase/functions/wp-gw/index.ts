@@ -261,7 +261,7 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
       case "search": return json(await search(b));
-      case "person_profile": return json(await lookupPerson(b, PROVIDERS.filter((p) => p.key !== "brave").map((p) => p.key), search));
+      case "person_profile": return json(await lookupPerson(b, ["gemini"], search)); // V6：Brave 停用或用完時改用 Serper／SerpApi（只用免費額度）
       case "status": return json(await status());
       case "set_key": {
         const p = P[s(b.provider, 20)];

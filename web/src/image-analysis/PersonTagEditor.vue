@@ -20,10 +20,8 @@
       <label v-for="key in profileKeys" :key="key">{{ publicLabels[key] }}
         <input v-model.trim="fields[key]" class="input small" :placeholder="key === 'birth' ? 'YYYY-MM-DD' : key === 'cup' ? '日規' : 'cm'" />
       </label>
-      <label>本人或經紀公司官方人物頁 <input v-model.trim="fields.officialUrl" type="url" class="input small" /></label>
+      <label>本人或經紀公司官方人物頁 <input v-model.trim="fields.officialUrl" type="url" class="input small" placeholder="https://…（填了會優先採用該頁資料）" /></label>
       <div class="actions">
-        <button class="btn small" :disabled="busy" @click="save">儲存人物修正</button>
-        <button class="btn small" :disabled="busy" @click="refresh">重新搜尋公開資料</button>
         <button class="btn small" :disabled="busy" @click="apply(null)">解除此照片標記</button>
       </div>
     </template>
@@ -32,7 +30,7 @@
 </template>
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
-import { createPerson, findPeople, personName, refreshProfile, saveOverride, tagPhotos, type Person, type Profile } from './people-store'
+import { createPerson, findPeople, personName, saveOverride, tagPhotos, type Person, type Profile } from './people-store'
 import { fieldValue, profileKeys, publicLabels } from './profile-fields'
 import { sourceUrl } from './sizes'
 
@@ -44,9 +42,19 @@ const batch = ref(false)
 const busy = ref(false)
 const status = ref('')
 const fields = reactive<Record<string, string>>({})
-watch(() => props.profile, (profile) => {
-  for (const key of ['name', 'officialUrl', ...profileKeys]) fields[key] = profile?.overrides[key] || ''
+let loading = false
+watch(() => props.profile?.person.id, () => {
+  loading = true
+  for (const key of ['name', 'officialUrl', ...profileKeys]) fields[key] = props.profile?.overrides[key] || ''
+  queueMicrotask(() => { loading = false })
 }, { immediate: true })
+// 修正後自動儲存（停止輸入 0.8 秒），存到人物檔案，同一人物已確認的照片全部共用；AI 不會覆蓋
+let timer = 0
+watch(fields, () => {
+  if (loading || !props.profile) return
+  clearTimeout(timer)
+  timer = window.setTimeout(() => void save(), 800)
+})
 
 async function action(fn: () => Promise<void>) {
   if (busy.value) return
@@ -84,15 +92,7 @@ function save() {
       if (valid[key] && !fieldValue(key, valid[key])) throw new Error('請檢查' + publicLabels[key] + '的格式')
     }
     emit('updated', await saveOverride(id, valid))
-    status.value = '已儲存修正'
-  })
-}
-function refresh() {
-  return action(async () => {
-    const id = props.profile?.person.id
-    if (!id) return
-    emit('updated', await refreshProfile(id, true))
-    status.value = '已讀取公開資料'
+    status.value = '已自動儲存'
   })
 }
 </script>
