@@ -2,7 +2,7 @@
 import { db } from "./db.ts";
 import { FetchError } from "./net.ts";
 import { buildQueries, engineConfigs, engineSearch, searchPrefs } from "./engines.ts";
-import { repairAll, sourceDetect, sourceRun, sourcesStats, sourcesTick, sourceTestAll, layerBrave } from "./sources2.ts";
+import { repairAll, sourceDetect, sourceRun, sourcesStats, sourceTestAll, layerBrave } from "./sources2.ts";
 import { dictionary } from "./text.ts";
 import { clearSeen, engineStats, flickrTest, MODES, multiSearch } from "./multi.ts";
 import { BraveError, braveSearch, braveTest, DEFAULT_TERMS, errors as braveErrors, REGIONS, THEME_LABEL, termsDict, usage } from "./brave.ts";
@@ -46,7 +46,7 @@ Deno.serve(async (req) => {
         return json(r);
       }
       case "sources_repair_all": return json(await repairAll({ dry_run: b.dry_run !== false, brave: !!b.brave, ids: b.ids }));
-      case "sources_tick": return json(await sourcesTick());
+      case "sources_tick": return json({ skipped: "來源搜尋需使用者主動啟動" });
       case "multi_search": return json(await multiSearch(b, Date.now() + 125000));
       case "engine_stats": return json({ engines: await engineStats(), prefs: await searchPrefs(), modes: Object.fromEntries(Object.entries(MODES).map(([k, v]) => [k, v.label])) });
       case "flickr_test": return json(await flickrTest());

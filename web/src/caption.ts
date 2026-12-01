@@ -1,5 +1,6 @@
 // 本機圖片內容理解（Qwen3.5-0.8B）：模型選擇、下載／載入／刪除、圖片描述（可中止）與結果快取
 import { reactive } from 'vue'
+import { modelLoaded,modelSettings,modelWork,registerModel } from './model-manager'
 import { photoKey } from './persona'
 import { clearSmolModelCache } from './image-analysis/model-cache'
 
@@ -57,6 +58,7 @@ function getWorker() {
   return worker
 }
 async function detect() {
+  if (modelSettings.device==='wasm') return { device:'wasm' as const, f16:false }
   try {
     const a = 'gpu' in navigator ? await (navigator as any).gpu.requestAdapter() : null
     return a ? { device: 'webgpu' as const, f16: !!a.features?.has?.('shader-f16') } : { device: 'wasm' as const, f16: false }
@@ -86,7 +88,7 @@ export function loadVision(): Promise<void> {
       w.addEventListener('message', h)
       w.postMessage({ type: 'load', device: g.device, f16: g.f16, selection })
     })
-    if (token === generation) capState.status = 'ready'
+    if (token === generation) { capState.status = 'ready'; modelLoaded('caption') }
   })().catch((e) => {
     if (token !== generation) throw e
     const m = String(e?.message || e)
@@ -104,6 +106,7 @@ export function unloadVision() {
   capState.status = 'idle'
 }
 /** 刪除已下載的 Qwen3.5 模型檔（只刪這個模型，不影響文字 AI） */
+registerModel('caption',unloadVision)
 export async function deleteVisionModel() {
   const smol = capState.model === 'smolvlm2-500m'
   const pattern = smol ? /SmolVLM2-500M-Video-Instruct/i : /Qwen3\.5-0\.8B/i
@@ -147,29 +150,31 @@ export async function describe(p: any, url: string, signal: AbortSignal): Promis
   }
   if (signal.aborted) throw new Error('已取消')
   const selection = capState.model
-  await loadVision()
-  if (signal.aborted) throw new Error('已取消')
-  const id = ++seq
-  const w = getWorker()
-  const res = await new Promise<any>((ok, fail) => {
-    const clear = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
-      waiting.delete(id)
-    }
-    const onAbort = () => {
-      clear()
-      w.postMessage({ type: 'interrupt', id })
-      fail(new Error('已取消'))
-    }
-    const timer = setTimeout(() => {
-      clear()
-      unloadVision()
-      fail(new Error('圖片理解超時，已沿用輕量分析'))
-    }, 75_000)
-    signal.addEventListener('abort', onAbort, { once: true })
-    waiting.set(id, { ok: (r) => { clear(); ok(r) }, fail: (e) => { clear(); fail(e) } })
-    w.postMessage({ type: 'describe', id, blob })
+  const res = await modelWork('caption',signal,async()=>{
+    await loadVision()
+    signal.throwIfAborted()
+    if (selection!==capState.model) throw new Error('模型已切換')
+    const id=++seq, w=getWorker()
+    return new Promise<any>((ok, fail) => {
+      const clear = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+        waiting.delete(id)
+      }
+      const onAbort = () => {
+        clear()
+        w.postMessage({ type: 'interrupt', id })
+        fail(new Error('已取消'))
+      }
+      const timer = setTimeout(() => {
+        clear()
+        unloadVision()
+        fail(new Error('圖片理解超時，已沿用輕量分析'))
+      }, 75_000)
+      signal.addEventListener('abort', onAbort, { once: true })
+      waiting.set(id, { ok: (r) => { clear(); ok(r) }, fail: (e) => { clear(); fail(e) } })
+      w.postMessage({ type: 'describe', id, blob })
+    })
   })
   if (res.interrupted || signal.aborted) throw new Error('已取消')
   if (!res.text) throw new Error('模型沒有產生描述')

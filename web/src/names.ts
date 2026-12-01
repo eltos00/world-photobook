@@ -53,10 +53,11 @@ export function looksLikeName(s: string) {
   return t.length >= 2 && t.length <= 40 && !/https?:/.test(t)
 }
 
-export async function resolveName(q: string): Promise<NameHit | null> {
+export async function resolveName(q: string, allowExternal = false): Promise<NameHit | null> {
   const key = norm(q)
   if (!looksLikeName(key)) return null
-  if (cache.has(key)) return cache.get(key)!
+  const cacheKey = (allowExternal ? 'web:' : 'local:') + key
+  if (cache.has(cacheKey)) return cache.get(cacheKey)!
   const c = await loadConverter()
   const variants = new Set([key, norm(c.s2t(key)), norm(c.t2s(key))])
   let hit: NameHit | null = null
@@ -72,7 +73,7 @@ export async function resolveName(q: string): Promise<NameHit | null> {
   } catch { /* 未登入或無資料時略過 */ }
 
   // 2) Wikidata（完全符合姓名或別名的人物）
-  if (!hit) {
+  if (!hit && allowExternal) {
     try {
       const lang = langOf(key)
       const s = await wd({ action: 'wbsearchentities', search: q.trim(), language: lang, uselang: 'zh-tw', type: 'item', limit: '7' })
@@ -99,6 +100,6 @@ export async function resolveName(q: string): Promise<NameHit | null> {
       }
     } catch { /* 網路錯誤時只用本機資料 */ }
   }
-  cache.set(key, hit)
+  if (hit || allowExternal) cache.set(cacheKey, hit)
   return hit
 }

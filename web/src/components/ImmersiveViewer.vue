@@ -38,6 +38,8 @@
       <div class="meta">
         <span class="q" :class="qualityClass">{{ qualityLabel }}</span>
         <a v-if="origLink" class="chip openorig ui-click" :href="origLink" target="_blank" rel="noopener noreferrer" @pointerdown.stop>開啟原圖 ↗</a>
+        <button v-if="cur.display === true && nat.w && !hugeBusy && !upg[idx]" class="chip" @click="tryUpgrade">尋找較大原圖</button>
+        <span v-if="hugeStatus" class="muted small" role="status">{{ hugeStatus }}</span>
         <span v-if="shownDim"> · {{ shownDim }}</span><span v-else-if="cur.width"> · 原圖 {{ cur.width }}×{{ cur.height }}</span><span v-else> · 解析度待確認</span>
         <span> · {{ Math.round(z.s * 100) }}%</span>
         <span v-if="cur.author"> · 攝影：<a v-if="cur.author_url" :href="cur.author_url" target="_blank" rel="noopener noreferrer" class="gold">{{ cur.author }}</a><template v-else>{{ cur.author }}</template><template v-if="cur.engine === 'unsplash'"> on <a :href="'https://unsplash.com/?utm_source=world_photobook&utm_medium=referral'" target="_blank" rel="noopener noreferrer" class="gold">Unsplash</a></template><template v-else-if="cur.engine === 'pixabay'"> on Pixabay</template></span>
@@ -143,7 +145,8 @@ async function loadSaved(i: number) {
 }
 const aiOn = ref(true)
 const srBusy = ref(false), srMsg = ref(''), srPct = ref(-1), srDetail = ref('')
-const tried = new Set<number>()
+const hugeBusy=ref(false), hugeStatus=ref('')
+let upgradeJob:{stop:boolean}|undefined
 const src = computed(() => (aiOn.value && aiRes[idx.value]?.url) || (tier.value === 0 && upg[idx.value]?.url) || baseSrc.value)
 const qualityLabel = computed(() => aiOn.value && aiRes[idx.value] ? (aiRes[idx.value].saved ? 'AI 超高清・已保存（非原圖）' : 'AI 超高清（非原圖）') : tier.value === 0 && upg[idx.value] ? '原站大圖' : list.value[tier.value]?.label || '僅原站瀏覽')
 const qualityClass = computed(() => aiOn.value && aiRes[idx.value] ? 'ai' : tier.value === 0 && upg[idx.value] ? 'full' : list.value[tier.value]?.kind || 'none')
@@ -163,12 +166,29 @@ const srWhy = computed(() => {
   if (nat.w && Math.max(nat.w, nat.h) >= 4096 && !aiRes[idx.value]) return '已是超高畫質（長邊 ≥ 4096px），不需要 AI 處理'
   return ''
 })
+function stopUpgrade() {
+  if (upgradeJob) upgradeJob.stop=true
+  upgradeJob=undefined
+  hugeBusy.value=false
+  hugeStatus.value=''
+}
 async function tryUpgrade() {
-  const i = idx.value
-  if (tried.has(i) || list.value[tier.value]?.kind !== 'full' || tier.value !== 0 || upg[i] || aiRes[i]) return
-  tried.add(i)
-  const r = await findLarger(baseSrc.value, nat.w)
-  if (r) upg[i] = r
+  const i=idx.value
+  const source=baseSrc.value
+  if (hugeBusy.value || cur.value.display!==true || list.value[tier.value]?.kind!=='full' ||
+      upg[i] || aiRes[i] || !nat.w || !hotlinkOk(source)) {
+    hugeStatus.value='目前沒有可探查的原圖來源'
+    return
+  }
+  const request={stop:false}; upgradeJob=request
+  hugeBusy.value=true
+  hugeStatus.value='正在探查較大原圖'
+  try {
+    const result=await findLarger(source,nat.w,request)
+    if (request.stop || idx.value!==i) return
+    if (result) upg[i]=result
+    hugeStatus.value=result?'已找到較大版本':'未找到較大的公開版本'
+  } finally { if (upgradeJob===request) hugeBusy.value=false }
 }
 async function srClick() {
   const i = idx.value
@@ -261,7 +281,6 @@ function onLoad() {
   loaded.value = true
   const im = imgBox.el; if (im) { nat.w = im.naturalWidth; nat.h = im.naturalHeight }
   preload()
-  tryUpgrade()
 }
 function onError() {
   const t = list.value[tier.value]
@@ -282,7 +301,7 @@ watch(src, () => {
 // 換頁時若圖片已在快取中（前後頁預載過），load 事件不會再觸發，需自行檢查，否則「載入中」會一直顯示
 watch(src, () => nextTick(() => { const im = imgBox.el; if (im && im.complete && im.naturalWidth) onLoad() }))
 watch(idx, (i) => { loadSaved(i); loadSaved(i + 1) }, { immediate: true })
-watch(idx, () => { tier.value = 0; hi.value = false; loaded.value = false; z.s = 1; z.x = 0; z.y = 0; nat.w = 0; emit('index', idx.value) })
+watch(idx, () => { stopUpgrade(); tier.value = 0; hi.value = false; loaded.value = false; z.s = 1; z.x = 0; z.y = 0; nat.w = 0; emit('index', idx.value) })
 // 放大超過 1.4 倍時，若來源允許則換成原圖，細節不會只是放大的模糊預覽
 watch(() => z.s > 1.4, (big) => { if (big && cur.value.display && !hi.value && src.value !== cur.value.image_url) { hi.value = true; tier.value = 0 } })
 
@@ -578,6 +597,7 @@ onMounted(() => {
   poke()
 })
 onBeforeUnmount(() => {
+  stopUpgrade()
   stop(); cancelAnimationFrame(wheelRaf); clearInterval(timer); clearTimeout(ui_.t); clearTimeout(tapT)
   document.removeEventListener('keydown', onKey); removeEventListener('resize', onResize)
   for (const im of pre.values()) im.src = ''

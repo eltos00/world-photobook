@@ -1,3 +1,4 @@
+import { publicBirth, publicCm } from './public-units'
 import { pageInfo } from '../persona'
 import { sourceUrl } from './sizes'
 
@@ -63,10 +64,12 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
       if ([p?.['@type']].flat().some((type) => type === 'Person' || type === 'https://schema.org/Person')) {
         const name = text(p.name)
         if (name && !staff.test(name)) {
-          const birth = /^\d{4}-\d{2}-\d{2}$/.test(p.birthDate) ? String(p.birthDate) : undefined
-          const rawHeight = typeof p.height === 'object' && ['CMT', 'cm'].includes(p.height?.unitCode || p.height?.unitText)
-            ? Number(p.height?.value) : Number(text(p.height).match(/^(\d{3}(?:\.\d+)?)\s*cm$/i)?.[1])
-          subject.set(name, { ...subject.get(name), ...(birth ? { birth } : {}), ...(rawHeight >= 100 && rawHeight <= 240 ? { height: rawHeight } : {}) })
+          const birth = publicBirth(String(p.birthDate || ''))
+          const heightValue = typeof p.height === 'object'
+            ? String(p.height?.value || '')+' '+({CMT:'cm',MTR:'m',INH:'in'}[String(p.height?.unitCode) as 'CMT'|'MTR'|'INH'] || p.height?.unitText || '')
+            : text(p.height)
+          const rawHeight = publicCm(heightValue,100,240)
+          subject.set(name, { ...subject.get(name), ...(birth ? { birth } : {}), ...(rawHeight != null ? { height: rawHeight } : {}) })
         }
       }
     }

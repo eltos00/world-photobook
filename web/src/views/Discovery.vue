@@ -1,189 +1,215 @@
 <template>
-  <div class="page">
-    <div class="eyebrow">GLOBAL DISCOVERY</div>
-    <h1 class="page-title">全球人物與寫真探索</h1>
-    <p class="page-sub">不需要輸入任何人名。系統從 Wikidata 公開人物資料、Wikimedia Commons 等合法來源自動找出成年公眾人物與公開授權相簿，並在雲端背景持續執行，電腦或手機關閉也不影響。</p>
-
-    <section v-if="running" class="panel live">
-      <div class="row head">
-        <span class="pulse" :class="running.status" />
-        <b class="serif">{{ modeName[running.mode] || running.mode }}</b>
-        <span class="badge" :class="running.status === 'running' ? 'ok' : 'warn'">{{ statusName[running.status] }}</span>
-        <span class="muted small">任務 #{{ running.id }} · 目標 {{ running.target ? running.target + ' 張照片（達到自動停止）' : '持續探索（需手動停止）' }}</span>
-        <span class="spacer" />
-        <button v-if="running.status === 'running'" class="btn small" @click="control(running.id, 'pause')">暫停</button>
-        <button v-if="running.status === 'paused' || running.status === 'queued'" class="btn small primary" @click="control(running.id, 'resume')">繼續</button>
-        <button class="btn small danger" @click="control(running.id, 'stop')">停止</button>
-      </div>
-      <div class="now">
-        <div><span class="muted small">目前探索國家</span><b>{{ countryName(running.current_country) || '—' }}</b></div>
-        <div class="src"><span class="muted small">目前搜尋來源</span><b>{{ running.current_source || '等待排程（每分鐘執行一次）' }}</b></div>
-        <div><span class="muted small">探索耗時</span><b>{{ elapsed(running) }}</b></div>
-      </div>
-      <div class="stats">
-        <div v-for="s in statDefs" :key="s.k" class="stat"><b>{{ running.stats?.[s.k] ?? 0 }}</b><span>{{ s.l }}</span></div>
-      </div>
-      <div v-if="running.target" class="bar"><i :style="{ width: Math.min(100, (running.stats?.photos_new || 0) / running.target * 100) + '%' }" /></div>
-      <div v-if="Object.keys(running.by_country || {}).length" class="byc">
-        <span v-for="(v, c) in running.by_country" :key="c" class="chip">{{ countryName(String(c)) }} · {{ v.albums }} 套</span>
-      </div>
-      <div v-if="found.length" class="found">
-        <div class="muted small">本次找到的照片（點擊即可全螢幕預覽；標「待審」的需到待審核區判定後才會出現在照片頁）</div>
-        <div class="strip">
-          <button v-for="(p, i) in found" :key="p.id" class="ph" @click="openAt(i)">
-            <img :src="(p.thumb_url || '').replace(/\/\d+px-/, '/250px-')" loading="lazy" referrerpolicy="no-referrer" alt="" />
-            <span v-if="p.review_state === 'queued'" class="tag">待審</span>
-          </button>
+  <main class="page">
+    <h1 class="page-title">{{ diagnostics ? '搜尋診斷' : '全球智慧搜尋' }}</h1>
+    <div class="row opts"><RouterLink to="/discovery" class="chip">搜尋控制</RouterLink><RouterLink to="/search-diagnostics" class="chip">搜尋診斷</RouterLink><RouterLink to="/search-gallery" class="chip">歷史圖庫</RouterLink></div>
+    <section v-if="!diagnostics" class="panel control">
+      <form class="control" @submit.prevent="startRound" @change="savePreferences">
+        <label>搜尋方向或公開人物 <input v-model.trim="searchState.settings.q" class="input" placeholder="例如：時尚雜誌的自然光人像" maxlength="120" /></label>
+        <div class="row opts">
+          <button type="button" class="chip" :disabled="!searchState.settings.q.trim()" @click="applyDirection">套用主題與語言建議</button>
+          <span v-if="direction" class="muted small">{{ direction }}</span>
         </div>
-      </div>
-      <details v-if="running.errors?.length" class="errs">
-        <summary>失效來源與錯誤紀錄（{{ running.errors.length }}）</summary>
-        <div v-for="(e, i) in running.errors" :key="i" class="small"><span class="muted">{{ e.at.slice(5, 16).replace('T', ' ') }} {{ countryName(e.country) }}</span> {{ e.message }}</div>
+        <div class="row opts">
+          <label>模式 <select v-model="searchState.settings.mode" class="select"><option v-for="(label,key) in modes" :key="key" :value="key">{{ label }}</option></select></label>
+          <label>目標 <input v-model.number="searchState.settings.target" class="input" type="number" min="1" max="5000" list="targets" /><datalist id="targets"><option v-for="n in [50,100,200,500]" :key="n" :value="n" /></datalist></label>
+          <label>單次操作請求上限 <input v-model.number="searchState.settings.maxCalls" class="input" type="number" min="1" max="100" /></label>
+        </div>
+        <details><summary>主題、語言、地區與來源</summary>
+          <div class="row opts">
+            <label v-for="(topic,i) in themes" :key="topic"><input v-model="searchState.settings.topics" type="checkbox" :value="i" /> {{ topic }}</label>
+          </div>
+          <div class="row opts">
+            <label v-for="(locale,key) in locales" :key="key"><input v-model="searchState.settings.languages" type="checkbox" :value="key" /> {{ locale[0] }}</label>
+          </div>
+          <div class="row opts">
+            <label v-for="(label,key) in sourceNames" :key="key"><input v-model="searchState.settings.providers" type="checkbox" :value="key" /> {{ label }}</label>
+          </div>
+          <div class="row opts">
+            <label>來源地區 <select v-model="searchState.settings.region" class="select"><option value="">依語言輪替</option><option v-for="code in regions" :key="code">{{ code }}</option></select></label>
+            <label>最低已知長邊 <select v-model.number="searchState.settings.minEdge" class="select"><option :value="0">不限</option><option v-for="n in [640,1024,2048,3840]" :key="n">{{ n }}</option></select></label>
+          </div>
+        </details>
+        <div class="row opts">
+          <button class="btn primary" :disabled="!searchState.ready || searchState.running">開始搜尋</button>
+          <button v-if="round?.status==='running'" type="button" class="btn" @click="stopRound('paused')">暫停</button>
+          <button v-else-if="round && round.status!=='done'" type="button" class="btn" @click="resumeRound">繼續</button>
+          <button v-if="searchState.running" type="button" class="btn danger" @click="stopRound()">停止</button>
+        </div>
+        <p v-if="searchState.error || searchState.sync" class="muted small" role="status">{{ searchState.error || searchState.sync }}</p>
+      </form>
+      <details>
+        <summary>搜尋偏好</summary>
+        <div class="row opts"><label><input v-model="searchState.pref.paused" type="checkbox" @change="savePreferences" /> 暫停學習</label>
+          <button class="btn small" @click="reset">重設偏好</button></div>
+        <div v-for="(weight,i) in searchState.pref.ratios" :key="i" class="row opts">
+          <label>{{ ['已知喜好','相近主題','新主題'][i] }} <input class="input" type="number" min="0" max="100" :value="weight" @change="ratio(i,$event)" /></label>
+        </div>
+        <div v-for="(score,key) in searchState.pref.scores" :key="key" class="row opts">
+          <span>{{ preferenceLabel(key) }}</span>
+          <input class="input" type="number" :aria-label="preferenceLabel(key)" min="-100" max="100" :value="score" @change="weight(key,$event)" />
+          <label><input type="checkbox" :checked="searchState.pref.locked.includes(key)" @change="lock(key)" /> 鎖定</label>
+          <button class="chip" @click="delete searchState.pref.scores[key]; savePreferences()">取消</button>
+        </div>
+        <form class="row opts" @submit.prevent="blockHost">
+          <input v-model.trim="host" class="input" aria-label="封鎖來源網域" placeholder="example.com" /><button class="btn small">封鎖網域</button>
+        </form>
+        <button v-for="value in searchState.pref.blocked" :key="value" class="chip" @click="unblock(value)">解除 {{ value }}</button>
       </details>
     </section>
-
-    <section class="panel">
-      <h2 class="serif">開始新的探索</h2>
-      <div class="field"><span class="muted small">探索模式</span>
-        <div class="chips wrap"><button v-for="(v, k) in modeName" :key="k" class="chip" :class="{ on: f.mode === k }" @click="f.mode = String(k)">{{ v }}</button></div>
+    <section v-if="!diagnostics" class="panel control">
+      <div class="row opts">
+        <button class="chip" :aria-pressed="!history" @click="history=false">本輪結果</button>
+        <button class="chip" :aria-pressed="history" @click="history=true">歷史搜尋圖庫</button>
+        <select :value="currentSort" class="select" aria-label="結果排序" @change="changeSort">
+          <option value="personal">個人化</option><option value="relevant">相關性</option><option value="new">最新</option><option value="quality">最高畫質</option><option value="random">隨機</option>
+        </select>
+        <input :value="currentFilter" class="input" placeholder="篩選標題、來源或主題" aria-label="篩選結果" @change="changeFilter" />
+        <label v-if="history">狀態 <select v-model="historyFilter" class="select" aria-label="歷史瀏覽狀態"><option value="">全部</option><option value="favorites">收藏</option><option value="seen">已瀏覽</option><option value="unseen">尚未瀏覽</option></select></label>
       </div>
-      <div class="field"><span class="muted small">國家／地區（可多選；不選＝全球輪替）</span>
-        <div class="chips wrap">
-          <button v-for="g in app.meta?.groups.filter((x) => x.key !== 'other') || []" :key="g.key" class="chip" :class="{ on: f.countries.includes(g.key) }" @click="toggle(f.countries, g.key)">{{ g.zh }}</button>
-          <button v-for="c in app.meta?.countries.filter((x) => x.key !== 'other') || []" :key="c.key" class="chip" :class="{ on: f.countries.includes(c.key) }" @click="toggle(f.countries, c.key)">{{ c.zh }}</button>
-        </div>
+      <div v-if="runs.length" class="row opts">
+        <label>搜尋紀錄 <select :value="searchState.current" class="select" :disabled="searchState.running" @change="select($event)">
+          <option v-for="r in runs" :key="r.id" :value="r.id">{{ new Date(r.at).toLocaleString('zh-TW') }} · {{ r.settings.q || modes[r.settings.mode] }} · {{ r.keys.length }} 張</option>
+        </select></label>
+        <button v-if="round" class="chip" :disabled="searchState.running" @click="remove([round.id])">刪除此輪</button>
+        <button v-if="history" class="chip" :disabled="searchState.running" @click="remove(runs.map(r=>r.id))">清除搜尋紀錄</button>
       </div>
-      <div class="field"><span class="muted small">寫真類型（可多選；不選＝全部）</span>
-        <div class="chips wrap"><button v-for="c in app.meta?.categories || []" :key="c.key" class="chip" :class="{ on: f.categories.includes(c.key) }" @click="toggle(f.categories, c.key)">{{ c.zh }}</button></div>
+      <p v-if="round" class="muted small">本輪 {{ round.keys.length }} / {{ round.settings.target }} 張 · {{ statuses[round.status] }}。來源未授權索引的搜尋結果僅供當次瀏覽。</p>
+      <div class="grid photos">
+        <article v-for="(item,i) in visible" :key="item.key">
+          <button class="photo" @click="open(i)">
+            <img :src="item.thumb_url" loading="lazy" referrerpolicy="no-referrer" :alt="item.title" @error="broken.add(item.key)" />
+          </button>
+          <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold">{{ item.title || item.host }}</a>
+          <span class="muted small">{{ broken.has(item.key) ? '來源縮圖無法載入' : sourceNames[item.source] }} · {{ item.license || '來源頁授權待核對' }}<template v-if="item.author"> · {{ item.author }}</template></span>
+          <div class="row opts"><button v-if="canKeepPhoto(item)" class="chip" @click="changePhoto(item,'favorite')">{{ item.favorite ? '取消收藏' : '收藏' }}</button>
+            <button class="chip" @click="changePhoto(item,'dislike')">不感興趣</button>
+            <button class="chip" @click="similar(item)">相近主題</button>
+            <button v-if="history && !searchState.running && !item.favorite" class="chip" @click="removeItem(item.key)">刪除</button></div>
+        </article>
       </div>
-      <div class="field"><span class="muted small">本次目標照片數（找到這麼多張就自動停止；不保證一定找得到）</span>
-        <div class="chips wrap"><button v-for="t in [50, 100, 300, 500, 1000, 0]" :key="t" class="chip" :class="{ on: f.target === t }" @click="f.target = t">{{ t ? t + ' 張' : '持續探索' }}</button></div>
-      </div>
-      <div class="row"><button class="btn primary" :disabled="busy" @click="start"><Icon name="globe" :size="16" />開始全球探索</button>
-        <span class="muted small">任務會排隊依序執行；已驗證的結果會立即出現在網站中。</span></div>
+      <button v-if="limit<shown.length" class="btn" @click="limit+=60">顯示更多</button>
     </section>
-
-    <section class="panel">
-      <h2 class="serif">國家探索平衡</h2>
-      <p class="muted small">各國獨立輪替分配探索資源，避免資料集中在少數國家。可設定優先國家（權重越高越常被分配）或暫時排除。</p>
-      <div class="ctable">
-        <div v-for="c in data?.countries || []" :key="c.country" class="crow" :class="{ off: c.excluded }">
-          <b>{{ countryName(c.country) }}</b>
-          <span class="muted small">已探索 {{ c.units }} 次 · 新增 {{ c.found }} 套{{ c.fail_count ? ` · 失敗 ${c.fail_count}` : '' }}</span>
-          <span class="spacer" />
-          <select class="select sm" :value="c.priority" @change="setCountry(c.country, { priority: Number(($event.target as HTMLSelectElement).value) })">
-            <option :value="1">一般</option><option :value="2">優先</option><option :value="3">最優先</option>
-          </select>
-          <label class="check small"><input type="checkbox" :checked="c.excluded" @change="setCountry(c.country, { excluded: !c.excluded })" />排除</label>
-        </div>
-      </div>
+    <section v-if="round" class="panel control" id="search-diagnostics">
+      <h2 class="serif">搜尋診斷</h2>
+      <p>任務 {{ round.records.length }} · 原始 {{ totals.raw }} · 有效 {{ totals.accepted }} · 重複 {{ totals.duplicate }} · 低相關 {{ low }} · 請求 {{ totals.calls }}</p>
+      <p v-if="broken.size">縮圖載入失敗 {{ broken.size }} 張</p>
+      <div v-for="(stat,source) in perSource" :key="source" class="small">{{ sourceNames[source] }} · 成功 {{ stat?.ok }}/{{ stat?.total }} · 請求 {{ stat?.calls }}<template v-if="stat?.remaining!=null"> · 本月餘額 {{ stat?.remaining }}</template></div>
+      <details v-for="(entry,i) in round.records" :key="i">
+        <summary>{{ entry.query }} · {{ entry.locale }} / {{ entry.country }} · {{ sourceNames[entry.source] }} 第 {{ entry.page }} 頁 · {{ entry.raw }} → {{ entry.accepted }}</summary>
+        <p class="muted small">{{ entry.error || entry.ms + ' ms' }} · API {{ entry.calls }} 次</p>
+        <ul v-if="Object.keys(entry.excluded).length"><li v-for="(count,reason) in entry.excluded" :key="reason">{{ reason }} {{ count }}</li></ul>
+      </details>
     </section>
-
-    <section class="panel">
-      <h2 class="serif">探索紀錄</h2>
-      <table class="table">
-        <thead><tr><th>任務</th><th>模式</th><th>狀態</th><th>新增相簿</th><th>新人物</th><th>新照片</th><th>耗時</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="j in data?.jobs || []" :key="j.id">
-            <td>#{{ j.id }}</td><td>{{ modeName[j.mode] || j.mode }}<div class="muted small">{{ (j.countries || []).map(countryName).join('、') || '全球' }}</div></td>
-            <td><span class="badge" :class="{ ok: j.status === 'done' || j.status === 'running', warn: j.status === 'paused' || j.status === 'queued' }">{{ statusName[j.status] }}</span></td>
-            <td>{{ j.stats?.albums_new || 0 }}</td><td>{{ j.stats?.people_new || 0 }}</td><td>{{ j.stats?.photos_new || 0 }}</td><td>{{ elapsed(j) }}</td>
-            <td class="row"><button v-if="['done', 'stopped'].includes(j.status)" class="btn small" @click="control(j.id, 'restart')">重新探索</button>
-              <button v-else-if="j.status !== 'running'" class="btn small" @click="control(j.id, 'resume')">繼續</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
-    <ImmersiveViewer v-if="viewerOpen" :photos="viewerPhotos" :start="viewerStart" @close="viewerOpen = false" />
-  </div>
+    <p v-if="diagnostics && !round" class="muted">目前沒有可檢視的搜尋紀錄。</p>
+    <ImmersiveViewer v-if="viewer" :photos="viewer.photos" :start="viewer.start" @index="viewNext" @close="viewer=null" />
+  </main>
 </template>
+
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import Icon from '../components/Icon.vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
-import { get, patch, post } from '../api'
-import { useApp } from '../stores/app'
-defineOptions({ name: 'Discovery' })
-const app = useApp()
-const data = ref<any>(null)
-const busy = ref(false)
-const now = ref(Date.now())
-const f = reactive({ mode: 'global', countries: [] as string[], categories: [] as string[], target: 100 })
-// 探索過程中可點擊預覽新找到的照片
-const found = ref<any[]>([])
-const viewerOpen = ref(false)
-const viewerStart = ref(0)
-const viewerPhotos = computed(() => found.value.filter((p) => p.review_state !== 'queued' || p.thumb_url).map((p) => ({ ...p, display: p.display_allowed })))
-function openAt(i: number) { viewerStart.value = viewerPhotos.value.findIndex((x) => x.id === found.value[i].id); viewerOpen.value = true }
-const modeName: Record<string, string> = { global: '全球探索', country: '指定國家探索', category: '指定寫真類型探索', new_people: '新人物探索', latest: '最新公開寫真探索',
-  historical: '歷年公開寫真探索', random: '隨機探索', unindexed: '尚未收錄的公開相簿探索' }
-const statusName: Record<string, string> = { running: '執行中', paused: '已暫停', queued: '排隊中', stopped: '已停止', done: '已完成', error: '錯誤' }
-const statDefs = [
-  { k: 'people_found', l: '已發現人物' }, { k: 'people_new', l: '新增人物' }, { k: 'albums_found', l: '已發現相簿' }, { k: 'albums_new', l: '新增相簿' },
-  { k: 'full_free', l: '完整免費' }, { k: 'free_preview', l: '免費試閱' }, { k: 'photos_new', l: '新增授權照片' }, { k: 'duplicates', l: '跳過的重複資料' },
-  { k: 'pending_review', l: '等待驗證' }, { k: 'failed_sources', l: '失效來源' }, { k: 'skipped_unverified', l: '年齡無法確認而略過' }, { k: 'no_public_photos', l: '無公開授權照片' },
-]
-const running = computed(() => (data.value?.jobs || []).find((j: any) => ['running', 'paused', 'queued'].includes(j.status)))
-const countryName = (c: string) => (c ? app.countryName(c) : '')
-function elapsed(j: any) {
-  let s = j.elapsed_sec || 0
-  if (j.status === 'running' && j.last_tick_at) s += Math.max(0, Math.round((now.value - Date.parse(j.last_tick_at)) / 1000))
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60)
-  return h ? `${h} 小時 ${m} 分` : m ? `${m} 分 ${s % 60} 秒` : `${s} 秒`
+import { searchState,startRound,resumeRound,stopRound,selectRound,rememberView,deleteRounds,deletePhoto,changePhoto,savePreferences } from '../global-search/engine'
+import { locales,themes,sourceNames,modes,defaultPreference,suggestDirection,type Source } from '../global-search/plan'
+import { canKeepPhoto,rank,type Photo,type Sort } from '../global-search/results'
+defineOptions({name:'Discovery'})
+const statuses={paused:'已暫停',running:'搜尋中',stopped:'已停止',done:'已完成'}
+const regions=[...new Set(Object.values(locales).map(l=>l[1]))]
+const round=computed(()=>searchState.rounds[searchState.current])
+const runs=computed(()=>Object.values(searchState.rounds).sort((a,b)=>b.at-a.at))
+const route=useRoute()
+const diagnostics=computed(()=>route.query.view==='diagnostics')
+const history=ref(false)
+watch(()=>route.query.view,view=>{history.value=view==='history'},{immediate:true})
+const historySort=ref<Sort>('new'), historyQuery=ref(''), historyFilter=ref(''), host=ref(''), limit=ref(60)
+const direction=ref('')
+function applyDirection() {
+  const choice=suggestDirection(searchState.settings.q)
+  Object.assign(searchState.settings,choice)
+  direction.value=[...(choice.topics||[]).map(topic=>themes[topic]),...(choice.languages||[]).map(locale=>locales[locale][0])].join(' · ') || '保留目前搜尋條件'
+  void savePreferences()
 }
-const toggle = (list: string[], k: string) => { const i = list.indexOf(k); i >= 0 ? list.splice(i, 1) : list.push(k) }
-async function load() {
-  data.value = await get('/discovery')
-  const j = running.value || (data.value?.jobs || [])[0]
-  if (j?.started_at) found.value = (await get('/discovery/found', { since: j.started_at })).items
+const broken=reactive(new Set<string>())
+const currentSort=computed(()=>history.value?historySort.value:round.value?.sort||'personal')
+const currentFilter=computed(()=>history.value?historyQuery.value:round.value?.filter||'')
+const shown=computed(()=>{
+  const items=history.value?Object.values(searchState.photos).filter(canKeepPhoto):(round.value?.keys||[]).map(key=>searchState.photos[key]).filter(Boolean)
+  const filter=currentFilter.value.toLowerCase()
+  return rank(items.filter(item=>(!history.value || !historyFilter.value ||
+    (historyFilter.value==='favorites'?item.favorite:historyFilter.value==='seen'?item.viewedAt:!item.viewedAt)) &&
+    (!filter || [item.title,item.description,item.host,themes[item.topic],sourceNames[item.source]]
+      .join(' ').toLowerCase().includes(filter))),currentSort.value,searchState.pref,round.value?.at)
+})
+const low=computed(()=>shown.value.filter(p=>p.relevance<.25).length)
+const visible=computed(()=>shown.value.slice(0,limit.value))
+const viewer=ref<{photos:Photo[];start:number}|null>(null)
+const totals=computed(()=>(round.value?.records||[]).reduce((acc,r)=>({
+  raw:acc.raw+r.raw,accepted:acc.accepted+r.accepted,calls:acc.calls+r.calls,duplicate:acc.duplicate+(r.excluded['重複圖片']||0),
+}),{raw:0,accepted:0,calls:0,duplicate:0}))
+const perSource=computed(()=>{
+  const out:Partial<Record<Source,{ok:number;total:number;calls:number;remaining?:number}>>={}
+  for (const r of round.value?.records||[]) {
+    const s=out[r.source] ||= {ok:0,total:0,calls:0}
+    s.ok+=r.error?0:1; s.total++; s.calls+=r.calls
+    if (r.remaining!=null) s.remaining=r.remaining
+  }
+  return out
+})
+function open(i:number) { changePhoto(visible.value[i],'view'); viewer.value={photos:visible.value,start:i} }
+function viewNext(i:number) {
+  const photo=viewer.value?.photos[i]
+  if (photo) changePhoto(photo,'view')
 }
-async function start() {
-  busy.value = true
-  try {
-    const mode = f.mode === 'country' && !f.countries.length ? 'global' : f.mode
-    const r = await post('/discovery/start', { ...f, mode })
-    app.toast(r.queued ? '已加入探索佇列' : '已開始探索，約 1 分鐘內會看到第一批結果')
-    await load()
-  } catch (e: any) { app.toast(e.message, 'error') } finally { busy.value = false }
+function similar(photo:Photo) {
+  searchState.settings.topics=[photo.topic]
+  searchState.settings.q=photo.title.split(/\s[|–—]\s/)[0].slice(0,120)
+  void savePreferences()
+  window.scrollTo({top:0,behavior:'smooth'})
 }
-async function control(id: number, action: string) {
-  try { await post(`/discovery/${id}/${action}`); app.toast({ pause: '已暫停', resume: '已繼續', stop: '已停止', restart: '已重新開始' }[action] || '完成'); await load() }
-  catch (e: any) { app.toast(e.message, 'error') }
+function changeSort(event:Event) {
+  const value=(event.target as HTMLSelectElement).value as Sort
+  if (history.value) historySort.value=value
+  else if (round.value) { round.value.sort=value; void rememberView(round.value) }
 }
-async function setCountry(c: string, p: any) { await patch(`/discovery/countries/${c}`, p); await load() }
-let t1 = 0, t2 = 0
-onMounted(() => { load(); t1 = window.setInterval(load, 4000); t2 = window.setInterval(() => (now.value = Date.now()), 1000) })
-onBeforeUnmount(() => { clearInterval(t1); clearInterval(t2) })
+function changeFilter(event:Event) {
+  const value=(event.target as HTMLInputElement).value
+  if (history.value) historyQuery.value=value
+  else if (round.value) { round.value.filter=value; void rememberView(round.value) }
+}
+function select(event:Event) { selectRound((event.target as HTMLSelectElement).value) }
+function remove(ids:string[]) { if (confirm(`刪除 ${ids.length} 筆搜尋紀錄？共用或已收藏的圖片會保留。`)) void deleteRounds(ids) }
+function removeItem(key:string) { if (confirm('從歷史搜尋移除此圖片索引？')) void deletePhoto(key) }
+function reset() { if (confirm('清除搜尋偏好及封鎖設定？搜尋紀錄會保留。')) { searchState.pref=defaultPreference(); void savePreferences() } }
+function ratio(index:number,e:Event) { searchState.pref.ratios[index]=Math.max(0,Math.min(100,Number((e.target as HTMLInputElement).value)||0)); void savePreferences() }
+function weight(key:string,e:Event) { searchState.pref.scores[key]=Math.max(-100,Math.min(100,Number((e.target as HTMLInputElement).value)||0)); void savePreferences() }
+function lock(key:string) { const p=searchState.pref; p.locked=p.locked.includes(key)?p.locked.filter(k=>k!==key):[...p.locked,key]; void savePreferences() }
+function preferenceLabel(key:string) { return key.startsWith('topic:')?themes[Number(key.slice(6))]:key.replace(/^(host|lang):/,'') }
+function blockHost() {
+  let value=host.value.toLowerCase()
+  try { value=new URL(value.includes('://')?value:'https://'+value).hostname } catch { return }
+  if (!searchState.pref.blocked.includes(value)) searchState.pref.blocked.push(value)
+  host.value=''; void savePreferences()
+}
+function unblock(value:string) { searchState.pref.blocked=searchState.pref.blocked.filter(v=>v!==value); void savePreferences() }
+let scrollTimer:number
+function rememberScroll() {
+  window.clearTimeout(scrollTimer)
+  scrollTimer=window.setTimeout(()=>{ if (round.value && location.hash.startsWith('#/discovery') && !history.value) {
+    round.value.scroll=window.scrollY; void rememberView(round.value)
+  }},200)
+}
+async function restoreScroll() { await nextTick(); if (round.value?.scroll && !history.value) window.scrollTo(0,round.value.scroll) }
+watch(()=>searchState.current,()=>{ limit.value=60; void restoreScroll() })
+onMounted(()=>window.addEventListener('scroll',rememberScroll,{passive:true}))
+onActivated(restoreScroll)
+onBeforeUnmount(()=>{window.removeEventListener('scroll',rememberScroll);window.clearTimeout(scrollTimer)})
 </script>
 <style scoped>
-.found { display: grid; gap: 6px; }
-.strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
-.ph { position: relative; flex: 0 0 auto; width: 84px; height: 112px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: #1a1a1d; }
-.ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ph .tag { position: absolute; left: 4px; top: 4px; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: #000b; color: #e5c99b; }
-section.panel { margin-bottom: 18px; display: grid; gap: 14px; }
-h2 { margin: 0; font-weight: 500; font-size: 20px; }
-.head { gap: 10px; }
-.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
-.pulse.running { background: var(--gold); box-shadow: 0 0 0 0 rgba(201, 169, 110, .6); animation: pulse 1.6s infinite; }
-@keyframes pulse { to { box-shadow: 0 0 0 12px rgba(201, 169, 110, 0) } }
-.now { display: grid; grid-template-columns: 160px 1fr 160px; gap: 14px; }
-.now > div { display: grid; gap: 2px; }
-.src b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
-.stat { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; }
-.stat b { font-size: 22px; color: var(--gold); font-variant-numeric: tabular-nums; }
-.stat span { font-size: 12px; color: var(--muted); }
-.bar { height: 6px; background: var(--bg3); border-radius: 3px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--gold); transition: width .6s; }
-.byc { display: flex; gap: 6px; flex-wrap: wrap; }
-.errs summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-.field { display: grid; gap: 6px; }
-.wrap { flex-wrap: wrap; }
-.small { font-size: 12.5px; }
-.ctable { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 6px 18px; }
-.crow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.crow.off { opacity: .5; }
-.select.sm { width: auto; min-height: 34px; padding: 4px 10px; }
-@media (max-width: 760px) { .now { grid-template-columns: 1fr 1fr; } .now .src { grid-column: 1 / -1; order: -1; } .table { font-size: 12px; } }
+.control { display:grid; gap:.8rem; margin-bottom:1rem }
+.opts { flex-wrap:wrap; align-items:center; gap:.45rem }
+.opts .input[type=number] { width:6rem }
+.photos { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)) }
+.photos article { min-width:0; display:grid; gap:.25rem; align-content:start; overflow-wrap:anywhere }
+.photo { width:100%; padding:0; background:var(--bg3); border:0; aspect-ratio:3/4 }
+.photo img { width:100%; height:100%; object-fit:cover }
 </style>

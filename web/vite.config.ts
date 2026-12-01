@@ -34,6 +34,8 @@ export default defineConfig({
         globIgnores: ['**/ai.worker*.js', '**/sr.worker*.js', '**/vision.worker*.js', '**/caption.worker*.js', '**/body-outline.worker*.js', '**/*.wasm', '**/ort*.mjs', 'mp/**', 'models/**'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
+          { urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/(?:models|mp)\/[^/]+$/.test(url.pathname),
+            handler: 'CacheFirst', options: { cacheName: 'wp-local-model-assets-v8', cacheableResponse: { statuses: [200] } } },
           { urlPattern: /^https:\/\/upload\.wikimedia\.org\/.*\/\d+px-/, handler: 'CacheFirst', options: { cacheName: 'wp-thumbs', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [0, 200] } } }
         ]
       }

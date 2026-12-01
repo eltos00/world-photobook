@@ -15,6 +15,7 @@
       </router-link>
     </nav>
     <InstallPrompt />
+    <GlobalSearchStatus />
     <div v-if="pwaState.needRefresh" class="update-bar"><span>有新版本可用</span><button class="btn primary small" @click="applyUpdate">更新</button><button class="btn ghost small" @click="pwaState.needRefresh = false">稍後</button></div>
     <transition-group name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
@@ -95,6 +96,7 @@ import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
 import InstallPrompt from './components/InstallPrompt.vue'
+import GlobalSearchStatus from './components/GlobalSearchStatus.vue'
 import { applyUpdate, pwaState } from './pwa'
 import { useApp } from './stores/app'
 import { authState, get, refreshAuth } from './api'
