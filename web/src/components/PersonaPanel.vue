@@ -409,7 +409,7 @@ async function runCaption() {
     if (capCtl !== ctl || ctl.signal.aborted || pendingInput.signal.aborted) return
     if (!input) { capMsg.value = '目前沒有可供本機理解的圖片'; return }
     const value = await describe(props.photo, input, ctl.signal, text => {
-      if (capCtl === ctl && !ctl.signal.aborted && text.length >= 35) caption.value = { text, ms: 0 }
+      if (capCtl === ctl && !ctl.signal.aborted) caption.value = { text, ms: 0 }
     })
     if (capCtl === ctl) { caption.value = value; capMsg.value = '' }
   } catch (error) {

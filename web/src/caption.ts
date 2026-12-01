@@ -171,7 +171,7 @@ export async function describe(p: any, source: ImageInput | string, signal: Abor
       }, selection === 'smolvlm2-500m' ? 95_000 : 75_000)
       signal.addEventListener('abort', onAbort, { once: true })
       waiting.set(id, { ok: (r) => { clear(); ok(r) }, fail: (e) => { clear(); fail(e) },
-        partial: (value) => { received = true; onPartial?.(value) } })
+        partial: (value) => { if (value.length >= 35) { received = true; onPartial?.(value) } } })
       w.postMessage({ type: 'describe', id, blob: input.blob })
     })
   })

@@ -18,6 +18,7 @@ assert.deepEqual(namesFromPhoto({ title: 'Hannah Quinlivan vogue Vogue Taiwan Vo
 assert.deepEqual(namesFromPhoto({ title: 'Hannah Quinlivan Chanel Fashion Show FW18 in Paris' }).candidates, ['Hannah Quinlivan'])
 assert.equal(mergePhotoEvidence({ article_title: '原始標題' }, { article_title: '' }).article_title, '原始標題')
 assert.equal(captionClothing('A person wearing a blue shirt and black pants, standing by a wall.'), 'a blue shirt and black pants')
+assert.equal(captionClothing('Black jacket and white shirt; gray background.'), 'Black jacket and white shirt')
 assert.equal(checkedCandidate('John Smith', evidenceText({ title: 'Editorial, Photography by John Smith' })), '')
 assert.equal(checkedCandidate('Invented Name', evidenceText({ title: 'Jane Doe | profile' })), '')
 assert.equal(ageFromBirth('2000-12-02', new Date('2026-12-01T00:00:00Z')), 25)
