@@ -4,6 +4,7 @@ import { checkedCandidate, evidenceText, mergePhotoEvidence, namesFromPhoto } fr
 import { ageFromBirth, fieldValue, profileFacts } from '../src/image-analysis/profile-fields'
 import { setUser } from '../src/persona'
 import { browsePersona } from '../src/image-analysis/browse-persona'
+import { enrichAlbumPhotos } from '../src/image-analysis/album-photo-metadata'
 import { sourceUrl } from '../src/image-analysis/sizes'
 import { captionClothing } from '../src/image-analysis/visual-language'
 import type { Profile } from '../src/image-analysis/people-store'
@@ -62,4 +63,13 @@ assert.equal(ambiguous.fields.age.src, 'none')
 assert.equal(ambiguous.fields.height.src, 'none')
 assert.equal(sourceUrl('https://test:password@example.invalid'), '')
 assert.equal(sourceUrl('https://example.invalid/photo#session'), 'https://example.invalid/photo')
+const albumPhoto = { image_url: 'https://upload.wikimedia.org/portrait.jpg?utm_source=commons', id: 101 }
+const truck = { image_url: 'https://upload.wikimedia.org/truck.jpg', id: 102 }
+const sourcePhoto = { image_url: 'https://upload.wikimedia.org/portrait.jpg', title: 'Gwei Lun-mei 20220611',
+  person_id: 20, person_confirmed: true, identity_basis: 'wikidata_category' }
+const people = [{ id: 20, name_zh: '桂綸鎂', name_original: '桂綸鎂', name_en: 'Kwai Lun-Mei', aliases: ['Gwei Lun-Mei'] }]
+const images = enrichAlbumPhotos([albumPhoto, truck], [sourcePhoto, { ...sourcePhoto, image_url: truck.image_url, title: 'PCSC truck' }], people)
+assert.deepEqual(images[0], { ...albumPhoto, title: 'Gwei Lun-mei 20220611', description: undefined, person_id: 20, person_confirmed: true })
+assert.equal('person_id' in images[1], false)
+assert.deepEqual(enrichAlbumPhotos([albumPhoto], [sourcePhoto, { ...sourcePhoto, person_id: 21 }], people), [albumPhoto])
 console.log('人物資料短測通過：姓名擷取、公開資料優先序、年齡換算')
