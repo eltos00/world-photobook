@@ -157,12 +157,12 @@ export function displayName(nat?: string, country?: string, style?: string) {
 }
 /** 擴充分析模組（web/src/image-analysis）回傳的欄位；只在網頁與使用者都沒有資料時才採用，並附上估算方式與誤差範圍 */
 export type ExtraField = { value: string | number | null; unit?: string; source: Src; method: string; confidence?: number; range?: [number, number]; note?: string }
-export function buildPersona(p: any, v: Vision | null, extra: Record<string, ExtraField> = {}): Persona {
+export function buildPersona(p: any, v: Vision | null, extra: Record<string, ExtraField> = {}, options?: { exactPhotoUser?: boolean }): Persona {
   const pg = pageInfo(p)
   const official = p?.source_kind === 'official' || !!p?.official
   const ps: Src = official ? 'official' : 'page'
   const nameHint = pg.names[0]
-  const u = getUser(p, nameHint)
+  const u = getUser(p, options?.exactPhotoUser ? undefined : nameHint)
   const ud = u?.data || {}
   const uNote = u?.via === 'name' ? '同名人物的其他照片中由你輸入' : ''
   const F: Record<string, Field> = {}
@@ -180,8 +180,7 @@ export function buildPersona(p: any, v: Vision | null, extra: Record<string, Ext
   F.bust = fromUser('bust') || (pg.bust ? f(pg.bust + ' cm', ps) : none('不從照片推測身形尺寸'))
   F.waist = fromUser('waist') || (pg.waist ? f(pg.waist + ' cm', ps) : none('不從照片推測身形尺寸'))
   F.hip = fromUser('hip') || (pg.hip ? f(pg.hip + ' cm', ps) : none('不從照片推測身形尺寸'))
-  const uc = num(ud.bust) && num(ud.under) ? jpCup(num(ud.bust), num(ud.under)) : ''
-  F.cup = ud.cup ? f(ud.cup, 'user', uc && uc !== ud.cup ? `依胸圍／下胸圍換算為 ${uc}` : uNote) : uc ? f(uc, 'user', `依 JIS 規格由胸圍 ${ud.bust}／下胸圍 ${ud.under} cm 換算（皮尺誤差約 ±1 級）`) : pg.cup ? f(pg.cup, ps) : none('需本人提供胸圍與下胸圍')
+  F.cup = ud.cup ? f(ud.cup, 'user', uNote || '手動修正') : pg.cup ? f(pg.cup, ps) : none('沒有公開資料')
   // 本機 AI
   const top = (a?: { label: string; p: number }[]) => (a && a[0] && a[0].p >= 0.15 ? a[0] : null)
   const vc = top(v?.clothing)

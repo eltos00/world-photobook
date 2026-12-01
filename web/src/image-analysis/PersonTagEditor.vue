@@ -15,38 +15,47 @@
     <label v-if="albumPhotos.length > 1"><input v-model="batch" type="checkbox" />
       此寫真集的 {{ albumPhotos.length }} 張照片明確屬於同一人，批次標記
     </label>
-    <template v-if="profile">
-      <label>人物名稱修正 <input v-model.trim="fields.name" class="input small" maxlength="80" /></label>
-      <label v-for="key in profileKeys" :key="key">{{ publicLabels[key] }}
-        <input v-model.trim="fields[key]" class="input small" :placeholder="key === 'birth' ? 'YYYY-MM-DD' : key === 'cup' ? '日規' : 'cm'" />
+    <fieldset>
+      <legend>手動修正</legend>
+      <label v-for="field in correctionRows.filter(row => !minor || ['name', 'age', 'birth', 'clothing'].includes(row.key))" :key="field.key">{{ field.label }}
+        <input :value="fields[field.key] || ''" class="input small" :placeholder="displayed[field.key] || ''"
+          maxlength="80" @change="correct(field.key, $event)" />
       </label>
-      <label>本人或經紀公司官方人物頁 <input v-model.trim="fields.officialUrl" type="url" class="input small" /></label>
-      <div class="actions">
-        <button class="btn small" :disabled="busy" @click="save">儲存人物修正</button>
-        <button class="btn small" :disabled="busy" @click="refresh">重新搜尋公開資料</button>
-        <button class="btn small" :disabled="busy" @click="apply(null)">解除此照片標記</button>
-      </div>
-    </template>
+    </fieldset>
+    <div v-if="profile" class="actions">
+      <button class="btn small" :disabled="busy" @click="refresh">重新搜尋公開資料</button>
+      <button class="btn small" :disabled="busy" @click="apply(null)">解除此照片標記</button>
+    </div>
     <p v-if="status" role="status" class="muted tiny">{{ status }}</p>
   </section>
 </template>
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
-import { createPerson, findPeople, personName, refreshProfile, saveOverride, tagPhotos, type Person, type Profile } from './people-store'
+import { createPerson, findPeople, personName, refreshProfile, tagPhotos, type Person, type Profile } from './people-store'
 import { fieldValue, profileKeys, publicLabels } from './profile-fields'
-import { sourceUrl } from './sizes'
+import { correctPhoto, correctProfile, photoCorrections } from './person-corrections'
 
-const props = defineProps<{ photo: any; albumPhotos: any[]; suggested: string; candidates: string[]; profile: Profile | null }>()
-const emit = defineEmits<{ changed: []; updated: [profile: Profile] }>()
+const props = defineProps<{ photo: any; albumPhotos: any[]; suggested: string; candidates: string[]; profile: Profile | null; displayed: Record<string, string>; minor: boolean }>()
+const emit = defineEmits<{ changed: []; updated: [profile: Profile]; saving: [request: Promise<Profile>]; corrected: [] }>()
 const query = ref(props.suggested)
 const matches = ref<Person[]>([])
 const batch = ref(false)
 const busy = ref(false)
 const status = ref('')
 const fields = reactive<Record<string, string>>({})
+const correctionRows = [
+  { key: 'name', label: '人物名稱修正' }, { key: 'age', label: '年齡修正' },
+  ...profileKeys.map(key => ({ key, label: publicLabels[key] + (key === 'birth' ? '（YYYY-MM-DD）' : key === 'cup' ? '' : '（cm）') })),
+  { key: 'clothing', label: '這張照片的服裝風格' },
+]
+const pending = new Map<string, string>()
 watch(() => props.profile, (profile) => {
-  for (const key of ['name', 'officialUrl', ...profileKeys]) fields[key] = profile?.overrides[key] || ''
+  const local = photoCorrections(props.photo)
+  for (const row of correctionRows) {
+    if (!pending.has(row.key)) fields[row.key] = (profile && row.key !== 'clothing' ? profile.overrides[row.key] : local[row.key]) || ''
+  }
 }, { immediate: true })
+watch(() => props.suggested, (value, previous) => { if (!query.value || query.value === previous) query.value = value })
 
 async function action(fn: () => Promise<void>) {
   if (busy.value) return
@@ -74,18 +83,36 @@ function create() {
     await writeTag(person.id)
   })
 }
-function save() {
-  return action(async () => {
-    const id = props.profile?.person.id
-    if (!id) return
-    const valid = { ...fields }
-    if (valid.officialUrl && !sourceUrl(valid.officialUrl)) throw new Error('請填入有效的官方人物網址')
-    for (const key of profileKeys) {
-      if (valid[key] && !fieldValue(key, valid[key])) throw new Error('請檢查' + publicLabels[key] + '的格式')
+async function correct(key: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = input.value.trim()
+  const previous = fields[key] || ''
+  if (previous === value) return
+  if (value && key !== 'name' && key !== 'clothing' && !fieldValue(key, value)) {
+    input.value = previous
+    status.value = '請檢查資料格式'
+    return
+  }
+  fields[key] = value
+  pending.set(key, value)
+  status.value = '正在儲存修正'
+  try {
+    const current = props.profile
+    if (current && key !== 'clothing') {
+      const request = correctProfile(current.person.id, key, value)
+      emit('saving', request)
+      await request
+    } else {
+      correctPhoto(props.photo, key, value)
+      emit('corrected')
     }
-    emit('updated', await saveOverride(id, valid))
-    status.value = '已儲存修正'
-  })
+    status.value = '已自動儲存'
+  } catch (e) {
+    if (pending.get(key) === value) { fields[key] = previous; input.value = previous }
+    status.value = e instanceof Error ? e.message : '無法儲存修正'
+  } finally {
+    if (pending.get(key) === value) pending.delete(key)
+  }
 }
 function refresh() {
   return action(async () => {
