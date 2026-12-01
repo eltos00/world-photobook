@@ -56,7 +56,7 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
 }
 
 /** 只查站內已綁定的 Wikidata ID，避免把同名項目的數值寫入人物。 */
-export async function wikidataObservation(qid: string, checkedAt: string) {
+export async function wikidataObservation(qid: string, checkedAt: string, expectedNames: string[]) {
   if (!/^Q[1-9]\d{0,13}$/.test(qid)) return null
   const url = 'https://www.wikidata.org/entity/' + qid
   const response = await fetch('https://www.wikidata.org/wiki/Special:EntityData/' + qid + '.json',
@@ -67,6 +67,11 @@ export async function wikidataObservation(qid: string, checkedAt: string) {
     .filter((claim: any) => claim.rank !== 'deprecated' && claim.mainsnak?.datavalue?.value != null)
     .sort((a: any, b: any) => Number(b.rank === 'preferred') - Number(a.rank === 'preferred'))
   if (!active('P31').some((claim: any) => claim.mainsnak.datavalue.value.id === 'Q5')) return null
+  const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+  const labels = Object.values(item.labels || {}).map((label: any) => label?.value).filter((label): label is string => typeof label === 'string')
+  const itemNames = new Set([...labels, ...Object.values(item.aliases || {}).flatMap((items: any) =>
+    (Array.isArray(items) ? items : []).map((alias: any) => alias?.value).filter((value: unknown): value is string => typeof value === 'string'))].map(normalize))
+  if (!expectedNames.some(name => itemNames.has(normalize(name)))) return null
   const fields: Record<string, string | number> = {}
   const birth = active('P569')[0]?.mainsnak.datavalue.value
   if (birth?.precision >= 11 && /^\+\d{4}-\d{2}-\d{2}T/.test(birth.time)) fields.birth = birth.time.slice(1, 11)
@@ -88,7 +93,7 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   const id = Number(body.personId)
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('人物編號無效')
   const client = db()
-  const row = await client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id,intro_url').eq('id', id).single()
+  const row = await client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id').eq('id', id).single()
   if (row.error || row.data.merged_into) throw new Error('找不到此人物')
   const entry = row.data
   const cutoff = new Date()
@@ -96,7 +101,12 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   if (/^\d{4}-\d{2}-\d{2}$/.test(entry.birth_date || '') && new Date(entry.birth_date) > cutoff) {
     throw new Error('已知未成年人物不執行此查詢')
   }
-  const names = [...new Set([entry.name_zh, entry.name_original, entry.name_en, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
+  const overrides = await client.from('wp_person_field_overrides').select('fields').eq('person_id', id).maybeSingle()
+  if (overrides.error) throw new Error(overrides.error.message)
+  const manual = overrides.data?.fields?.name
+  const allowedNames = typeof manual === 'string' && manual.trim() ? [manual, ...String(overrides.data?.fields?.aliases || '').split(/[、,;；]/)] :
+    [entry.name_zh, entry.name_original, entry.name_en, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
+  const names = [...new Set(allowedNames
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·'-]/gu, '').trim().slice(0, 70))
     .filter((value) => value.length >= 2))].slice(0, 4)
@@ -104,11 +114,10 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   const claim = await client.rpc('wp_person_lookup_claim', { pid: id, refresh: body.refresh === true })
   if (claim.error) throw new Error(claim.error.message)
   if (!claim.data) return { ok: true, cached: true, api_calls: 0 }
-  const overrides = await client.from('wp_person_field_overrides').select('fields').eq('person_id', id).maybeSingle()
   const peers = await client.rpc('wp_person_lookup_has_peers', { pid: id, them: names })
   const [result, wikidata] = await Promise.all([search({ kind: 'web', prefer: 'brave', exclude, count: 8, maxCalls: 1,
     q: '(' + names.map((name) => '"' + name + '"').join(' OR ') + ') (profile OR プロフィール OR 個人資料 OR 三圍 OR 프로필)' }),
-    wikidataObservation(entry.wikidata_id || '', claim.data).catch(() => null),
+    wikidataObservation(entry.wikidata_id || '', claim.data, names).catch(() => null),
   ])
   if (!result.ok && !wikidata) {
     await client.from('wp_person_lookup_cache').update({
@@ -116,7 +125,7 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
     }).eq('person_id', id).eq('looked_up_at', claim.data)
     return { ok: false, api_calls: result.api_calls || 0, error: '公開搜尋目前無法使用' }
   }
-  const observations = extractObservations(result.results || [], names, String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || entry.intro_url || ''), claim.data, !peers.error && peers.data === false)
+  const observations = extractObservations(result.results || [], names, String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || ''), claim.data, !peers.error && peers.data === false)
   if (wikidata) observations.push(wikidata)
   const saved = await client.from('wp_person_lookup_cache').update({ observations }).eq('person_id', id).eq('looked_up_at', claim.data)
   if (saved.error) throw new Error(saved.error.message)
