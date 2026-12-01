@@ -50,7 +50,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { sb } from '../../sb'
-import { missingPersonaMigration, photoTagRows } from '../people-store'
+import { photoTagRows } from '../people-store'
 import { nameLanguages, type NameLanguage } from './names'
 import { bodyTypes, fictionalCup } from './templates'
 import { fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, type FictionField, type FictionProfile } from './profile'
@@ -61,7 +61,9 @@ const original = ref<FictionProfile>()
 const status = ref('')
 const ready = ref(false)
 const previewOnly = ref(false)
-const previewMessage = '角色試用模式。完成資料庫更新後可跨裝置保存。'
+const previewMessage = '角色設定已保存在此裝置，雲端同步暫不可用。'
+let localScope = ''
+const localKey = () => 'wp-fiction-local-v1:' + localScope + ':' + props.photoKey
 const saving = ref(false)
 const editing = ref(false)
 const language = ref<NameLanguage | ''>('')
@@ -73,6 +75,7 @@ watch(() => props.photoKey, async (key) => {
   saving.value = false
   editing.value = false
   ready.value = false
+  localScope = ''
   previewOnly.value = false
   if (!key) { character.value = undefined; status.value = '目前照片沒有可保存的來源識別'; return }
   original.value = fictionalProfile(photoSeed(key), props.initialLanguage)
@@ -80,32 +83,38 @@ watch(() => props.photoKey, async (key) => {
   language.value = original.value.language
   bodyType.value = original.value.type
   status.value = '正在讀取角色設定'
+  const session = await sb.auth.getSession().catch(() => null)
+  if (current !== generation) return
+  localScope = session?.data.session?.user.id || ''
+  let saved: unknown
+  if (localScope) {
+    try { saved = JSON.parse(localStorage.getItem(localKey()) || 'null') } catch { /* 本機儲存不可用 */ }
+  }
   const { data, error } = await sb.from('wp_fictional_profiles').select('settings').eq('photo_key', key).maybeSingle()
   if (current !== generation) return
-  if (missingPersonaMigration(error)) {
-    ready.value = true
-    previewOnly.value = true
-    status.value = previewMessage
-    return
-  }
-  if (error) { status.value = '角色設定暫無法同步'; return }
-  if (isFictionProfile(data?.settings)) {
-    character.value = data.settings
-    language.value = data.settings.language
-    bodyType.value = data.settings.type
+  const unavailable = !localScope || !!error
+  const selected = !unavailable && isFictionProfile(data?.settings) ? data.settings : saved
+  if (isFictionProfile(selected)) {
+    character.value = selected
+    language.value = selected.language
+    bodyType.value = selected.type
   }
   ready.value = true
-  status.value = ''
+  previewOnly.value = unavailable
+  status.value = unavailable ? (isFictionProfile(saved) ? previewMessage : '角色可用，雲端暫未連線') : ''
 }, { immediate: true })
 
 async function save(next: FictionProfile, related: unknown[] = []) {
   if (!ready.value || saving.value) return
   if (!isFictionProfile(next)) { status.value = '請檢查角色設定，年齡須成年，上胸圍須高於下胸圍'; return }
-  if (previewOnly.value) {
+  const saveLocally = () => {
     character.value = next
-    status.value = previewMessage
-    return
+    if (localScope) {
+      try { localStorage.setItem(localKey(), JSON.stringify(next)); status.value = previewMessage; return } catch { /* 本機儲存不可用 */ }
+    }
+    status.value = '角色已生成，本次可在頁面查看'
   }
+  if (previewOnly.value) { saveLocally(); return }
   const current = generation
   saving.value = true
   const { error } = await sb.rpc('wp_save_fictional_profile', {
@@ -113,7 +122,8 @@ async function save(next: FictionProfile, related: unknown[] = []) {
   })
   if (current !== generation) return
   saving.value = false
-  if (error) { status.value = '虛構設定儲存失敗'; return }
+  if (error) { saveLocally(); return }
+  if (localScope) { try { localStorage.removeItem(localKey()) } catch { /* 本機儲存不可用 */ } }
   character.value = next
   status.value = '虛構設定已保存'
 }

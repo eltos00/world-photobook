@@ -1,5 +1,6 @@
 import { publicBirth, publicCm } from './public-units'
 import { pageInfo } from '../persona'
+import { diagnostic, requestHost } from './diagnostics'
 import { sourceUrl } from './sizes'
 
 export type PhotoEvidence = Record<string, unknown>
@@ -8,8 +9,14 @@ const staff = /(?:攝影|摄影|写真撮影|촬영|記者|记者|編輯|编辑|
 const personRole = /模特[兒儿]?|偶像|女星|藝人|艺人|啦啦隊|写真集|寫真集|グラビアアイドル|モデル|女優|모델|배우|\bmodel\b/iu
 
 export function evidenceText(photo: PhotoEvidence) {
-  return [photo.title, photo.article_title, photo.og_title, photo.alt, photo.alt_text, photo.desc, photo.description, photo.og_description, photo.article_excerpt, photo.album_title]
+  return [photo.title, photo.article_title, photo.og_title, photo.alt, photo.alt_text, photo.desc, photo.description, photo.search_excerpt, photo.og_description, photo.article_excerpt, photo.album_title]
     .map(text).filter(Boolean).map((line) => line.split(staff)[0].trim()).filter(Boolean)
+}
+
+export function mergePhotoEvidence(photo: PhotoEvidence, origin: PhotoEvidence) {
+  const present = Object.entries(origin).filter(([, value]) =>
+    value != null && value !== '' && (!Array.isArray(value) || value.length > 0))
+  return { ...photo, ...Object.fromEntries(present) }
 }
 
 export function namesFromPhoto(photo: PhotoEvidence) {
@@ -27,6 +34,12 @@ export function namesFromPhoto(photo: PhotoEvidence) {
     if (!name || personRole.test(name) || /寫真|写真|攝影|攝影師|官方|首頁|新聞|ニュース|뉴스|gallery|studio/i.test(name)) return []
     return /^[가-힣]{2,4}$|^[一-龯]{2,4}$|^[一-龯ぁ-んァ-ヶー・]{3,10}$|^(?:[A-Z][\p{L}'’-]+ ){1,3}[A-Z][\p{L}'’-]+$/u.test(name) ? [name] : []
   })
+  // 搜尋標題前綴只產生候選，附攝影或品牌資訊也不會直接綁定人物。
+  for (const line of lines) {
+    const candidate = line.match(/^([A-Z][\p{L}’'-]+(?: [A-Z][\p{L}’'-]+){1,3}?)(?=\s+(?:vogue|chanel|dior|gucci|by|photoshoot|fashion|cover|photobook|editorial|for)\b)/iu)?.[1]
+    if (candidate && /^(?:[A-Z][\p{L}’'-]+ ){1,3}[A-Z][\p{L}’'-]+$/u.test(candidate) &&
+        !/\b(?:cover|fashion|studio|vogue|editorial|collection|portrait|photoshoot|featuring)\b/i.test(candidate)) leading.push(candidate)
+  }
   const structured = Array.isArray(photo.subject_names) ? photo.subject_names.map(text).filter(Boolean) : []
   const firm = [...new Set([...structured, ...named])]
   return { name: firm.length === 1 ? firm[0] : '', candidates: [...new Set([...firm, ...leading])].slice(0, 8) }
@@ -41,7 +54,10 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
   const url = sourceUrl(text(photo.page_url))
   if (!url) return null
   const response = await fetch(url, { signal, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' })
-  if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) return null
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) {
+    diagnostic('來源文字', '原頁回應無法解析為公開文章', { host: requestHost(url), http: response.status })
+    return null
+  }
   const reader = response.body.getReader()
   let markup = '', size = 0
   const decoder = new TextDecoder()
@@ -90,6 +106,7 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
   return {
     article_excerpt: text(fragment.content.querySelector('article p, main article, [itemprop=articleBody]')?.textContent),
     page_language: meta('og:locale') || text(fragment.content.querySelector('[lang]')?.getAttribute('lang')) || text(markup.match(/<html[^>]*\blang=["']([^"']+)/i)?.[1]),
+    site_name: meta('og:site_name') || undefined,
     article_title: text(fragment.content.querySelector('title')?.textContent),
     og_title: meta('og:title'), og_description: meta('og:description') || meta('description'),
     subject_names: [...subject.keys()],

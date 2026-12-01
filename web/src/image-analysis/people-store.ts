@@ -1,3 +1,5 @@
+import { gwCall } from '../api'
+import { diagnostic } from './diagnostics'
 import { sb } from '../sb'
 import { sourceUrl } from './sizes'
 
@@ -95,14 +97,18 @@ export async function readProfile(id: number, fresh = false): Promise<Profile> {
     sb.from('wp_person_field_overrides').select('fields').eq('person_id', id).maybeSingle(),
     sb.from('wp_person_lookup_cache').select('observations,expires_at').eq('person_id', id).maybeSingle(),
   ])
-  const row = data(lookup)
-  const profile = { person, overrides: data(override)?.fields || {}, observations: row?.observations || [], expires: row?.expires_at || '' }
+  if (lookup.error) diagnostic('公開資料', '人物查詢快取未取得')
+  if (override.error) diagnostic('公開資料', '人物手動修正未取得')
+  const row = lookup.data
+  const profile = { person, overrides: override.error ? hit?.profile.overrides || {} : override.data?.fields || {},
+    observations: lookup.error ? hit?.profile.observations || [] : row?.observations || [],
+    expires: lookup.error ? hit?.profile.expires || '' : row?.expires_at || '' }
   if (profiles.size >= 100) profiles.delete(profiles.keys().next().value!)
   profiles.set(id, { profile, at: Date.now() })
   return profile
 }
 export async function refreshProfile(id: number, refresh = false) {
-  const result = data(await sb.functions.invoke('wp-gw', { body: { action: 'person_profile', personId: id, refresh } }))
+  const result = await gwCall('person_profile', { personId: id, refresh })
   if (!result?.ok) throw new Error(result?.error || '公開搜尋目前無法使用')
   return readProfile(id, true)
 }

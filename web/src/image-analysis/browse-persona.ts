@@ -16,16 +16,20 @@ const dimensions = {
 }
 
 export function browsePersona(photo: Parameters<typeof buildPersona>[0], vision: Vision | null) {
-  const persona = buildPersona(photo, vision, {}, { exactPhotoUser: true })
-  const published = pageInfo(photo)
+  const lines = evidenceText(photo || {})
+  const sourcedPhoto = { ...photo, desc: lines.join(' ｜ ') }
+  const persona = buildPersona(sourcedPhoto, vision, {}, { exactPhotoUser: true })
+  const published = pageInfo(sourcedPhoto)
+  persona.minor ||= pageInfo(photo).minor
   const publicSource = photo?.source_kind === 'official' || photo?.official ? 'official' : 'page'
   const measured = getUser(photo)?.data
   const evidence = namesFromPhoto(photo || {})
   const singleSubject = evidence.candidates.length <= 1
-  const sourceText = singleSubject && sourceUrl(photo?.page_url || '') && evidence.name
-    ? evidenceText(photo).join(' ｜ ').normalize('NFKC') : ''
+  const linkedSubject = singleSubject && sourceUrl(photo?.page_url || '') && evidence.name
+  const sourceText = linkedSubject
+    ? lines.join(' ｜ ').normalize('NFKC') : ''
   const birth = sourceText && publicBirth(sourceText.match(/(?:出生日期|生年月日|birth date|date of birth|born|생년월일)\s*[:：]?\s*(.{8,30})/iu)?.[1] || '')
-  if (!singleSubject && persona.fields.age.src !== 'user') persona.fields.age = unknown
+  if (!linkedSubject && persona.fields.age.src !== 'user') persona.fields.age = unknown
   if (birth) {
     const age = ageFromBirth(birth)
     if (age != null && age <= 125) {
@@ -38,7 +42,7 @@ export function browsePersona(photo: Parameters<typeof buildPersona>[0], vision:
   const japaneseCup = /(?:日規|日本規格|JIS|カップ)/i.test([photo?.title, photo?.desc, photo?.description].join(' ')) ||
     /^(?:https?:\/\/)[^/]+\.jp(?:[/:?#]|$)/i.test(photo?.page_url || '')
   for (const key of sizeKeys) {
-    const reported = singleSubject && (key !== 'cup' || japaneseCup)
+    const reported = linkedSubject && (key !== 'cup' || japaneseCup)
       ? (key === 'cup' ? published[key] : publicCm(sourceText.match(dimensions[key])?.[1] || '', key==='height'?100:35,key==='height'?240:220) ?? published[key]) : undefined
     const raw = key === 'cup'
       ? /^(AA|[A-K]|K 以上)$/.test(measured?.cup || '') && measured?.cup

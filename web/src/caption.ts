@@ -2,6 +2,8 @@
 import { reactive } from 'vue'
 import { modelLoaded,modelSettings,modelWork,registerModel } from './model-manager'
 import { photoKey } from './persona'
+import { diagnostic, recordModelOutput } from './image-analysis/diagnostics'
+import { resolveImageInput, type ImageInput } from './image-analysis/image-input'
 import { clearSmolModelCache } from './image-analysis/model-cache'
 
 export interface VisionModel { id: string; name: string; size: string; note: string }
@@ -73,6 +75,7 @@ export function loadVision(): Promise<void> {
   const selection = capState.model
   const token = generation
   capState.status = 'loading'; capState.error = ''; capState.progress = {}
+  diagnostic('模型載入', '正在下載或初始化')
   readyP = (async () => {
     const g = await detect()
     if (token !== generation) throw new Error('模型已卸載')
@@ -88,13 +91,14 @@ export function loadVision(): Promise<void> {
       w.addEventListener('message', h)
       w.postMessage({ type: 'load', device: g.device, f16: g.f16, selection })
     })
-    if (token === generation) { capState.status = 'ready'; modelLoaded('caption') }
+    if (token === generation) { capState.status = 'ready'; modelLoaded('caption'); diagnostic('模型載入', '模型已就緒') }
   })().catch((e) => {
     if (token !== generation) throw e
     const m = String(e?.message || e)
     capState.status = 'error'
     capState.error = /fetch|import|network|Failed/i.test(m) ? `無法下載本機 AI 程式庫或模型，請確認網路連線後再試（${m.slice(0, 80)}）` : /memory|OOM|allocation/i.test(m) ? '手機記憶體不足，無法載入圖片理解模型；請關閉其他 App 後再試' : m
     readyP = null
+    diagnostic('模型載入', '下載或初始化失敗')
     throw new Error(capState.error)
   })
   return readyP
@@ -122,7 +126,7 @@ export async function deleteVisionModel() {
 }
 
 // ── 描述結果快取（只存在這支裝置）──
-const CKEY = 'wp-caption-v7'
+const CKEY = 'wp-caption-v8.1'
 const itemKey = (p: any) => JSON.stringify([capState.model, photoKey(p), p?.image_url || ''])
 const load = (): Record<string, { text: string; ms: number; at: number }> => { try { return JSON.parse(localStorage.getItem(CKEY) || '{}') } catch { return {} } }
 export const getCaption = (p: any) => load()[itemKey(p)] || null
@@ -134,26 +138,17 @@ function putCaption(p: any, v: { text: string; ms: number }) {
 }
 
 /** 描述一張照片；signal 中止時立即停止生成（翻頁時使用）。圖片由瀏覽器直接向原站讀取，不經代理。 */
-export async function describe(p: any, url: string, signal: AbortSignal): Promise<{ text: string; ms: number }> {
+export async function describe(p: any, source: ImageInput | string, signal: AbortSignal): Promise<{ text: string; ms: number }> {
   const hit = getCaption(p); if (hit) return hit
-  let blob: Blob
-  if (url.startsWith('blob:')) blob = await (await fetch(url)).blob()
-  else {
-    try {
-      const r = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal })
-      if (!r.ok) throw new Error(`原網站回應 ${r.status}`)
-      blob = await r.blob()
-    } catch (e: any) {
-      if (signal.aborted) throw new Error('已取消')
-      throw new Error('原網站不允許讀取圖片資料，無法在本機描述（不改用代理）')
-    }
-  }
-  if (signal.aborted) throw new Error('已取消')
+  const input = typeof source === 'string' ? await resolveImageInput(p || {}, source, signal) : source
+  if (!input) throw new Error('目前沒有可供本機理解的圖片')
+  signal.throwIfAborted()
   const selection = capState.model
   const res = await modelWork('caption',signal,async()=>{
     await loadVision()
     signal.throwIfAborted()
     if (selection!==capState.model) throw new Error('模型已切換')
+    diagnostic('圖片推論', '開始預處理與推論')
     const id=++seq, w=getWorker()
     return new Promise<any>((ok, fail) => {
       const clear = () => {
@@ -173,11 +168,12 @@ export async function describe(p: any, url: string, signal: AbortSignal): Promis
       }, 75_000)
       signal.addEventListener('abort', onAbort, { once: true })
       waiting.set(id, { ok: (r) => { clear(); ok(r) }, fail: (e) => { clear(); fail(e) } })
-      w.postMessage({ type: 'describe', id, blob })
+      w.postMessage({ type: 'describe', id, blob: input.blob })
     })
   })
   if (res.interrupted || signal.aborted) throw new Error('已取消')
   if (!res.text) throw new Error('模型沒有產生描述')
+  recordModelOutput(res.text)
   const v = { text: res.text, ms: res.ms }
   if (selection === capState.model) putCaption(p, v)
   return v

@@ -107,7 +107,7 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
 const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
 const glOf = (country: string) => (country && country !== "ALL" ? country.toLowerCase() : "");
 interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string }
-interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; width: number | null; height: number | null }
+interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; article_title?: string; site_name?: string; width: number | null; height: number | null }
 
 async function braveWeb(key: string, a: any): Promise<WebHit[]> {
   const p = new URLSearchParams({ q: a.q, count: String(Math.min(20, a.count || 20)), safesearch: "moderate", text_decorations: "0" });
@@ -121,7 +121,7 @@ async function braveImages(key: string, a: any): Promise<ImgHit[]> {
   if (a.country && a.country !== "ALL") p.set("country", a.country);
   if (a.lang) p.set("search_lang", a.lang);
   const j = await fetchJson(`https://api.search.brave.com/res/v1/images/search?${p}`, { headers: { "X-Subscription-Token": key, "Accept-Encoding": "gzip" } }, "Brave");
-  return (j.results || []).map((x: any) => ({ page_url: x.url, image_url: x.properties?.url || "", thumb: x.thumbnail?.src || "", title: x.title || "", desc: String(x.description || "").slice(0, 500), alt_text: String(x.properties?.alt || "").slice(0, 300), width: x.properties?.width || null, height: x.properties?.height || null }));
+  return (j.results || []).map((x: any) => ({ page_url: x.url, image_url: x.properties?.url || "", thumb: x.thumbnail?.src || "", title: x.title || "", desc: String(x.description || "").slice(0, 500), alt_text: String(x.properties?.alt || x.alt || "").slice(0, 300), article_title: String(x.page_title || x.source?.title || "").slice(0, 400), site_name: String(x.meta_url?.hostname || "").slice(0, 150), width: x.properties?.width || null, height: x.properties?.height || null }));
 }
 async function braveContext(key: string, a: any) {
   const p = new URLSearchParams({ q: a.q, count: "10", maximum_number_of_urls: String(Math.min(10, a.urls || 5)), maximum_number_of_tokens: "4096", maximum_number_of_snippets_per_url: "6" });
@@ -223,7 +223,7 @@ async function search(a: any) {
           const host = hostOf(url);
           const type = sourceType(host, `${title} ${desc}`);
           if (type === "repost") { hidden.repost = (hidden.repost || 0) + 1; continue; }
-          results.push({ url, title, desc: desc.slice(0, 300), host, age: x.age || "", lang: "", thumb: x.thumb || "", type, provider: k });
+          results.push({ url, title, desc: desc.slice(0, 500), host, age: x.age || "", lang: "", thumb: x.thumb || "", type, provider: k });
         }
         return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota };
       }

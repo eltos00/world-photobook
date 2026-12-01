@@ -21,3 +21,11 @@ export function readVisualDescription(output: string) {
   }
   return fields
 }
+
+/** SmolVLM2 短描述的服裝片語。只採用模型實際描述的可見服裝。 */
+export function captionClothing(output: string) {
+  const phrase = output.match(/\b(?:wearing|dressed in) (.{3,70}?)(?=[,.;]| (?:standing|sitting|holding|with|against|in front)\b|$)/i)?.[1]?.trim() || ''
+  if (!/\b(?:shirt|pants|jeans|dress|jacket|coat|top|skirt|suit|sweater|hoodie|blouse|tee|shorts|uniform|vest|clothing|outfit)\b/i.test(phrase) ||
+      /\d|[<>\n\r]|size|body|underwear/i.test(phrase)) return ''
+  return phrase
+}

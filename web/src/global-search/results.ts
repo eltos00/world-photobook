@@ -1,5 +1,6 @@
 import type { Preference, Source, Task } from './plan'
 export type Photo = { key: string; image_url:string; thumb_url:string; page_url:string; title:string; description:string;
+  article_title?:string; alt_text?:string; search_excerpt?:string; album_title?:string; brand?:string; site_name?:string; subject_names?:string[];
   width:number; height:number; source:Source; host:string; license:string; author:string; topic:number; locale:string; at:number; relevance:number; favorite?:boolean; viewedAt?:number; display:true }
 export type Sort = 'personal' | 'relevant' | 'new' | 'quality' | 'random'
 export function safeUrl(value: unknown) {
@@ -31,8 +32,12 @@ export function collect(raw: any, task: Task, seen: Set<string>, minEdge: number
     const title=String(row.title||'').slice(0,400), description=String(row.desc || row.description || '').slice(0,500)
     const text=(title+' '+description).toLowerCase()
     const relevance=words.length ? words.filter(word=>text.includes(word)).length / words.length : 0
+    const sourceText = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 500) : ''
     seen.add(key)
-    photos.push({ key,image_url:url,thumb_url:thumb,page_url:page,title,description,width,height,source:task.source,host,
+    photos.push({ key,image_url:url,thumb_url:thumb,page_url:page,title,description,width,height,
+      article_title:sourceText(row.article_title), alt_text:sourceText(row.alt_text || row.alt), search_excerpt:sourceText(row.search_excerpt),
+      album_title:sourceText(row.album_title), brand:sourceText(row.brand), site_name:sourceText(row.site_name) || host,
+      subject_names:Array.isArray(row.subject_names) ? row.subject_names.map(sourceText).filter(Boolean).slice(0, 6) : undefined,source:task.source,host,
       license:String(row.license || ''),author:String(row.author || ''),topic:task.topic,locale:task.locale,at:Date.now(),relevance,display:true })
   }
   return { photos, rejected }
