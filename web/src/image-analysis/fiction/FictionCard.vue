@@ -6,11 +6,17 @@
       <div class="facts">
         <span>設定年齡<br>{{ character.age }} 歲</span><span>設定身高<br>{{ character.height }} cm</span>
       </div>
-      <div class="facts dimensions">
-        <span>胸圍<br>{{ character.bust }}</span><span>腰圍<br>{{ character.waist }}</span>
-        <span>臀圍<br>{{ character.hip }}</span><span>日規罩杯<br>{{ character.cup }}</span>
+      <div v-if="showSizes" class="size-settings">
+        <p>虛構模板尺寸</p>
+        <div class="facts dimensions">
+          <span>上胸圍<br>{{ character.bust }} cm</span><span>腰圍<br>{{ character.waist }} cm</span>
+          <span>臀圍<br>{{ character.hip }} cm</span><span>日規參考尺碼<br>{{ japaneseSize || '—' }}</span>
+        </div>
+        <p>下胸圍 {{ character.under }} cm · 上下胸圍差 {{ difference }} cm</p>
+        <a href="https://www.wacoal.jp/advice/contents/post-15.html" target="_blank" rel="noopener noreferrer">日規換算參考 ↗</a>
       </div>
       <div class="actions">
+        <button class="chip" :aria-expanded="showSizes" @click="showSizes = !showSizes">{{ showSizes ? '隱藏角色尺寸' : '查看角色尺寸' }}</button>
         <button class="chip" :disabled="saving || !ready" @click="generate('all')">隨機生成</button>
         <button class="chip" @click="editing = !editing">{{ editing ? '完成' : '編輯與鎖定' }}</button>
       </div>
@@ -19,7 +25,7 @@
         <div class="actions">
           <label>姓名語系
             <select v-model="language" class="input">
-              <option value="">通用暱稱</option>
+              <option value="">自動（預設華語）</option>
               <option v-for="(label, key) in nameLanguages" :key="key" :value="key">{{ label }}</option>
             </select>
           </label>
@@ -48,15 +54,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { sb } from '../../sb'
 import { photoTagRows } from '../people-store'
 import { nameLanguages, type NameLanguage } from './names'
-import { bodyTypes, fictionalCup } from './templates'
-import { fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, type FictionField, type FictionProfile } from './profile'
+import { bodyTypes, fictionalCup, fictionalJapaneseSize } from './templates'
+import { fictionFields, fictionalProfile, isFictionProfile, photoSeed, regenerate, upgradeFictionName, type FictionField, type FictionProfile } from './profile'
 
 const props = defineProps<{ photoKey: string; photo: unknown; albumPhotos: unknown[]; initialLanguage: NameLanguage | '' }>()
 const character = ref<FictionProfile>()
+const showSizes = ref(false)
+const japaneseSize = computed(() => character.value ? fictionalJapaneseSize(character.value.bust, character.value.under) : '')
+const difference = computed(() => character.value ? Math.round((character.value.bust - character.value.under) * 100) / 100 : 0)
 const original = ref<FictionProfile>()
 const status = ref('')
 const ready = ref(false)
@@ -73,6 +82,7 @@ let generation = 0
 watch(() => props.photoKey, async (key) => {
   const current = ++generation
   saving.value = false
+  showSizes.value = false
   editing.value = false
   ready.value = false
   localScope = ''
@@ -95,7 +105,7 @@ watch(() => props.photoKey, async (key) => {
   const unavailable = !localScope || !!error
   const selected = !unavailable && isFictionProfile(data?.settings) ? data.settings : saved
   if (isFictionProfile(selected)) {
-    character.value = selected
+    character.value = upgradeFictionName(selected)
     language.value = selected.language
     bodyType.value = selected.type
   }
@@ -133,7 +143,9 @@ function shareAlbum() {
   }
 }
 function generate(target: Parameters<typeof regenerate>[1]) {
-  if (character.value) void save(regenerate(character.value, target, language.value, bodyType.value))
+  if (!character.value) return
+  if (target === 'all' || target === 'body') showSizes.value = true
+  void save(regenerate(character.value, target, language.value, bodyType.value))
 }
 function restore() {
   const p = character.value, base = original.value
@@ -165,6 +177,9 @@ header, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px
 header span { color: #bca2cf; font-size: .85em; }
 strong { font-size: 1.15em; }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 5px 0; gap: 6px; }
+.size-settings { border-block: 1px solid #59446c; padding-block: 4px; }
+.size-settings p { margin-block: 4px; font-size: .9em; }
+.size-settings a { color: #dfc2f4; }
 .dimensions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .edit-field { display: grid; grid-template-columns: 6em minmax(0, 1fr) auto; align-items: center; gap: 6px; margin: 4px 0; }
 </style>
