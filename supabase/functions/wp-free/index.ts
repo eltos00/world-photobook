@@ -414,7 +414,9 @@ async function engines() {
   const names = ready.map((r: any) => r.key === "serper" ? "Serper" : "SerpApi");
   out.splice(out.findIndex((x: any) => x.key === "brave_images"), 0, { key: "google_images", name: `Google 圖片${names.length ? `（${names.join("→")}）` : ""}`, enabled: true, needs_key: true,
     has_key: ready.length > 0, ready: ready.length > 0, free_quota: "Serper 一次性 2,500 次／SerpApi 每月 250 次", terms: "每次搜尋 1 次請求；額度由 API 設定中心管理，用完自動停止", display: "link",
-    caps: {}, usage: {}, remaining: {}, success_rate: null, avg_edge: 0, last_error: null, last_ok_at: null, reserved: false });
+    caps: { hourly: 0, minute: 0, daily: 0, monthly: 0 },
+    usage: { today: 0, today_errors: 0, month: 0, month_errors: 0, hour: 0, minute: 0, success_rate: null },
+    remaining: { daily: null, monthly: null, hourly: null }, success_rate: null, avg_edge: 0, last_error: null, last_ok_at: null, reserved: false });
   return out;
 }
 async function braveCombined() {

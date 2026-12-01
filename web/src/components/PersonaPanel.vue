@@ -2,7 +2,7 @@
   <button v-if="!open" class="pp-tab ui" aria-expanded="false" @pointerdown.stop @click.stop="toggle(true)">
     人物資訊
   </button>
-  <aside v-else class="pp" aria-label="人物資訊" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop>
+  <aside v-else class="pp" :class="{ expanded }" aria-label="人物資訊" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop>
     <header class="pp-head">
       <div class="pp-title">
         <h2 class="serif gold"><RouterLink v-if="profile" :to="{ name: 'person', params: { id: profile.person.id } }" class="gold">{{ heading }}</RouterLink><template v-else>{{ heading }}</template></h2>
@@ -11,36 +11,40 @@
       <button class="chip" @click="editing = !editing">{{ editing ? '完成' : '編輯人物' }}</button>
       <button class="chip" aria-expanded="true" @click="toggle(false)">收合</button>
     </header>
-    <div class="pp-body">
+    <nav class="pp-nav" aria-label="資訊面板">
+      <button class="chip" :aria-pressed="tab === 'person'" @click="tab = 'person'">人物資料</button>
+      <button class="chip fiction-tab" :aria-pressed="tab === 'fiction'" @click="tab = 'fiction'">虛構角色</button>
+      <button class="chip expand" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '縮小面板' : '展開面板' }}</button>
+    </nav>
+    <div v-if="tab === 'fiction'" class="pp-body">
+      <FictionCard :photo-key="taggedKey(photo)" :photo="photo" :album-photos="batchPhotos" :initial-language="fictionLanguage" />
+    </div>
+    <div v-else class="pp-body">
       <template v-if="!editing">
         <button v-if="!profile && candidateName && heading === '—'" class="chip" @click="editing = true">確認候選人物：{{ candidateName }}</button>
         <div v-for="(group, i) in groups" :key="i" class="pp-grid" :class="{ four: group.length === 4 }">
           <div v-for="item in group" :key="item.key">
             <span class="lab">{{ item.label }}</span>
-            <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" class="muted">{{ sourceLabel(item.key) }}</small></span>
+            <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
           </div>
         </div>
         <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
         <p v-else-if="profileStatus" class="muted tiny">{{ profileStatus }}</p>
 
         <section class="pp-more">
-          <div class="pp-detail"><b class="gold">AI 粗估</b><button class="chip" :disabled="busy || appearanceBusy || !loaded" @click="reanalyze">重新分析</button></div>
-          <div v-if="!minor" class="pp-appearance">
-            <img v-if="outlineUrl" :src="outlineUrl" class="pp-outline" alt="這張照片中人物與衣物的可見外輪廓" />
-            <dl v-if="appearanceRows.length">
-              <template v-for="row in appearanceRows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template>
-            </dl>
+          <b class="source-ai">AI 外觀分析</b>
+          <p v-if="capMsg || appearanceBusy" class="muted tiny" role="status">{{ capMsg || '正在分析可見輪廓' }}</p>
+          <div v-if="visualTags.length" class="pp-tags">
+            <span v-for="tag in visualTags" :key="tag.label" class="chip">{{ tag.label }} {{ tag.value }}</span>
           </div>
           <p v-if="!minor && appearanceStatus" class="muted tiny">{{ appearanceStatus }}</p>
-          <div v-for="item in visualRows.filter(row => F(row.key).src !== 'none')" :key="item.key" class="pp-detail">
-            <span class="lab">{{ item.label }}</span><span>{{ show(item.key) }}</span>
-          </div>
           <p v-if="error" class="muted tiny">{{ error }}</p>
-          <details v-if="captionText || capMsg">
-            <summary class="muted tiny">圖片描述</summary>
-            <p v-if="captionText" class="cap-text">{{ captionText }}</p>
-            <p v-else class="muted tiny">{{ capMsg }}</p>
-          </details>
+          <div class="pp-actions">
+            <RouterLink v-if="profile" :to="{ name: 'person', params: { id: profile.person.id } }" class="chip gold">瀏覽其他寫真</RouterLink>
+            <button v-if="profile" class="chip" :disabled="profile.overrides.locked === '1' || publicState === '正在查詢公開資料'" @click="searchAgain">重新搜尋</button>
+            <button class="chip" :disabled="busy || appearanceBusy || !loaded" @click="reanalyze">重新分析</button>
+            <button v-if="!capState.model" class="chip" @click="enableVision">啟用 SmolVLM2</button>
+          </div>
         </section>
       </template>
       <template v-else :key="photoSession">
@@ -54,6 +58,8 @@
           <div class="pp-detail"><span class="lab">尺寸資料</span><span>{{ minor ? '已隱藏' : persona.sizeStatus }}</span></div>
           <a v-if="origin" :href="origin" target="_blank" rel="noopener noreferrer" class="gold">原始網頁 ↗</a>
           <a v-else-if="imageSource" :href="imageSource" target="_blank" rel="noopener noreferrer" class="gold">圖片來源 ↗</a>
+          <a v-if="publicLinks.official" :href="publicLinks.official" target="_blank" rel="noopener noreferrer" class="gold">公開人物網站 ↗</a>
+          <p v-if="publicLinks.aliases.length" class="muted tiny">別名 {{ publicLinks.aliases.join('、') }}</p>
           <div v-if="!minor && references.length" class="pp-source">
             <span>{{ referenceName }} · 候選人物的公開搜尋結果</span>
             <div v-for="hit in references" :key="hit.url">
@@ -64,6 +70,10 @@
           <div v-for="item in sourceRows.filter((row) => F(row.key).src !== 'none')" :key="item.key" class="pp-detail">
             <span class="lab">{{ item.label }}</span><span class="src-val">{{ show(item.key) }}<em>{{ sourceLabel(item.key) }}</em></span>
           </div>
+          <div v-for="key in (['text', 'watermark'] as const)" v-show="visualLanguage[key]" :key="key" class="pp-detail">
+            <span>{{ visualLabels[key] }}</span><span>{{ visualLanguage[key] }}</span>
+          </div>
+          <p v-if="captionText && capState.model !== 'smolvlm2-500m'" class="cap-text">{{ captionText }}</p>
           <div v-for="(entry, key) in (minor ? {} : sharedFacts)" :key="key" class="pp-source">
             <span>{{ sourceRows.find(row => row.key === key)?.label }}</span>
             <a v-for="hit in entry.history" :key="hit.url" :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">
@@ -83,16 +93,19 @@ import { forgetVision, getVision, pageInfo, type Field, type Vision } from '../p
 import { analyze } from '../vision'
 import { aiChat, aiReady } from '../ai'
 import { checkedCandidate, evidenceText, namesFromPhoto, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
-import { findPeople, personName, readProfile, refreshProfile, taggedPerson, type Profile } from '../image-analysis/people-store'
+import { findPeople, personName, readProfile, refreshProfile, taggedKey, taggedPerson, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, fieldValue, profileFacts } from '../image-analysis/profile-fields'
 import PersonTagEditor from '../image-analysis/PersonTagEditor.vue'
-import { capState, capProgress, describe, forgetCaption, getCaption } from '../caption'
+import { capState, capProgress, describe, forgetCaption, getCaption, setVisionModel, setAutoCaption } from '../caption'
 import { browseAppearance, forgetAppearance } from '../image-analysis/browse-appearance'
 import { appearanceConflict } from '../image-analysis/appearance-consistency'
 import { appearanceLabels } from '../image-analysis/modules/appearance-geometry'
 import { photoCorrections } from '../image-analysis/person-corrections'
 import type { AnalysisResult } from '../image-analysis/types'
 import { findProfileReferences } from '../image-analysis/public-profile-search'
+import { readVisualDescription, visualLabels, type VisualKey } from '../image-analysis/visual-language'
+import { sourceLanguage } from '../image-analysis/fiction/names'
+import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 
 const props = defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[] }>()
 const emit = defineEmits<{ reveal: [] }>()
@@ -101,11 +114,13 @@ const groups = [
   [{ key: 'bust', label: '胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '日規罩杯' }],
   [{ key: 'clothing', label: '服裝風格' }],
 ]
-const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'angle', label: '攝影角度' }, { key: 'composition', label: '照片構圖' }, { key: 'quality', label: '照片畫質' }]
+const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'quality', label: '照片畫質' }]
 const sourceRows = [{ key: 'name', label: '人物姓名' }, ...groups.flat(), ...visualRows]
 
 const open = ref((() => { try { return localStorage.getItem('wp-persona-open') === '1' } catch { return false } })())
 const photoSession = ref(0)
+const tab = ref<'person' | 'fiction'>('person')
+const expanded = ref(false)
 const editing = ref(false)
 const rev = ref(0)
 const busy = ref(false)
@@ -116,7 +131,7 @@ const visualKey = (src: string) => ({ id: 'v6:' + src })
 const profile = shallowRef<Profile | null>(null)
 function applyPublicProfile(value: Profile) {
   if (profile.value?.person.id === value.person.id) {
-    profile.value = { ...value, overrides: { ...value.overrides, ...profile.value.overrides } }
+    profile.value = value
   }
 }
 function applySavedProfile(request: Promise<Profile>) {
@@ -136,6 +151,10 @@ const mergedPhoto = computed(() => {
   const remote = evidence.value
   return remote ? { ...props.photo, ...remote, desc: [props.photo.desc, props.photo.description, remote.og_description].filter(Boolean).join(' ｜ ') } : props.photo
 })
+const fictionLanguage = computed(() => sourceLanguage(
+  String(evidence.value?.page_language || props.photo?.language || props.photo?.lang || ''),
+  props.photo?.page_url || '', evidenceText(mergedPhoto.value).join(' ') || visualLanguage.value.text || '',
+))
 const publicChecked = ref(false)
 const corrections = computed(() => { void rev.value; return photoCorrections(props.photo) })
 const persona = computed(() => { void rev.value; return browsePersona(mergedPhoto.value, vision.value) })
@@ -151,11 +170,6 @@ const minor = computed(() => {
 })
 const F = (k: string): Field => {
   const current = persona.value.fields[k] || { value: '—', src: 'none' }
-  // 景別由新的骨架與分割交叉檢查顯示，避免相機角度列重複採用舊的全身判定。
-  if (k === 'angle' && current.src === 'ai' && vision.value) {
-    const value = [vision.value.facing, vision.value.angle].filter(Boolean).join('・')
-    return value ? { value, src: 'ai' } : { value: '—', src: 'none' }
-  }
   if (minor.value && sizeKeys.some((key) => key === k)) return { value: '—', src: 'none' }
   if (sharedFacts.value[k]?.field.src === 'user') return sharedFacts.value[k].field
   const birthAge = k === 'age' ? ageFromBirth(corrections.value.birth || '') : null
@@ -180,19 +194,27 @@ const heading = computed(() => profile.value ? profile.value.overrides.name || c
 const displayed = computed(() => ({ ...Object.fromEntries(sourceRows.map(({ key }) => [key, show(key) === '—' ? '' : show(key)])),
   name: heading.value === '—' ? '' : heading.value,
 }))
+const publicLinks = computed(() => {
+  const p = profile.value
+  if (!p) return { official: '', aliases: [] as string[] }
+  const url = p.overrides.officialUrl || p.observations.find(item => item.fields.officialUrl)?.fields.officialUrl
+  const aliases = p.overrides.aliases || p.observations.find(item => item.fields.aliases)?.fields.aliases
+  return { official: typeof url === 'string' ? sourceUrl(url) : '',
+    aliases: [...new Set([...p.person.aliases || [], ...String(aliases || '').split('、')])].filter(Boolean) }
+})
 const origin = computed(() => sourceUrl(props.photo?.page_url || ''))
 const imageSource = computed(() => sourceUrl(props.photo?.image_url || props.src || ''))
 const batchPhotos = computed(() => (props.albumPhotos || [props.photo]).filter((photo) => !pageInfo(photo).minor))
 function toggle(next: boolean) {
   open.value = next
-  if (!next) emit('reveal')
+  if (!next) { expanded.value = false; emit('reveal') }
   try { localStorage.setItem('wp-persona-open', next ? '1' : '0') } catch { /* 略過 */ }
 }
 const show = (key: string) => F(key).src === 'none' ? '—' : F(key).value
 const missingFacts = computed(() => publicFactKeys.some((key) => F(key).src === 'none'))
 const profileStatus = computed(() => {
   if (!missingFacts.value) return ''
-  if (!publicChecked.value || publicState.value === '正在查詢公開資料') return '正在查詢公開人物資料'
+  if (!publicChecked.value || publicState.value.startsWith('正在')) return publicState.value || '正在擷取人物姓名'
   if (references.value.length) return '找到候選人物參考，請確認人物關聯'
   if (publicState.value === '公開資料暫不可用') return publicState.value
   if (!profile.value && !candidateName.value) return '缺少可確認的人名，部分人物資料未知'
@@ -248,10 +270,10 @@ function startAnalysis(delay = 240) {
 const appearance = shallowRef<AnalysisResult>()
 const appearanceBusy = ref(false)
 const appearanceFailure = ref('')
-const outlineUrl = ref('')
+
 const appearanceRows = computed(() => Object.entries(appearanceLabels).flatMap(([key, label]) => {
   const field = appearance.value?.fields[key]
-  if (field?.value == null || (appearanceConflict(vision.value, captionText.value) && !['framing', 'covering'].includes(key))) return []
+  if (['framing', 'covering'].includes(key) || field?.value == null || appearanceConflict(vision.value, captionText.value)) return []
   return [{ label, value: field.range ? `${field.range.join('–')}%` : field.value }]
 }))
 const appearanceStatus = computed(() => {
@@ -259,15 +281,13 @@ const appearanceStatus = computed(() => {
   if (!result?.ok || appearanceBusy.value || appearanceFailure.value) return ''
   if (result.people > 1) return '畫面偵測到多個人物區域，無法可靠比較單人的身形比例'
   if (result.people === 0) return '畫面未偵測到可分析的人物輪廓'
-  if (appearance.value && appearanceRows.value.every(({ label }) => label === appearanceLabels.framing || label === appearanceLabels.covering)) {
+  if (appearance.value && !appearanceRows.value.length) {
     return '構圖、姿勢或衣物使身形比例無法可靠判讀'
   }
   return ''
 })
 function clearAppearance() {
   appearance.value = undefined
-  if (outlineUrl.value) URL.revokeObjectURL(outlineUrl.value)
-  outlineUrl.value = ''
 }
 watch(() => [props.src, open.value, vision.value, minor.value, publicChecked.value, visualSrc.value] as const,
   async ([src, opened, current, restricted, checked, analyzedSrc], _, cleanup) => {
@@ -286,7 +306,6 @@ watch(() => [props.src, open.value, vision.value, minor.value, publicChecked.val
       if (ctl.signal.aborted) return
       if (!value.ok) { appearanceFailure.value = '外輪廓訊號不足'; return }
       appearance.value = value
-      if (value.outline) outlineUrl.value = URL.createObjectURL(value.outline)
     } catch { if (!ctl.signal.aborted) appearanceFailure.value = '外輪廓暫不可用' }
     finally { if (!ctl.signal.aborted) appearanceBusy.value = false }
   })
@@ -297,7 +316,7 @@ function reanalyze() {
   stopCaption()
   caption.value = null
   clearTimeout(capTimer)
-  if (capState.model && capState.auto) capTimer = window.setTimeout(runCaption, 1500)
+  if (capState.model) capTimer = window.setTimeout(runCaption, 0)
   startAnalysis(0)
 }
 
@@ -305,6 +324,36 @@ function reanalyze() {
 const caption = ref<{ text: string; ms: number } | null>(null)
 const captionText = computed(() => (caption.value?.text || '').split(/(?<=[。！？])|\n/)
   .filter(line => !/身材|身高|三圍|罩杯|腰圍|臀圍|胸圍|纖細|豐滿|瘦小|胖|腿長|肩寬|窄肩|頭身|\d\s*(?:歲|公分|cm)/iu.test(line)).join('').trim())
+const visualLanguage = computed(() => capState.model === 'smolvlm2-500m' ? readVisualDescription(caption.value?.text || '') : {})
+const ocrName = computed(() => {
+  const value = visualLanguage.value.text || ''
+  if (!/^(?:model|featuring|模特兒|模特儿|モデル|모델)[：:\s]/iu.test(value)) return ''
+  return namesFromPhoto({ title: value }).name
+})
+const visualTags = computed(() => {
+  const visible = Object.entries(visualLanguage.value).flatMap(([key, value]) => {
+    if (key === 'text' || key === 'watermark' || (key === 'silhouette' && (minor.value || vision.value?.people !== 1 || appearanceConflict(vision.value, value)))) return []
+    if ((key === 'clothing' || key === 'fashion') && appearanceConflict(vision.value, value)) return []
+    return [{ label: visualLabels[key as VisualKey], value }]
+  })
+  const pose = F('pose')
+  if (pose.src !== 'none') visible.push({ label: '姿勢', value: pose.value })
+  if (!minor.value) for (const row of appearanceRows.value) visible.push({ ...row, value: String(row.value) })
+  return visible
+})
+function enableVision() { setVisionModel('smolvlm2-500m'); setAutoCaption(true) }
+async function searchAgain() {
+  const id = profile.value?.person.id
+  if (!id || profile.value?.overrides.locked === '1') return
+  const session = photoSession.value
+  publicState.value = '正在查詢公開資料'
+  try {
+    const refreshed = await refreshProfile(id, true)
+    if (session !== photoSession.value) return
+    applyPublicProfile(refreshed)
+    publicState.value = refreshed.observations.length ? '已讀取公開資料' : '沒有可靠的公開資料'
+  } catch { if (session === photoSession.value) publicState.value = '公開資料暫不可用' }
+}
 const capBusy = ref(false)
 const capMsg = ref('')
 let capCtl: AbortController | null = null
@@ -315,16 +364,16 @@ async function runCaption() {
   stopCaption()
   const ctl = new AbortController(); capCtl = ctl
   capBusy.value = true
-  capMsg.value = capState.status === 'ready' ? '本機 AI 描述中…' : '載入 Qwen3.5-0.8B（第一次需下載約 650～720 MB）…'
+  capMsg.value = capState.status === 'ready' ? '正在執行圖片理解' : '正在載入圖片理解模型'
   const tick = window.setInterval(() => { if (capState.status === 'loading') capMsg.value = `下載／載入模型 ${capProgress()}%…`; else if (capBusy.value) capMsg.value = '本機 AI 描述中…' }, 700)
-  try { const v = await describe(props.photo, props.src, ctl.signal); if (capCtl === ctl) { caption.value = v; capMsg.value = '' } }
+  try { const v = await describe(props.photo, props.src, ctl.signal); if (capCtl === ctl) { caption.value = v; capMsg.value = capState.model === 'smolvlm2-500m' && !Object.keys(readVisualDescription(v.text)).length ? '本機模型未能判讀圖片特徵' : '' } }
   catch (e: any) { if (capCtl === ctl && !ctl.signal.aborted) capMsg.value = e.message }
   finally { clearInterval(tick); if (capCtl === ctl) { capBusy.value = false; capCtl = null } }
 }
 
 watch(() => props.photo, () => { photoSession.value++; editing.value = false }, { flush: 'sync' })
-watch(() => [props.photo, props.src, props.loaded, open.value] as const, () => {
-  startAnalysis()
+watch(() => [props.photo, props.src, props.loaded, open.value] as const, () => startAnalysis(), { immediate: true })
+watch(() => [props.photo, props.src, props.loaded, open.value, capState.model, capState.auto] as const, () => {
   stopCaption(); clearTimeout(capTimer)
   caption.value = capState.model ? getCaption(props.photo) : null
   // 自動描述：面板展開、照片停留 1.5 秒後才開始（快速翻頁不會排隊）
@@ -333,10 +382,10 @@ watch(() => [props.photo, props.src, props.loaded, open.value] as const, () => {
 onBeforeUnmount(() => { job?.abort(); stopCaption(); clearTimeout(capTimer); clearAppearance() })
 
 const originCache = new Map<string, PhotoEvidence | null>()
-watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo, panelOpen], previous, cleanup) => {
+watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const, async ([photo, panelOpen, , imageCredit], previous, cleanup) => {
   const ctl = new AbortController()
   cleanup(() => ctl.abort())
-  if (photo !== previous?.[0] || !panelOpen) {
+  if (photo !== previous?.[0] || !panelOpen || tagRevision.value !== previous?.[2]) {
     profile.value = null
     evidence.value = null
     candidates.value = []
@@ -349,7 +398,7 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
   const updateNames = (data: PhotoEvidence) => {
     const names = namesFromPhoto(data)
     explicitName.value = names.name
-    candidates.value = names.candidates
+    candidates.value = names.candidates.length || !imageCredit ? names.candidates : [imageCredit]
   }
   updateNames(photo)
   publicState.value = ''
@@ -362,6 +411,7 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
   const remote = page ? (originCache.has(page) ? Promise.resolve(originCache.get(page)) :
     readOrigin(photo, pageController.signal).catch(() => null)) : Promise.resolve(null)
   try {
+    publicState.value = '正在讀取人物快取'
     const tag = await tagTask
     if (ctl.signal.aborted) return
     if (tag === null) profile.value = null
@@ -371,6 +421,7 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
       if (ctl.signal.aborted) return
       profile.value = found
     }
+    publicState.value = '正在擷取人物姓名'
     const result = await remote
     if (ctl.signal.aborted) return
     if (page) {
@@ -393,6 +444,7 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
       }
     }
     publicChecked.value = true
+    publicState.value = ''
     if (!candidateName.value && !profile.value && tag !== null && missingFacts.value && aiReady()) {
       const lines = evidenceText(mergedPhoto.value)
       if (lines.length) await aiChat([
@@ -418,7 +470,7 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
       }
       return
     }
-    if (Date.parse(current.expires) > Date.now()) return
+    if (current.overrides.locked === '1' || Date.parse(current.expires) > Date.now()) return
     publicState.value = '正在查詢公開資料'
     const refreshed = await refreshProfile(current.person.id)
     if (!ctl.signal.aborted) { applyPublicProfile(refreshed); publicState.value = refreshed.observations.length ? '已讀取公開資料' : '沒有可靠的公開資料' }
@@ -431,7 +483,7 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
 
 <style scoped>
 .pp-tab { position: absolute; left: 12px; bottom: 96px; z-index: 6; padding: 6px 12px; border-radius: 999px; background: #100e0be8; border: 1px solid #b19147; color: #e9c46a; }
-.pp { position: absolute; z-index: 7; inset: auto 0 0; max-height: 45vh; max-height: 45dvh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .96); border-top: 1px solid #8f753c; border-radius: 16px 16px 0 0; color: #eee; touch-action: pan-y; font-size: 13px; }
+.pp { position: absolute; z-index: 7; inset: auto 0 0; max-height: 35vh; max-height: 35dvh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .96); border-top: 1px solid #8f753c; border-radius: 16px 16px 0 0; color: #eee; touch-action: pan-y; font-size: 13px; }
 .pp-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px 7px; border-bottom: 1px solid #4c3f26; }
 .pp-title { min-width: 0; flex: 1; }
 .pp-title h2 { font-size: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -450,15 +502,20 @@ watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo
 .src-val { text-align: right; overflow-wrap: anywhere; }
 .src-val em { display: block; font-style: normal; font-size: 11px; color: #8d8d8d; }
 .pp-source { display: grid; gap: 3px; margin: 6px 0; }
-.pp-appearance { display: flex; gap: 10px; align-items: start; }
-.pp-outline { width: auto; height: 88px; max-width: 24%; object-fit: contain; }
-.pp-appearance dl { margin: 4px 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; flex: 1; }
-.pp-appearance dt { color: #c9b17b; }
-.pp-appearance dd { margin: 0; }
 .value small { font-size: 10px; }
 .gold { color: #e9c46a; }
 @media (min-width: 900px) and (hover: hover) {
   .pp { inset: 64px 0 auto auto; width: 340px; max-height: calc(100dvh - 84px); border-left: 1px solid #8f753c; border-radius: 0 0 0 12px; }
   .pp-tab { left: auto; right: 16px; }
 }
+.pp.expanded { max-height: 72vh; max-height: 72dvh; }
+.pp-nav, .pp-actions, .pp-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.pp-nav { padding: 4px 12px; }
+.pp-nav .expand { margin-inline-start: auto; }
+.pp-actions, .pp-tags { margin-block: 5px; }
+.pp-tags .chip { color: #b6d3ff; }
+.source-official, .source-page { color: #e9c46a; }
+.source-ai { color: #b6d3ff; }
+.source-user { color: #b7dfbe; }
+.fiction-tab { color: #e1c6ff; }
 </style>

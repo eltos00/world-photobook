@@ -1,5 +1,5 @@
 import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision'
-import { appearanceFields, drawOutline, type AppearanceContext } from './appearance-geometry'
+import { appearanceFields, type AppearanceContext } from './appearance-geometry'
 import type { AnalysisResult } from '../types'
 
 // SDK 會在 Task 結束時嘗試傳送遙測。這個 Worker 只允許讀取同站資源。
@@ -35,7 +35,6 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
       })
     } catch { throw new Error('無法載入本機姿勢、分割模型或執行檔，請確認瀏覽器支援並重試') }
 
-    const canvas = new OffscreenCanvas(1, 1)
     const pose = model.detect(bitmap)
     if (pose.landmarks.length !== 1) throw new Error('請選擇只有一位人物且清楚可見的照片')
     segmenter.segment(bitmap, (segmentation) => {
@@ -44,16 +43,9 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
       if (!mask) throw new Error('無法取得人物輪廓')
       const pixels = mask.getAsFloat32Array()
       const { width, height } = mask
-      canvas.width = width
-      canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('瀏覽器無法產生輪廓圖')
-      const image = context.createImageData(width, height)
-      if (!drawOutline(pixels, width, height, image.data)) throw new Error('輪廓訊號不足')
-      context.putImageData(image, 0, 0)
+      if (!pixels.some(value => value >= 0.5)) throw new Error('輪廓訊號不足')
       result.fields = appearanceFields(pixels, width, height, pose.landmarks[0], appearance)
     })
-    result.outline = await canvas.convertToBlob()
     result.ok = true
   } catch (error) {
     result.error = error instanceof Error ? error.message : '本機分析失敗'

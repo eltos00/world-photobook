@@ -102,12 +102,12 @@
       </label>
       <p class="muted small">{{ VISION_MODELS.find((m) => m.id === capState.model)?.note }}</p>
       <template v-if="capState.model">
-        <label class="check"><input type="checkbox" :checked="capState.auto" @change="setAutoCaption(($event.target as HTMLInputElement).checked)" />打開人物資訊面板時自動描述照片（較耗電；關閉時改按「描述這張照片」）</label>
+        <label class="check"><input type="checkbox" :checked="capState.auto" @change="setAutoCaption(($event.target as HTMLInputElement).checked)" />打開人物資訊面板時自動描述照片（較耗電）</label>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
           <button class="btn small primary" :disabled="capState.status === 'loading'" @click="loadVision().catch(() => {})">{{ capState.status === 'ready' ? '已載入' : capState.status === 'loading' ? `下載／載入中 ${capProgress()}%` : '下載並載入模型' }}</button>
           <button class="btn small" @click="delVision">刪除已下載的模型</button>
         </div>
-        <p class="muted small">裝置：{{ capState.device ? (capState.device === 'webgpu' ? `WebGPU${capState.f16 ? '（支援 f16，使用 q4f16 約 645 MB）' : '（不支援 f16，使用 q4 約 715 MB）'}` : 'WASM（無 WebGPU，速度很慢，不建議）') : '載入時自動偵測' }}<template v-if="capState.error">｜錯誤：{{ capState.error }}</template></p>
+        <p class="muted small">裝置：{{ capState.device ? (capState.device === 'webgpu' ? (capState.f16 ? 'WebGPU（支援 f16）' : 'WebGPU') : 'WASM（CPU 備援）') : '載入時自動偵測' }}<template v-if="capState.error">｜錯誤：{{ capState.error }}</template></p>
       </template>
     </section>
 
@@ -171,7 +171,7 @@ import { VISION_MODELS, capState, capProgress, loadVision, setVisionModel, setAu
 const app = useApp()
 const personaOn = ref(personaEnabled())
 function setPersona(on: boolean) { setPersonaEnabled(on); personaOn.value = on; app.toast(on ? '已啟用（重新打開照片後生效）' : '已停用') }
-async function delVision() { if (!confirm('刪除已下載的 Qwen3.5-0.8B 模型檔？之後使用需重新下載。')) return; await deleteVisionModel(); app.toast('已刪除') }
+async function delVision() { if (!confirm('刪除已下載的圖片理解模型檔？之後使用需重新下載。')) return; try { await deleteVisionModel(); app.toast('已刪除') } catch { app.toast('模型快取暫無法刪除') } }
 function clearPersona() { try { localStorage.removeItem('wp-persona-vision') } catch { /* 略過 */ } app.toast('已清除本機 AI 分析紀錄（你輸入的人物資料保留）') }
 const s = reactive<any>({})
 const themes = [

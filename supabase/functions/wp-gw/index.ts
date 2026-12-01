@@ -196,6 +196,7 @@ async function search(a: any) {
   const switched: { provider: string; name: string; reason: string; message: string }[] = [];
   let apiCalls = 0;
   for (const k of order) {
+    if (a.maxCalls === 1 && apiCalls >= 1) break;
     const p = P[k];
     const r = await reserve(p);
     if (!r.ok) { switched.push({ provider: k, name: p.name, reason: r.reason, message: r.message }); continue; }

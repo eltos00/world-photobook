@@ -103,21 +103,3 @@ export function appearanceFields(mask: Float32Array, width: number, height: numb
   percentage('head', headSamples, '含頭髮的頭頂至頸線相對畫面全高', 8, 23, 5)
   return fields
 }
-
-export function drawOutline(mask: Float32Array, w: number, h: number, rgba: Uint8ClampedArray) {
-  let edges = 0
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x
-      if (mask[i] < 0.5) continue
-      if (x && y && x < w - 1 && y < h - 1 &&
-          mask[i - 1] >= 0.5 && mask[i + 1] >= 0.5 && mask[i - w] >= 0.5 && mask[i + w] >= 0.5) continue
-      rgba[i * 4] = 233
-      rgba[i * 4 + 1] = 196
-      rgba[i * 4 + 2] = 106
-      rgba[i * 4 + 3] = 255
-      edges++
-    }
-  }
-  return edges
-}

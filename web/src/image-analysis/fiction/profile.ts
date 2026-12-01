@@ -1,0 +1,52 @@
+import { fictionalName, nameLanguages, type NameLanguage } from './names'
+import { bodyTypes, fictionalCup, fictionalTemplate } from './templates'
+
+export const fictionFields = {
+  name: '虛構姓名', age: '設定年齡', height: '設定身高', bust: '設定胸圍', waist: '設定腰圍',
+  hip: '設定臀圍', under: '設定下胸圍',
+}
+export type FictionField = keyof typeof fictionFields
+export type FictionProfile = ReturnType<typeof fictionalTemplate> & {
+  seed: number; name: string; language: NameLanguage | ''; age: number; locks: FictionField[];
+}
+export function photoSeed(value: string) {
+  let seed = 2166136261
+  for (const c of value) seed = Math.imul(seed ^ c.codePointAt(0)!, 16777619)
+  return seed >>> 0
+}
+const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
+export function fictionalProfile(seed: number, language: NameLanguage | '', type?: number): FictionProfile {
+  const template = fictionalTemplate(photoSeed(`body:${seed}`), type ?? photoSeed(`type:${seed}`) % bodyTypes.length)
+  return { ...template, seed, language, name: language ? fictionalName(language, photoSeed(`name:${seed}`)) :
+    `角色 ${seed.toString(36).toUpperCase().padStart(7, '0')}`, age: 18 + photoSeed(`age:${seed}`) % 54, locks: [] }
+}
+export function regenerate(current: FictionProfile, target: 'all' | 'name' | 'age' | 'body', language = current.language, type = current.type) {
+  const next = fictionalProfile(randomSeed(), language, type)
+  const output: FictionProfile = {
+    ...current,
+    ...(target === 'all' || target === 'body' ? {
+      templateId: next.templateId, templateSeed: next.templateSeed, type: next.type,
+      height: next.height, bust: next.bust, waist: next.waist, hip: next.hip, under: next.under,
+    } : {}),
+    ...(target === 'all' || target === 'name' ? { name: next.name, language: next.language } : {}),
+    ...(target === 'all' || target === 'age' ? { age: next.age } : {}),
+  }
+  for (const field of current.locks) Object.assign(output, { [field]: current[field] })
+  if (current.locks.includes('name')) output.language = current.language
+  if (output.bust - output.under < 6.25) {
+    if (!current.locks.includes('bust')) output.bust = output.under + 7
+    else if (!current.locks.includes('under')) output.under = output.bust - 7
+  }
+  return { ...output, cup: fictionalCup(output.bust, output.under) }
+}
+export function isFictionProfile(value: unknown): value is FictionProfile {
+  if (!value || typeof value !== 'object') return false
+  const p = value as FictionProfile
+  return typeof p.name === 'string' && !!p.name.trim() && p.name.length <= 80 &&
+    Number.isInteger(p.seed) && Number.isInteger(p.type) && p.type >= 0 && p.type < bodyTypes.length &&
+    (p.language === '' || Object.prototype.hasOwnProperty.call(nameLanguages, p.language)) && Array.isArray(p.locks) &&
+    p.locks.every((field) => Object.prototype.hasOwnProperty.call(fictionFields, field)) &&
+    Number.isInteger(p.age) && p.age >= 18 && p.age <= 125 &&
+    ([p.height, p.bust, p.waist, p.hip, p.under].every((v) => Number.isFinite(v) && v >= 35 && v <= 300)) &&
+    p.height >= 100 && p.cup === fictionalCup(p.bust, p.under) && !!p.cup
+}

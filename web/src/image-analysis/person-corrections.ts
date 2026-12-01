@@ -1,4 +1,4 @@
-import { readProfile, saveOverride, taggedKey, type Profile } from './people-store'
+import { saveCorrection, taggedKey } from './people-store'
 
 type Corrections = Record<string, string>
 const key = 'wp-photo-corrections-v6'
@@ -17,11 +17,11 @@ export function correctPhoto(photo: unknown, field: string, value: string) {
   localStorage.setItem(key, JSON.stringify(all))
 }
 
-const writes = new Map<number, Promise<Profile>>()
+const writes = new Map<number, ReturnType<typeof saveCorrection>>()
 export function correctProfile(id: number, field: string, value: string) {
   const previous = writes.get(id)
-  const next = (previous ? previous.catch(() => readProfile(id, true)) : readProfile(id, true))
-    .then((latest) => saveOverride(id, { ...latest.overrides, [field]: value }))
+  const next = (previous ? previous.catch(() => undefined) : Promise.resolve())
+    .then(() => saveCorrection(id, field, value))
   writes.set(id, next)
   const release = () => { if (writes.get(id) === next) writes.delete(id) }
   void next.then(release, release)

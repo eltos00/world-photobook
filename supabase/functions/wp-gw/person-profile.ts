@@ -1,7 +1,7 @@
 import { db } from './db.ts'
 
 type Hit = { url: string; title: string; desc: string; age?: string }
-type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number }) =>
+type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number }>
 const keyPatterns = {
   height: /(?:height|身高|身長|신장)\s*[:：]?\s*(\d{3}(?:\.\d+)?)\s*(?:cm|公分|センチ)/iu,
@@ -55,11 +55,40 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
   })
 }
 
+/** 只查站內已綁定的 Wikidata ID，避免把同名項目的數值寫入人物。 */
+export async function wikidataObservation(qid: string, checkedAt: string) {
+  if (!/^Q[1-9]\d{0,13}$/.test(qid)) return null
+  const url = 'https://www.wikidata.org/entity/' + qid
+  const response = await fetch('https://www.wikidata.org/wiki/Special:EntityData/' + qid + '.json',
+    { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'WorldPhotobook/7.1 (public profile lookup)' } })
+  if (!response.ok) return null
+  const item = (await response.json()).entities?.[qid]
+  const active = (key: string) => (item?.claims?.[key] || [])
+    .filter((claim: any) => claim.rank !== 'deprecated' && claim.mainsnak?.datavalue?.value != null)
+    .sort((a: any, b: any) => Number(b.rank === 'preferred') - Number(a.rank === 'preferred'))
+  if (!active('P31').some((claim: any) => claim.mainsnak.datavalue.value.id === 'Q5')) return null
+  const fields: Record<string, string | number> = {}
+  const birth = active('P569')[0]?.mainsnak.datavalue.value
+  if (birth?.precision >= 11 && /^\+\d{4}-\d{2}-\d{2}T/.test(birth.time)) fields.birth = birth.time.slice(1, 11)
+  for (const claim of active('P2048')) {
+    const { unit, amount } = claim.mainsnak.datavalue.value
+    const cm = Number(amount) * (String(unit).endsWith('/Q11573') ? 100 : String(unit).endsWith('/Q174728') ? 1 : NaN)
+    if (cm >= 100 && cm <= 240) { fields.height = Math.round(cm * 10) / 10; break }
+  }
+  const official = active('P856')[0]?.mainsnak.datavalue.value
+  if (typeof official === 'string' && /^https?:\/\//.test(official)) fields.officialUrl = official
+  const aliases = Array.from(new Set<string>(['zh', 'en', 'ja', 'ko', 'fr', 'de', 'ru', 'es'].flatMap(lang => [
+    item.labels?.[lang]?.value, ...(item.aliases?.[lang] || []).map((alias: any) => alias.value),
+  ]).filter((name): name is string => typeof name === 'string'))).slice(0, 25)
+  if (aliases.length) fields.aliases = aliases.join('、').slice(0, 500)
+  return Object.keys(fields).length ? { url, official: false, checkedAt, updated: undefined, fields } : null
+}
+
 export async function lookupPerson(body: Record<string, unknown>, exclude: string[], search: Search) {
   const id = Number(body.personId)
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('人物編號無效')
   const client = db()
-  const row = await client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date').eq('id', id).single()
+  const row = await client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id,intro_url').eq('id', id).single()
   if (row.error || row.data.merged_into) throw new Error('找不到此人物')
   const entry = row.data
   const cutoff = new Date()
@@ -77,16 +106,19 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   if (!claim.data) return { ok: true, cached: true, api_calls: 0 }
   const overrides = await client.from('wp_person_field_overrides').select('fields').eq('person_id', id).maybeSingle()
   const peers = await client.rpc('wp_person_lookup_has_peers', { pid: id, them: names })
-  const result = await search({ kind: 'web', prefer: 'brave', exclude, count: 8,
-    q: '(' + names.map((name) => '"' + name + '"').join(' OR ') + ') (profile OR プロフィール OR 個人資料 OR 프로필)' })
-  if (!result.ok) {
-    if (!result.api_calls) await client.from('wp_person_lookup_cache').update({
+  const [result, wikidata] = await Promise.all([search({ kind: 'web', prefer: 'brave', exclude, count: 8, maxCalls: 1,
+    q: '(' + names.map((name) => '"' + name + '"').join(' OR ') + ') (profile OR プロフィール OR 個人資料 OR 三圍 OR 프로필)' }),
+    wikidataObservation(entry.wikidata_id || '', claim.data).catch(() => null),
+  ])
+  if (!result.ok && !wikidata) {
+    await client.from('wp_person_lookup_cache').update({
       expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     }).eq('person_id', id).eq('looked_up_at', claim.data)
     return { ok: false, api_calls: result.api_calls || 0, error: '公開搜尋目前無法使用' }
   }
-  const observations = extractObservations(result.results || [], names, String(overrides.data?.fields?.officialUrl || ''), claim.data, !peers.error && peers.data === false)
+  const observations = extractObservations(result.results || [], names, String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || entry.intro_url || ''), claim.data, !peers.error && peers.data === false)
+  if (wikidata) observations.push(wikidata)
   const saved = await client.from('wp_person_lookup_cache').update({ observations }).eq('person_id', id).eq('looked_up_at', claim.data)
   if (saved.error) throw new Error(saved.error.message)
-  return { ok: true, api_calls: result.api_calls, observations }
+  return { ok: true, api_calls: result.api_calls || 0, observations }
 }
