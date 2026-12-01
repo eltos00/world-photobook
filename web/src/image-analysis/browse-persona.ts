@@ -1,11 +1,11 @@
-import { buildPersona, getUser, jpCup, pageInfo, type Field, type Vision } from '../persona'
+import { buildPersona, getUser, pageInfo, type Field, type Vision } from '../persona'
 
 export const sizeKeys = ['height', 'bust', 'waist', 'hip', 'cup'] as const
 const unknown: Field = { value: '—', src: 'none' }
 const validCm = (value?: string) => /^\d+(\.\d+)?$/.test(value || '') && Number(value) > 0 && Number(value) <= 300
 
 export function browsePersona(photo: Parameters<typeof buildPersona>[0], vision: Vision | null) {
-  const persona = buildPersona(photo, vision)
+  const persona = buildPersona(photo, vision, {}, { exactPhotoUser: true })
   const published = pageInfo(photo)
   const publicSource = photo?.source_kind === 'official' || photo?.official ? 'official' : 'page'
   const measured = getUser(photo)?.data
@@ -14,12 +14,12 @@ export function browsePersona(photo: Parameters<typeof buildPersona>[0], vision:
   for (const key of sizeKeys) {
     const reported = published.names.length <= 1 && (key !== 'cup' || japaneseCup) ? published[key] : undefined
     const raw = key === 'cup'
-      ? validCm(measured?.bust) && validCm(measured?.under) && jpCup(Number(measured?.bust), Number(measured?.under))
+      ? /^(AA|[A-K]|K 以上)$/.test(measured?.cup || '') && measured?.cup
       : validCm(measured?.[key]) && measured?.[key]
     const unit = key === 'cup' ? '' : ' cm'
     persona.fields[key] = persona.minor ? unknown
       : reported ? { value: String(reported) + unit, src: publicSource, note: key === 'cup' ? '原始來源標示，規格以原文為準' : undefined }
-      : measured?.consent && raw ? { value: raw + unit, src: 'user', note: key === 'cup' ? '以本人同意的皮尺資料換算' : '本人同意的皮尺實測' }
+      : measured?.consent && raw ? { value: raw + unit, src: 'user', note: '舊版已保存的使用者資料' }
       : unknown
   }
 

@@ -14,6 +14,7 @@ export function ageFromBirth(value: string, now = new Date()) {
 export function fieldValue(key: string, value: unknown): string {
   const text = String(value ?? '').trim()
   if (!text) return ''
+  if (key === 'age') return /^\d{1,3}$/.test(text) && Number(text) <= 125 ? text : ''
   if (key === 'birth') return ageFromBirth(text) == null ? '' : text
   if (key === 'cup') return /^(AA|[A-Z]|K 以上)$/.test(text) ? text : ''
   return /^\d{2,3}(?:\.\d{1,2})?$/.test(text) && Number(text) >= (key === 'height' ? 100 : 35) && Number(text) <= 300 ? text : ''
@@ -41,6 +42,10 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
     const value = key === 'birth' ? ageFromBirth(raw) + ' 歲' : key === 'cup' ? raw : raw + ' cm'
     output[key === 'birth' ? 'age' : key] = { field: { value, src: explicit ? 'user' : source?.official ? 'official' : 'page',
       note: explicit ? '使用者修正' : '公開參考資料' }, history }
+  }
+  const manualAge = fieldValue('age', profile.overrides.age)
+  if (manualAge) {
+    output.age = { field: { value: manualAge + ' 歲', src: 'user', note: '使用者修正' }, history: output.age?.history || [] }
   }
   return output
 }

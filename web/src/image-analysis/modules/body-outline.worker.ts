@@ -1,4 +1,5 @@
 import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision'
+import { appearanceFields, type AppearanceContext } from './appearance-geometry'
 import { bodyRatios, drawOutline } from './body-geometry'
 import type { AnalysisResult } from '../types'
 
@@ -12,8 +13,8 @@ self.fetch = (input, init) => {
   return fetchAsset(request, { redirect: 'error' })
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: string }>) => {
-  const { bitmap, base } = data
+self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: string; appearance?: AppearanceContext }>) => {
+  const { bitmap, base, appearance } = data
   const started = performance.now()
   const result: AnalysisResult = { module: 'body-outline', version: '1.0.0', ok: false, ms: 0, fields: {} }
   let model: PoseLandmarker | undefined
@@ -52,6 +53,7 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
       if (!drawOutline(pixels, width, height, image.data)) throw new Error('輪廓訊號不足')
       context.putImageData(image, 0, 0)
       const points = pose.landmarks[0]
+      if (appearance) { result.fields = appearanceFields(pixels, width, height, points, appearance); return }
       result.fields = bodyRatios(pixels, width, height, points)
       const visible = (i: number) => points[i]?.visibility >= 0.65 && points[i].x > 0.02 && points[i].x < 0.98 && points[i].y > 0.02 && points[i].y < 0.98
       const full = [0, 11, 12, 23, 24, 25, 26, 27, 28].every(visible)
