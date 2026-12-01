@@ -34,14 +34,11 @@
 
         <details class="pp-more">
           <summary>視覺分析細節</summary>
-          <img v-if="outlineUrl && !minor" class="pp-outline" :src="outlineUrl" alt="目前照片的可見人物輪廓" />
-          <div v-for="row in outlineRows" :key="row.label" class="pp-detail"><span class="lab">{{ row.label }}</span><span>{{ row.value }}</span></div>
-          <div v-if="!minor" class="pp-detail"><span class="lab">衣料遮擋</span><span>{{ clothingObstruction }}</span></div>
           <div v-for="item in visualRows" :key="item.key" class="pp-detail">
             <span class="lab">{{ item.label }}</span><span>{{ show(item.key) }}</span>
           </div>
           <p v-if="error" class="muted tiny">{{ error }}</p>
-          <p v-if="outline?.ms" class="muted tiny">輪廓 {{ (outline.ms / 1000).toFixed(2) }} 秒</p>
+          <p class="muted tiny">一般瀏覽不對照片中的人物做輪廓或身形比例分析；輪廓工具只在「進階尺寸工具」中用於本人同意上傳的照片。</p>
         </details>
       </template>
       <div v-else :key="photoSession">
@@ -61,7 +58,7 @@
             </a>
           </div>
         </details>
-        <PersonTagEditor :photo="photo" :album-photos="batchPhotos" :suggested="heading === '—' ? '' : heading"
+        <PersonTagEditor :photo="photo" :album-photos="batchPhotos" :suggested="profile ? heading : explicitName || (F('name').src !== 'none' && !F('name').value.includes('、') ? F('name').value : '')"
           :candidates="candidates" :profile="profile" @changed="tagRevision++" @updated="profile = $event" />
         <details class="pp-more">
           <summary>本機照片資料修正</summary>
@@ -102,9 +99,6 @@ import { sourceUrl } from '../image-analysis/sizes'
 import { getUser, getVision, jpCup, pageInfo, JP_CUPS, setUser, USER_KEYS, type Field, type UserData, type Vision } from '../persona'
 import { analyze } from '../vision'
 import { aiChat, aiReady } from '../ai'
-import { browseOutline } from '../image-analysis/browse-outline'
-import { ratioLabels } from '../image-analysis/modules/body-geometry'
-import type { AnalysisResult } from '../image-analysis/types'
 import { checkedCandidate, evidenceText, namesFromPhoto, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
 import { findPeople, personName, readProfile, refreshProfile, taggedPerson, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, profileFacts } from '../image-analysis/profile-fields'
@@ -120,12 +114,13 @@ const groups = [
   [{ key: 'clothing', label: '服裝風格' }],
 ]
 const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'angle', label: '攝影角度' }, { key: 'composition', label: '照片構圖' }, { key: 'quality', label: '照片畫質' }]
-const sourceRows = [{ key: 'name', label: '人物姓名' }, ...groups.flat(), ...visualRows]
+const sourceRows = [{ key: 'name', label: '人物姓名' }, { key: 'display', label: '展示名稱' }, { key: 'nationality', label: '國籍' }, { key: 'country', label: '作品來源國家' },
+  ...groups.flat(), { key: 'style', label: '攝影風格' }, ...visualRows, { key: 'source', label: '原始來源網址' }]
 const EDIT: { k: typeof USER_KEYS[number]; label: string; num?: boolean; ph?: string }[] = [
-  { k: 'name', label: '本機姓名修正' },
+  { k: 'name', label: '本機姓名修正' }, { k: 'display', label: '展示名稱' }, { k: 'nationality', label: '國籍' }, { k: 'country', label: '作品來源國家' },
   { k: 'age', label: '年齡（歲）', num: true }, { k: 'height', label: '身高 cm', num: true }, { k: 'bust', label: '胸圍 cm', num: true }, { k: 'under', label: '下胸圍 cm', num: true, ph: '用來換算罩杯' },
   { k: 'waist', label: '腰圍 cm', num: true }, { k: 'hip', label: '臀圍 cm', num: true }, { k: 'cup', label: '日規罩杯' }, { k: 'clothing', label: '服裝類型' },
-  { k: 'style', label: '攝影風格' }, { k: 'quality', label: '照片畫質' },
+  { k: 'style', label: '攝影風格' }, { k: 'quality', label: '照片畫質' }, { k: 'source', label: '原始來源網址', ph: 'https://…' },
 ]
 
 const open = ref((() => { try { return localStorage.getItem('wp-persona-open') === '1' } catch { return false } })())
@@ -142,8 +137,6 @@ const publicState = ref('')
 const evidence = shallowRef<PhotoEvidence | null>(null)
 const candidates = ref<string[]>([])
 const explicitName = ref('')
-const outline = shallowRef<AnalysisResult>()
-const outlineUrl = ref('')
 const mergedPhoto = computed(() => {
   const remote = evidence.value
   return remote ? { ...props.photo, ...remote, desc: [props.photo.desc, props.photo.description, remote.og_description].filter(Boolean).join(' ｜ ') } : props.photo
@@ -169,7 +162,7 @@ const F = (k: string): Field => {
   return current
 }
 const heading = computed(() => profile.value ? profile.value.overrides.name || personName(profile.value.person)
-  : F('name').src === 'user' ? F('name').value : explicitName.value || (F('name').src !== 'none' && !F('name').value.includes('、') ? F('name').value : '—'))
+  : F('name').src === 'user' ? F('name').value : explicitName.value || (F('name').src !== 'none' && !F('name').value.includes('、') ? F('name').value : F('display').value || '—'))
 const confirmedMeasurements = computed(() => {
   void rev.value
   const prior = getUser(props.photo)?.data
@@ -182,18 +175,6 @@ const confirmedMeasurements = computed(() => {
 const origin = computed(() => sourceUrl(props.photo?.page_url || ''))
 const imageSource = computed(() => sourceUrl(props.photo?.image_url || props.src || ''))
 const batchPhotos = computed(() => (props.albumPhotos || [props.photo]).filter((photo) => !pageInfo(photo).minor))
-const outlineRows = computed(() => Object.entries({ ...ratioLabels, coverage: '可見完整度', reliability: '分析可信度' }).flatMap(([key, label]) => {
-  const item = outline.value?.fields[key]
-  if (!item?.value) return []
-  return [{ label, value: item.range ? `${item.value}%（${item.range.join('–')}%）` : item.value }]
-}))
-const clothingObstruction = computed(() => {
-  const garment = vision.value?.clothing?.[0]
-  return garment && garment.p >= 0.35
-    ? /外套|大衣|風衣|皮草|禮服|裙|和服|牛仔/.test(garment.label) ? '分類顯示衣料可能改變輪廓' : '已辨識服裝，遮擋程度未知'
-    : '未知'
-})
-
 function toggle(next: boolean) {
   open.value = next
   toolOpen.value = false
@@ -212,14 +193,14 @@ function sourceLabel(key: string) {
     default: return '—'
   }
 }
-const error = computed(() => failure.value || outline.value?.error || (vision.value && !vision.value.ok ? vision.value.error : '') || ((vision.value as any)?.clsError ? '服裝或場景分類暫不可用' : ''))
+const error = computed(() => failure.value || (vision.value && !vision.value.ok ? vision.value.error : '') || ((vision.value as any)?.clsError ? '服裝或場景分類暫不可用' : ''))
 const status = computed(() => {
   if (busy.value) return '正在分析'
   if (failure.value) return '分析失敗'
   const v = vision.value
   if (!v) return '等待分析'
   if (!v.ok && v.quality.level === '無法判斷') return '無法分析'
-  if (!v.ok || (v as any).clsError || outline.value?.ok === false) return '部分資料無法取得'
+  if (!v.ok || (v as any).clsError) return '部分資料無法取得'
   return '分析完成'
 })
 
@@ -229,9 +210,6 @@ function startAnalysis(delay = 240) {
   job?.abort(); job = null
   busy.value = false; failure.value = ''
   vision.value = open.value ? getVision(props.photo) : null
-  outline.value = undefined
-  if (outlineUrl.value) URL.revokeObjectURL(outlineUrl.value)
-  outlineUrl.value = ''
   if (!open.value || !props.src || !props.loaded) return
   const photo = props.photo, src = props.src
   const ctl = new AbortController(); job = ctl
@@ -242,12 +220,6 @@ function startAnalysis(delay = 240) {
       const v = vision.value || await analyze(photo, src, ctl.signal)
       if (ctl.signal.aborted) return
       vision.value = v
-      if (!minor.value && v.people === 1) {
-        const value = await browseOutline(src, ctl.signal)
-        if (ctl.signal.aborted || minor.value) return
-        outline.value = value
-        if (value.outline) outlineUrl.value = URL.createObjectURL(value.outline)
-      }
     } catch { if (!ctl.signal.aborted && !vision.value) failure.value = '圖片無法在本機分析' }
     finally { if (!ctl.signal.aborted) busy.value = false }
   }, delay)
@@ -282,7 +254,7 @@ watch(() => [props.photo, props.src, props.loaded, open.value, minor.value] as c
   // 自動描述：面板展開、照片停留 1.5 秒後才開始（快速翻頁不會排隊）
   if (capState.model && capState.auto && !caption.value && props.loaded && open.value) capTimer = window.setTimeout(runCaption, 1500)
 }, { immediate: true })
-onBeforeUnmount(() => { job?.abort(); stopCaption(); clearTimeout(capTimer); if (outlineUrl.value) URL.revokeObjectURL(outlineUrl.value) })
+onBeforeUnmount(() => { job?.abort(); stopCaption(); clearTimeout(capTimer) })
 
 const originCache = new Map<string, PhotoEvidence | null>()
 watch(() => [props.photo, open.value, tagRevision.value] as const, async ([photo, panelOpen], previous, cleanup) => {
@@ -398,7 +370,6 @@ function clearAll() {
 .pp-detail { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; }
 .src-val { text-align: right; overflow-wrap: anywhere; }
 .src-val em { display: block; font-style: normal; font-size: 11px; color: #8d8d8d; }
-.pp-outline { display: block; max-width: 100%; height: 100px; margin: 5px auto; }
 .pp-source { display: grid; gap: 3px; margin: 6px 0; }
 .pp-form { display: grid; gap: 6px; padding: 8px 0; }
 .pp-in { display: grid; grid-template-columns: 88px 1fr 24px; align-items: center; gap: 6px; }

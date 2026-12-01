@@ -158,3 +158,11 @@ node /tmp/wp-test-body-size.mjs
 
 - [手機版面](assets/persona-v345-overview.webp)及[以測試公開資料填寫後的畫面](assets/persona-v345-profile.webp)均取自桌面 Chromium 的 Pixel 7 模擬，照片與人物資料皆為測試素材。人物面板高約 258／839 px（30.7%）。A 點擊到完成約 4.4–5.6 秒（包含冷載入、開發頁及測試環境），測試有時錄得一次啟動長任務。B 四視角實際 Worker 約 0.23–0.66 秒。vivo X200 Pro、Safari 與真人獨立實測仍待驗收。
 - 新增模型及 JS 套件均為零。Pose Landmarker Lite 5,777,746 bytes、Selfie Segmenter 249,537 bytes、既有 MobileNetV2 13,964,571 bytes。
+
+
+## 8. Opus 整合 PR #3 的調整
+
+- **V3 一般瀏覽的人體輪廓與腰／肩、臀／肩比例已移除**（`browse-outline.ts` 刪除）。與 PR #2 相同原則：搜尋結果與他人照片不做人體分割或身形比例分析；輪廓、比例、立體外殼只在「進階尺寸工具」中、本人同意上傳的照片上執行（`measurementAllowed`）。
+- V4 多視角立體工具（HullPanel）保留：只接受本人上傳、成年與同意確認的照片，數字只留在研究工具。
+- V5 人物標記、同寫真集批次標記、公開資料查詢（`wp-gw` `person_profile`）保留：只查使用者已確認的人物、每人 30 天一次、只採官方或個人資料頁、已知未成年不查詢。
+- 補回使用者要求保留的欄位：展示名稱、國籍、作品來源國家、原始來源網址（顯示與本機修正）。姓名未知時標題顯示展示名稱。
