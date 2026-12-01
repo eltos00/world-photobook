@@ -16,7 +16,7 @@ export function fieldValue(key: string, value: unknown): string {
   if (!text) return ''
   if (key === 'age') return /^\d{1,3}$/.test(text) && Number(text) <= 125 ? text : ''
   if (key === 'birth') return ageFromBirth(text) == null ? '' : text
-  if (key === 'cup') return /^(AA|[A-Z]|K 以上)$/.test(text) ? text : ''
+  if (key === 'cup') return /^(?:(?:AA|[A-Z])(?:[6-9]\d|1[0-4]\d)?|K 以上)$/.test(text) ? text : ''
   return /^\d{2,3}(?:\.\d{1,2})?$/.test(text) && Number(text) >= (key === 'height' ? 100 : 35) && Number(text) <= 300 ? text : ''
 }
 export function profileFacts(profile: Profile, matchOriginal: boolean) {
@@ -52,6 +52,12 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
   const manualAge = fieldValue('age', profile.overrides.age)
   if (manualAge) {
     output.age = { field: { value: manualAge + ' 歲', src: 'user', note: '使用者修正' }, history: output.age?.history || [] }
+  }
+  if (matchOriginal && !output.cup) {
+    const listed = entries.filter(entry => /^(?:\d{2,3}[A-Z]{1,3}|[A-Z]{1,3}\d{2,3}|AA|[A-Z])$/.test(String(entry.fields.braLabel ?? '')))
+      .sort((a, b) => Number(b.official) - Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
+    const best = listed[0]
+    if (best) output.cup = { field: { value: String(best.fields.braLabel), src: best.official ? 'official' : 'page', note: '原刊尺碼' }, history: listed }
   }
   return output
 }

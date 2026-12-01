@@ -1,4 +1,5 @@
 import { smolModelCache } from './image-analysis/model-cache'
+import { smolPortraitPrompt } from './image-analysis/visual-language'
 // 本機圖片內容理解：Qwen3.5-0.8B（多模態，Apache-2.0）在使用者瀏覽器內執行，不經任何伺服器、不消耗搜尋 API 額度。
 // 函式庫與本機文字 AI 相同（Transformers.js 4.3.2，jsDelivr），模型檔從 Hugging Face 下載後存在瀏覽器快取。
 const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2'
@@ -15,7 +16,6 @@ let activeModel = ''
 let inference = Promise.resolve()
 const cancelled = new Set<number>()
 
-const IMAGE_PROMPT = 'List the visible clothing and setting in under twelve words. Start with the clothing, no introduction.'
 const post = (m: any) => (self as any).postMessage(m)
 
 async function getLib() {
@@ -98,7 +98,7 @@ self.onmessage = async (e: MessageEvent) => {
         const img = await raw.resize(w, h)
         const prompt = `<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>${PROMPT}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`
         const chat = smol ? processor.apply_chat_template([
-          { role: 'user', content: [{ type: 'image' }, { type: 'text', text: IMAGE_PROMPT }] },
+          { role: 'user', content: [{ type: 'image' }, { type: 'text', text: smolPortraitPrompt }] },
         ], { add_generation_prompt: true }) : prompt
         const inputs = smol ? await processor(chat, [img], { do_image_splitting: false }) : await processor(chat, img)
         if (cancelled.delete(id)) { post({ type: 'result', id, interrupted: true }); return }
@@ -114,8 +114,8 @@ self.onmessage = async (e: MessageEvent) => {
             if (partial.trim().length >= 14) post({ type: 'partial', id, text: partial.trim() })
           },
         }) : undefined
-        const out = await model.generate({ ...inputs, max_new_tokens: smol ? 22 : 220, do_sample: false,
-          repetition_penalty: 1.05, stopping_criteria: stopper, ...(streamer ? { streamer } : {}) })
+        const out = await model.generate({ ...inputs, max_new_tokens: smol ? 72 : 220, do_sample: false,
+          repetition_penalty: smol ? 1.12 : 1.05, stopping_criteria: stopper, ...(streamer ? { streamer } : {}) })
         const interrupted = stopper.interrupted
         stopper = null
         const gen = out.slice(null, [inputs.input_ids.dims.at(-1), null])

@@ -31,7 +31,7 @@
         <button v-if="!profile && candidateName && !explicitName" class="chip" @click="editing = true">確認候選人物：{{ candidateName }}</button>
         <div v-for="(group, i) in groups" :key="i" class="pp-grid" :class="{ four: group.length === 4 }">
           <div v-for="item in group" :key="item.key">
-            <span class="lab">{{ item.label }}</span>
+            <span class="lab">{{ item.key === 'cup' && F('cup').note === '原刊尺碼' ? '罩杯／尺碼' : item.label }}</span>
             <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
           </div>
         </div>
@@ -42,7 +42,11 @@
           <summary>公開搜尋紀錄</summary>
           <div v-for="attempt in profile.lookupHistory" :key="attempt.at" class="pp-source muted tiny">
             <b>{{ new Date(attempt.at).toLocaleString() }} · {{ attempt.hits }} 筆回應 · {{ attempt.sources }} 個有資料的來源</b>
-            <span v-for="check in attempt.checks" :key="check.query">{{ check.query }} · {{ check.provider || '搜尋閘道' }} · {{ check.status === 'ok' ? check.hits + ' 筆' : check.status }}</span>
+            <span v-for="check in attempt.checks" :key="check.query">
+              <a v-if="publicQueryUrl(check.query, check.provider)" :href="publicQueryUrl(check.query, check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
+              <template v-else>{{ check.query }}</template>
+              · {{ check.provider || '搜尋閘道' }} · {{ check.status === 'ok' ? check.hits + ' 筆' : check.status }}
+            </span>
           </div>
         </details>
 
@@ -56,6 +60,10 @@
           <details v-if="stylePrompt" class="pp-more">
             <summary>生成類似風格的提示詞</summary>
             <p class="cap-text" lang="en">{{ stylePrompt }}</p>
+            <p v-if="suggestedPose" class="muted tiny">原照動作 · {{ suggestedPose }}</p>
+            <label class="pp-prompt-pose tiny">動作（可選）
+              <input v-model.trim="promptPose" maxlength="120" placeholder="例如 walking with one hand raised" />
+            </label>
             <button class="chip" @click="copyStylePrompt">{{ promptCopied ? '已複製' : '複製提示詞' }}</button>
           </details>
           <p v-if="!minor && appearanceStatus" class="muted tiny">{{ appearanceStatus }}</p>
@@ -71,7 +79,8 @@
           <div v-if="shownQueries.length" class="pp-source muted tiny" aria-label="本次搜尋關鍵字">
             <b>本次搜尋關鍵字</b>
             <span v-for="check in shownQueries" :key="check.query">
-              {{ check.query }}<template v-if="check.provider"> · {{ check.provider }}</template>
+              <a v-if="publicQueryUrl(check.query, check.provider)" :href="publicQueryUrl(check.query, check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
+              <template v-else>{{ check.query }}</template><template v-if="check.provider"> · {{ check.provider }}</template>
               <template v-if="check.status"> · {{ check.status === 'ok' ? check.hits + ' 筆' : check.status }}</template>
             </span>
           </div>
@@ -114,7 +123,7 @@
           <div v-for="(entry, key) in (minor ? {} : sharedFacts)" :key="key" class="pp-source">
             <span>{{ sourceRows.find(row => row.key === key)?.label }}</span>
             <a v-for="hit in entry.history" :key="hit.url" :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">
-              {{ hit.official ? '官方或本人網站' : '網路參考' }} · {{ hit.fields[key === 'age' ? 'birth' : key] }} · {{ (hit.updated || hit.checkedAt).slice(0, 10) || '日期未知' }} ↗
+              {{ hit.official ? '官方或本人網站' : '網路參考' }} · {{ hit.fields[key === 'age' ? 'birth' : key] || hit.fields.braLabel }} · {{ (hit.updated || hit.checkedAt).slice(0, 10) || '日期未知' }} ↗
               <small v-if="hit.note"> · {{ hit.note }}</small>
             </a>
           </div>
@@ -150,10 +159,10 @@ import { appearanceConflict } from '../image-analysis/appearance-consistency'
 import { appearanceLabels } from '../image-analysis/modules/appearance-geometry'
 import { photoCorrections } from '../image-analysis/person-corrections'
 import type { AnalysisResult } from '../image-analysis/types'
-import { cachedProfileReferences, findProfileReferences, findSourcePersonCandidates, profileReferenceQuery } from '../image-analysis/public-profile-search'
+import { cachedProfileReferences, findProfileReferences, findSourcePersonCandidates, profileReferenceQuery, publicQueryUrl } from '../image-analysis/public-profile-search'
 import { captionClothing, readVisualDescription, visualLabels, type VisualKey } from '../image-analysis/visual-language'
 import { sourceLanguage } from '../image-analysis/fiction/names'
-import { buildStylePrompt, cleanImageDescription } from '../image-analysis/style-prompt'
+import { buildStylePrompt, cleanImageDescription, originalPose } from '../image-analysis/style-prompt'
 import Modal from './Modal.vue'
 import { get } from '../api'
 import FictionCard from '../image-analysis/fiction/FictionCard.vue'
@@ -302,8 +311,9 @@ const F = (k: string): Field => {
   }
   if (current.src === 'user') return current
   if (k === 'clothing') {
-    const observed = visualLanguage.value.fashion || visualLanguage.value.clothing || captionClothing(captionText.value)
+    const observed = visualLanguage.value.clothing || captionClothing(captionText.value)
     if (observed && !appearanceConflict(vision.value, observed)) return { value: observed, src: 'ai' }
+    if (current.src === 'ai' && /泳裝|比基尼|bikini|swimsuit|maillot/i.test(current.value)) return { value: '—', src: 'none' }
   }
   if (sharedFacts.value[k]?.field.src === 'official' || (sharedFacts.value[k] && current.src !== 'official')) return sharedFacts.value[k].field
   if (k === 'age' && metadataAge.value != null) return { value: metadataAge.value + ' 歲', src: 'page', note: '原始網頁結構資料' }
@@ -322,13 +332,13 @@ const fictionKnown = computed(() => {
   if (!confirmedName.value || minor.value) return {}
   return Object.fromEntries(['height','bust','waist','hip','cup'].flatMap(key => {
     const field = F(key)
-    return ['user','official','page'].includes(field.src) && field !== referenceFacts.value[key]?.field ? [[key, field.value]] : []
+    return ['user','official','page'].includes(field.src) && field.note !== '原刊尺碼' && field !== referenceFacts.value[key]?.field ? [[key, field.value]] : []
   }))
 })
 const reportedSizes = computed(() => {
   if (minor.value || !profile.value) return []
   const rows = profile.value.person.measurements?.reference_observations
-  return (Array.isArray(rows) ? rows : []).filter(row => row?.fields?.braLabel && sourceUrl(row.url))
+  return [...(Array.isArray(rows) ? rows : []), ...profile.value.observations].filter(row => row?.fields?.braLabel && sourceUrl(row.url))
 })
 const relatedOpen = ref(false)
 const relatedPhotos = ref<any[]>([])
@@ -375,6 +385,7 @@ const profileStatus = computed(() => {
 })
 function sourceLabel(key: string) {
   const field = F(key)
+  if (field.note === '原刊尺碼') return '原刊'
   switch (field.src) {
     case 'official':
     case 'page': return field === referenceFacts.value[key]?.field ? '候選資料' : key !== 'age' && sharedFacts.value[key]?.field === field ? '網路參考' : '公開資料'
@@ -485,11 +496,24 @@ function reanalyze() {
 const caption = ref<{ text: string; ms: number } | null>(null)
 const captionText = computed(() => cleanImageDescription(caption.value?.text || ''))
 const visualLanguage = computed(() => capState.model === 'smolvlm2-500m' ? readVisualDescription(caption.value?.text || '') : {})
-const stylePrompt = computed(() => buildStylePrompt(captionText.value, visualLanguage.value, vision.value))
+const stylePrompt = computed(() => buildStylePrompt(Object.keys(visualLanguage.value).length ? '' : captionText.value,
+  visualLanguage.value, vision.value, canDescribeSilhouette.value))
+const canDescribeSilhouette = computed(() => {
+  if (minor.value || vision.value?.people === 0) return false
+  const birth = profile.value?.person.birth_date
+  const title = String(props.photo?.title || '')
+  const photoYear = title.match(/\bin ((?:19|20)\d{2})\s*$/i)?.[1]
+  // 只有照片文字明示拍攝年份時，才用年末保守判斷當時是否未成年。
+  const photoAge = birth && photoYear ? ageFromBirth(birth, new Date(photoYear + '-12-31T23:59:59Z')) : null
+  return photoAge == null || photoAge >= 18
+})
+const suggestedPose = computed(() => originalPose(visualLanguage.value, vision.value, captionText.value))
+const promptPose = ref('')
 const promptCopied = ref(false)
-watch(stylePrompt, () => { promptCopied.value = false })
+watch(() => props.photo, () => { promptPose.value = '' })
+watch([stylePrompt, promptPose], () => { promptCopied.value = false })
 async function copyStylePrompt() {
-  try { await navigator.clipboard.writeText(stylePrompt.value); promptCopied.value = true }
+  try { await navigator.clipboard.writeText([stylePrompt.value, promptPose.value].filter(Boolean).join(', ')); promptCopied.value = true }
   catch { promptCopied.value = false }
 }
 const sourceAge = computed(() => {
@@ -506,13 +530,13 @@ const ocrName = computed(() => {
 })
 const visualTags = computed(() => {
   const visible = Object.entries(visualLanguage.value).flatMap(([key, value]) => {
-    if (key === 'text' || key === 'watermark' || (key === 'silhouette' && (minor.value || vision.value?.people !== 1 || appearanceConflict(vision.value, value)))) return []
+    if (key === 'text' || key === 'watermark' || (key === 'silhouette' && (!canDescribeSilhouette.value || vision.value?.people !== 1 || appearanceConflict(vision.value, value)))) return []
     if ((key === 'clothing' || key === 'fashion') && appearanceConflict(vision.value, value)) return []
     return [{ label: visualLabels[key as VisualKey], value }]
   })
   const pose = F('pose')
   if (pose.src !== 'none') visible.push({ label: '姿勢', value: pose.value })
-  if (!minor.value) for (const row of appearanceRows.value) visible.push({ ...row, value: String(row.value) })
+  if (canDescribeSilhouette.value) for (const row of appearanceRows.value) visible.push({ ...row, value: String(row.value) })
   return visible
 })
 function enableVision() { setVisionModel('smolvlm2-500m'); setAutoCaption(true) }
@@ -730,6 +754,9 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
 .src-val { text-align: right; overflow-wrap: anywhere; }
 .src-val em { display: block; font-style: normal; font-size: 11px; color: #8d8d8d; }
 .pp-source { display: grid; gap: 3px; margin: 6px 0; }
+.pp-source a { overflow-wrap: anywhere; }
+.pp-prompt-pose { display: grid; gap: 4px; margin: 6px 0; }
+.pp-prompt-pose input { width: 100%; }
 .value small { font-size: 10px; }
 .gold { color: #e9c46a; }
 @media (min-width: 900px) and (hover: hover) {
