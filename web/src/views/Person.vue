@@ -74,6 +74,7 @@
         </div>
       </section>
 
+      <TaggedPhotos :id="p.id" :names="[p.name_original, p.name_zh, p.name_en, ...otherAliases]" :books="personBooks" />
       <div class="row pbtools">
         <button class="btn primary small" :disabled="building" @click="autoBuild"><Icon name="sparkle" :size="14" />{{ building ? '整理中…' : '自動建立寫真集' }}</button>
         <button class="btn small" @click="builderOpen = true">自訂寫真集</button>
@@ -156,6 +157,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
+import TaggedPhotos from '../image-analysis/TaggedPhotos.vue'
 import FavButton from '../components/FavButton.vue'
 import Modal from '../components/Modal.vue'
 import Icon from '../components/Icon.vue'
@@ -183,6 +185,10 @@ const theme = ref('')
 const enriching = ref(false); const themeBusy = ref(false); const translating = ref(false)
 const aiText = ref(''); const showOrig = ref(false)
 const m = computed(() => p.value?.profile?.measurements || {})
+const personBooks = computed(() => [
+  ...(p.value?.albums || []).map((book: any) => ({ id: book.id, title: book.title, kind: 'album' as const })),
+  ...(p.value?.photobooks || []).map((book: any) => ({ id: book.id, title: book.title, kind: 'photobook' as const })),
+])
 const hasMeas = computed(() => !!(m.value.height_cm || m.value.bust_cm || m.value.cup))
 const themeChips = computed(() => Object.entries<number>(p.value?.theme_counts || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ k, n })))
 const shownIntro = computed(() => {

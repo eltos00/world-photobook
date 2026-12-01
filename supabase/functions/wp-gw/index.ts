@@ -1,3 +1,4 @@
+import { lookupPerson } from './person-profile.ts';
 // 世界寫真館 V3.2：搜尋閘道（多搜尋引擎自動切換＋原子化額度管理）
 // 所有網頁／圖片搜尋都經過這裡：先以資料庫原子化預留額度（並行也不會超出上限），額度不足、未設定或失敗時自動改用下一個來源。
 // 規則：只使用各服務的免費額度（上限預設低於官方免費量，且不可調高到需付費的程度）；不自動重試付費請求；
@@ -104,7 +105,7 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
 const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
 const glOf = (country: string) => (country && country !== "ALL" ? country.toLowerCase() : "");
 interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string }
-interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; width: number | null; height: number | null }
+interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; width: number | null; height: number | null }
 
 async function braveWeb(key: string, a: any): Promise<WebHit[]> {
   const p = new URLSearchParams({ q: a.q, count: String(Math.min(20, a.count || 20)), safesearch: "moderate", text_decorations: "0" });
@@ -118,7 +119,7 @@ async function braveImages(key: string, a: any): Promise<ImgHit[]> {
   if (a.country && a.country !== "ALL") p.set("country", a.country);
   if (a.lang) p.set("search_lang", a.lang);
   const j = await fetchJson(`https://api.search.brave.com/res/v1/images/search?${p}`, { headers: { "X-Subscription-Token": key, "Accept-Encoding": "gzip" } }, "Brave");
-  return (j.results || []).map((x: any) => ({ page_url: x.url, image_url: x.properties?.url || "", thumb: x.thumbnail?.src || "", title: x.title || "", width: x.properties?.width || null, height: x.properties?.height || null }));
+  return (j.results || []).map((x: any) => ({ page_url: x.url, image_url: x.properties?.url || "", thumb: x.thumbnail?.src || "", title: x.title || "", desc: String(x.description || "").slice(0, 500), alt_text: String(x.properties?.alt || "").slice(0, 300), width: x.properties?.width || null, height: x.properties?.height || null }));
 }
 async function braveContext(key: string, a: any) {
   const p = new URLSearchParams({ q: a.q, count: "10", maximum_number_of_urls: String(Math.min(10, a.urls || 5)), maximum_number_of_tokens: "4096", maximum_number_of_snippets_per_url: "6" });
@@ -260,6 +261,7 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
       case "search": return json(await search(b));
+      case "person_profile": return json(await lookupPerson(b, PROVIDERS.filter((p) => p.key !== "brave").map((p) => p.key), search));
       case "status": return json(await status());
       case "set_key": {
         const p = P[s(b.provider, 20)];

@@ -29,7 +29,7 @@
     <details>
       <summary>圍度管理與尺寸換算</summary>
       <p class="muted">本次面板的獨立尺寸紀錄。離開照片或收合人物資訊面板會清除。</p>
-      <form @submit.prevent="saveMeasurements">
+      <form @submit.prevent>
         <label>資料類型
           <select v-model="kind" class="input small">
             <option value="tape">本人皮尺實測</option>
@@ -37,7 +37,7 @@
             <option value="calibrated">有量測依據的校準估算</option>
           </select>
         </label>
-        <label v-if="kind === 'public'">公開資料網址 <input v-model.trim="reference" class="input small" type="url" required /></label>
+        <p v-if="kind === 'public'" class="muted">公開來源 · {{ origin || '這張照片未附原始網頁' }}</p>
         <template v-if="kind === 'calibrated'">
           <label>校準方法與來源 <input v-model.trim="reference" class="input small" maxlength="200" required /></label>
           <label>各圍度誤差 ± cm <input v-model.number="tolerance" class="input small" type="number" min="0.01" max="50" step="0.01" required /></label>
@@ -48,7 +48,6 @@
         <label class="check"><input v-model="sizeConsent" type="checkbox" required />確認人物已成年，且本人同意在此使用這些圍度資料。</label>
         <label v-if="kind === 'public'" class="check"><input v-model="publicPermission" type="checkbox" required />確認來源允許重用，且資料明示為實際量測。</label>
         <div class="actions">
-          <button type="submit" class="btn small">儲存並換算</button>
           <button type="button" class="btn small" @click="clearMeasurements">清除圍度紀錄</button>
         </div>
         <p v-if="measurementError" role="alert">{{ measurementError }}</p>
@@ -74,7 +73,7 @@
           <template v-for="(label, key) in sizeLabels" :key="key">
             <dt>{{ label }}</dt><dd>{{ showMeasurement(saved.values[key]) }}</dd>
           </template>
-          <dt>日規罩杯參考</dt><dd>{{ sizeResult.cup || '未知' }}</dd>
+          <dt><a href="https://www.wacoal.jp/advice/contents/post-15.html" target="_blank" rel="noopener noreferrer">日規罩杯參考</a></dt><dd>{{ sizeResult.cup || '未知' }}</dd>
           <dt>品牌罩杯與底圍</dt><dd>{{ sizeResult.bra.join('、') || '未知' }}</dd>
           <dt>品牌服裝尺寸</dt><dd>{{ sizeResult.clothing.join('、') || '未知' }}</dd>
         </dl>
@@ -92,6 +91,10 @@ import { bodyModuleId } from './modules/body-outline'
 import { ratioLabels } from './modules/body-geometry'
 import { evaluateSizes, parseChart, sizeLabels, sourceUrl, type BrandChart, type Measurements, type Range, type SizeKey } from './sizes'
 
+const props = defineProps<{
+  origin?: string
+  confirmedMeasurements?: Partial<Record<SizeKey, string>>
+}>()
 const photo = shallowRef<File>()
 const height = ref<number | string>('')
 const photoConsent = ref(false)
@@ -184,8 +187,8 @@ type Kind = keyof typeof kindLabels
 const kind = ref<Kind>('tape')
 const reference = ref('')
 const tolerance = ref<number | string>('')
-const measurements = reactive<Record<SizeKey, number | string>>({ bust: '', under: '', waist: '', hip: '' })
-const sizeConsent = ref(false)
+const measurements = reactive<Record<SizeKey, number | string>>({ bust: '', under: '', waist: '', hip: '', ...props.confirmedMeasurements })
+const sizeConsent = ref(!!props.confirmedMeasurements)
 const publicPermission = ref(false)
 const saved = shallowRef<{ kind: Kind; reference: string; values: Measurements }>()
 const measurementError = ref('')
@@ -195,17 +198,16 @@ const chart = shallowRef<BrandChart | null>(null)
 const chartError = ref('')
 const sizeResult = computed(() => sizeConsent.value && saved.value ? evaluateSizes(saved.value.values, chart.value) : null)
 
-watch([kind, reference, tolerance, measurements, sizeConsent, publicPermission], () => {
-  saved.value = undefined
-  measurementError.value = ''
-}, { flush: 'sync' })
-watch([kind, reference], () => { publicPermission.value = false }, { flush: 'sync' })
+watch([kind, reference, tolerance, measurements, sizeConsent, publicPermission, () => props.origin], recalculate, { immediate: true })
+watch([kind, () => props.origin], () => { publicPermission.value = false }, { flush: 'sync' })
 watch(chartText, () => { chartPermission.value = false; chartError.value = '' }, { flush: 'sync' })
 watch(chartPermission, (allowed) => { if (!allowed) chart.value = null }, { flush: 'sync' })
 
-function saveMeasurements() {
-  if (!sizeConsent.value) return
-  const source = kind.value === 'public' ? sourceUrl(reference.value) : reference.value
+function recalculate() {
+  saved.value = undefined
+  measurementError.value = ''
+  if (!sizeConsent.value || Object.values(measurements).every((value) => value === '')) return
+  const source = kind.value === 'public' ? sourceUrl(props.origin || '') : reference.value
   const error = kind.value === 'calibrated' ? Number(tolerance.value) : 0
   if ((kind.value === 'public' && (!publicPermission.value || !source)) ||
       (kind.value === 'calibrated' && (!source || !(error > 0 && error <= 50)))) {

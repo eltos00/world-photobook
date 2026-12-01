@@ -8,7 +8,7 @@
         <button class="btn" @click="close">返回</button>
       </div>
     </div>
-    <ImmersiveViewer v-else-if="photos.length" :photos="vp" :start="idx" :title="albumTitle" @index="idx = $event" @close="close" />
+    <ImmersiveViewer v-else-if="photos.length" :photos="vp" same-album :start="idx" :title="albumTitle" @index="idx = $event" @close="close" />
     <div v-else class="center muted">此相簿目前沒有可站內瀏覽的照片。<a class="gold" :href="origUrl" target="_blank" rel="noopener noreferrer">前往原始網站</a></div>
   </div>
 </template>
