@@ -187,3 +187,12 @@ V6 新增模型與套件為零。沿用 Pose Landmarker Lite（5.78 MB）、Self
 | [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/main/onnx) | q4f16 約 19.13 MB、q4 約 27.40 MB，Apache-2.0，輸出相對深度。 | 無法提供通用的人體尺度或解決衣物遮擋。未整合或實測。 |
 
 [手機版面](assets/persona-v6-mobile.webp)為桌面 Chromium 的 Pixel 7 模擬，照片及公開資料回應是合成測試素材。Pose 與 Selfie 實際運算。模擬面板高約 378／839 px，初次開啟到輪廓約 4.9 秒。樣本產出肩線／臀線 132–135%、腰線／臀線 84–86%。分割與關節未共同通過全身門檻，因此未顯示頭身及腿身數字。合成遮罩單元測試另覆蓋有合格訊號時的頭身與腿身輸出和不合格案例。公開人物查詢為攔截測試回應，未使用正式 Brave 額度。實機 Android 和 Safari 尚未測試。
+
+
+### V6 正式整合
+
+以 PR #5 自動保存、人物識別及可見比例為發布基線，吸收 PR #4 的景別邊界檢查、選配圖片描述矛盾檢查、網址防護與舊程式清理。已刪除上傳校準的模組註冊、品牌查表與沒有網站入口的立體工具。上述 V4／V5 的操作指令為歷史紀錄。現行測試指令為 `npm run test:people`、`npm run test:v6` 及 `npm run test:persona`。
+
+人物查詢維持既有的 Brave 30 日快取與授權閘道。本版沒有變更 Edge Function、資料庫結構或金鑰。從「重新分析」清除姿勢、外觀及選配圖片描述的快取，並維持既有公開資料與手動修正。
+
+正式站由 GitHub Pages 的 `gh-pages` 根目錄發布 `web/dist`。發布時從通過審查的 `main` 提交建置，發布提交訊息附上來源 SHA。發布後核對 Pages 回報的提交及 HTTP 資源，舊版仍留在 Git 歷史。需要回滾時在 `gh-pages` 以一般反向提交撤回該次發布，重新核對 Pages 的建置結果與站點資源。

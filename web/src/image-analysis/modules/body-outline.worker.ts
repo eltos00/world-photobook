@@ -1,6 +1,5 @@
 import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision'
-import { appearanceFields, type AppearanceContext } from './appearance-geometry'
-import { bodyRatios, drawOutline } from './body-geometry'
+import { appearanceFields, drawOutline, type AppearanceContext } from './appearance-geometry'
 import type { AnalysisResult } from '../types'
 
 // SDK 會在 Task 結束時嘗試傳送遙測。這個 Worker 只允許讀取同站資源。
@@ -13,10 +12,10 @@ self.fetch = (input, init) => {
   return fetchAsset(request, { redirect: 'error' })
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: string; appearance?: AppearanceContext }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: string; appearance: AppearanceContext }>) => {
   const { bitmap, base, appearance } = data
   const started = performance.now()
-  const result: AnalysisResult = { module: 'body-outline', version: '1.0.0', ok: false, ms: 0, fields: {} }
+  const result: AnalysisResult = { module: 'appearance', version: '1.0.0', ok: false, ms: 0, fields: {} }
   let model: PoseLandmarker | undefined
   let segmenter: ImageSegmenter | undefined
   try {
@@ -52,18 +51,7 @@ self.onmessage = async ({ data }: MessageEvent<{ bitmap: ImageBitmap; base: stri
       const image = context.createImageData(width, height)
       if (!drawOutline(pixels, width, height, image.data)) throw new Error('輪廓訊號不足')
       context.putImageData(image, 0, 0)
-      const points = pose.landmarks[0]
-      if (appearance) { result.fields = appearanceFields(pixels, width, height, points, appearance); return }
-      result.fields = bodyRatios(pixels, width, height, points)
-      const visible = (i: number) => points[i]?.visibility >= 0.65 && points[i].x > 0.02 && points[i].x < 0.98 && points[i].y > 0.02 && points[i].y < 0.98
-      const full = [0, 11, 12, 23, 24, 25, 26, 27, 28].every(visible)
-      result.fields.coverage = { source: 'ai', method: 'Pose 關節可見度及畫面邊緣', value: full ? '頭至腳皆有可用關節' : '部分區域不可見或訊號不足' }
-      const ratios = Object.values(result.fields).filter((field) => typeof field.value === 'number')
-      result.fields.reliability = {
-        value: ratios.length === 3 && ratios.every((field) => field.range && field.range[1] - field.range[0] <= 8)
-          ? '輪廓比例較穩定' : '輪廓比例可信度有限',
-        source: 'ai', method: '三條掃描線的遮罩閾值敏感度',
-      }
+      result.fields = appearanceFields(pixels, width, height, pose.landmarks[0], appearance)
     })
     result.outline = await canvas.convertToBlob()
     result.ok = true

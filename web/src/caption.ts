@@ -95,6 +95,7 @@ export async function deleteVisionModel() {
 const CKEY = 'wp-caption'
 const load = (): Record<string, { text: string; ms: number; at: number }> => { try { return JSON.parse(localStorage.getItem(CKEY) || '{}') } catch { return {} } }
 export const getCaption = (p: any) => load()[photoKey(p)] || null
+export function forgetCaption(p: any) { const all = load(); delete all[photoKey(p)]; try { localStorage.setItem(CKEY, JSON.stringify(all)) } catch { /* 略過 */ } }
 function putCaption(p: any, v: { text: string; ms: number }) {
   const all = load(); all[photoKey(p)] = { ...v, at: Date.now() }
   const ks = Object.keys(all); if (ks.length > 300) for (const k of ks.slice(0, ks.length - 300)) delete all[k]

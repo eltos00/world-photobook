@@ -180,8 +180,7 @@ export function buildPersona(p: any, v: Vision | null, extra: Record<string, Ext
   F.bust = fromUser('bust') || (pg.bust ? f(pg.bust + ' cm', ps) : none('不從照片推測身形尺寸'))
   F.waist = fromUser('waist') || (pg.waist ? f(pg.waist + ' cm', ps) : none('不從照片推測身形尺寸'))
   F.hip = fromUser('hip') || (pg.hip ? f(pg.hip + ' cm', ps) : none('不從照片推測身形尺寸'))
-  const uc = num(ud.bust) && num(ud.under) ? jpCup(num(ud.bust), num(ud.under)) : ''
-  F.cup = ud.cup ? f(ud.cup, 'user', uc && uc !== ud.cup ? `依胸圍／下胸圍換算為 ${uc}` : uNote) : uc ? f(uc, 'user', `依 JIS 規格由胸圍 ${ud.bust}／下胸圍 ${ud.under} cm 換算（皮尺誤差約 ±1 級）`) : pg.cup ? f(pg.cup, ps) : none('需本人提供胸圍與下胸圍')
+  F.cup = ud.cup ? f(ud.cup, 'user', uNote || '手動修正') : pg.cup ? f(pg.cup, ps) : none('沒有公開資料')
   // 本機 AI
   const top = (a?: { label: string; p: number }[]) => (a && a[0] && a[0].p >= 0.15 ? a[0] : null)
   const vc = top(v?.clothing)

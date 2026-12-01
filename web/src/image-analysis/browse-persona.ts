@@ -18,8 +18,8 @@ export function browsePersona(photo: Parameters<typeof buildPersona>[0], vision:
       : validCm(measured?.[key]) && measured?.[key]
     const unit = key === 'cup' ? '' : ' cm'
     persona.fields[key] = persona.minor ? unknown
+      : raw ? { value: raw + unit, src: 'user', note: '手動修正' }
       : reported ? { value: String(reported) + unit, src: publicSource, note: key === 'cup' ? '原始來源標示，規格以原文為準' : undefined }
-      : measured?.consent && raw ? { value: raw + unit, src: 'user', note: '舊版已保存的使用者資料' }
       : unknown
   }
 

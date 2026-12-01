@@ -1,4 +1,4 @@
-import { runOutline } from './modules/body-outline'
+import { runAppearance } from './modules/body-outline'
 import type { AppearanceContext } from './modules/appearance-geometry'
 import type { AnalysisResult } from './types'
 
@@ -18,7 +18,7 @@ export async function browseAppearance(src: string, context: AppearanceContext, 
       resizeHeight: Math.max(1, Math.round(original.height * scale)),
     })
     try {
-      const result = await runOutline(small, signal, context)
+      const result = await runAppearance(small, signal, context)
       signal.throwIfAborted()
       if (result.ok) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value!)

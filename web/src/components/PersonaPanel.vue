@@ -76,8 +76,9 @@ import { checkedCandidate, evidenceText, namesFromPhoto, readOrigin, type PhotoE
 import { findPeople, personName, readProfile, refreshProfile, taggedPerson, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, fieldValue, profileFacts } from '../image-analysis/profile-fields'
 import PersonTagEditor from '../image-analysis/PersonTagEditor.vue'
-import { capState, capProgress, describe, getCaption } from '../caption'
+import { capState, capProgress, describe, forgetCaption, getCaption } from '../caption'
 import { browseAppearance, forgetAppearance } from '../image-analysis/browse-appearance'
+import { appearanceConflict } from '../image-analysis/appearance-consistency'
 import { appearanceLabels } from '../image-analysis/modules/appearance-geometry'
 import { photoCorrections } from '../image-analysis/person-corrections'
 import type { AnalysisResult } from '../image-analysis/types'
@@ -227,7 +228,7 @@ const appearanceFailure = ref('')
 const outlineUrl = ref('')
 const appearanceRows = computed(() => Object.entries(appearanceLabels).flatMap(([key, label]) => {
   const field = appearance.value?.fields[key]
-  if (field?.value == null) return []
+  if (field?.value == null || (appearanceConflict(vision.value, captionText.value) && !['framing', 'covering'].includes(key))) return []
   return [{ label, value: field.range ? `${field.range.join('–')}%` : field.value }]
 }))
 function clearAppearance() {
@@ -259,6 +260,11 @@ watch(() => [props.src, open.value, vision.value, minor.value, publicChecked.val
 function reanalyze() {
   forgetVision(visualKey(props.src))
   forgetAppearance(props.src)
+  forgetCaption(props.photo)
+  stopCaption()
+  caption.value = null
+  clearTimeout(capTimer)
+  if (capState.model && capState.auto) capTimer = window.setTimeout(runCaption, 1500)
   startAnalysis(0)
 }
 
