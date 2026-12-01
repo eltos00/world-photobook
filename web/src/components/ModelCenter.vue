@@ -46,11 +46,23 @@
         <p v-if="modelRuntime.visual.error" class="small">{{ modelRuntime.visual.error }}</p>
       </article>
     </div>
+    <details class="diagnostics">
+      <summary>AI 診斷資訊</summary>
+      <p class="muted small">最近模型輸出 {{ analysisDiagnostics.lastSuccess ? new Date(analysisDiagnostics.lastSuccess).toLocaleString() : '尚無' }}</p>
+      <p v-if="analysisDiagnostics.raw" class="small">{{ analysisDiagnostics.raw }}</p>
+      <ul v-if="analysisDiagnostics.events.length" class="small">
+        <li v-for="(entry, index) in analysisDiagnostics.events" :key="entry.at + index">
+          {{ entry.stage }} · {{ entry.status }}<template v-if="entry.host"> · {{ entry.host }}</template><template v-if="entry.http"> · HTTP {{ entry.http }}</template>
+        </li>
+      </ul>
+      <button class="chip" @click="copyDiagnostics">複製診斷報告</button>
+    </details>
     <p v-if="message" class="small" role="status">{{ message }}</p>
   </section>
 </template>
 <script setup lang="ts">
 import { onMounted,ref } from 'vue'
+import { analysisDiagnostics, diagnosisReport } from '../image-analysis/diagnostics'
 import { setVisionModel,setAutoCaption,capState,capProgress,loadVision,unloadVision,deleteVisionModel,VISION_MODELS } from '../caption'
 import { aiState,MODELS,loadModel,totalProgress,unloadModel,deleteModels,detectWebGPU } from '../ai'
 import { modelSettings,modelRuntime,saveModelSettings } from '../model-manager'
@@ -70,6 +82,12 @@ async function readStorage() {
     if (info.usage!=null && info.quota!=null && info.quota-info.usage<350_000_000) storage.value+=' · 剩餘空間不足以下載部分模型'
   } catch { storage.value='瀏覽器未提供儲存空間資訊' }
 }
+async function copyDiagnostics() {
+  try {
+    await navigator.clipboard.writeText(diagnosisReport(capState.model, capState.status, capState.device))
+    message.value = '已複製診斷報告'
+  } catch { message.value = '目前無法複製診斷報告' }
+}
 async function run(action:()=>Promise<unknown>) {
   message.value=''
   try { await action(); await readStorage() }
@@ -84,5 +102,7 @@ onMounted(async()=>{device.value=await detectWebGPU()?'瀏覽器提供 WebGPU':'
 .model-center,.models article { display:grid; gap:.55rem }
 .models { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)) }
 .models article { align-content:start; padding:.7rem; border:1px solid var(--line); border-radius:10px }
+.diagnostics { overflow-wrap:anywhere }
+.diagnostics ul { max-height:16rem; overflow:auto; padding-inline-start:1.5rem }
 .options { flex-wrap:wrap; gap:.4rem }
 </style>

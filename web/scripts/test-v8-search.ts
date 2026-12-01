@@ -16,13 +16,15 @@ assert.equal(plan(config,pref)[0].topic,2)
 assert.equal(new Set(plan(config,pref).map(task=>task.locale)).size,4)
 assert.deepEqual(suggestDirection('日本自然光高畫質'),{topics:[7,9],languages:['ja'],region:'JP',minEdge:2048})
 const t=plan(config,pref)[0]
-const first={page_url:'https://commons.wikimedia.org/wiki/File:X.jpg',image_url:'https://upload.wikimedia.org/a/X.jpg',thumb:'https://upload.wikimedia.org/a/X.jpg',title:t.query,license:'CC BY 4.0'}
+const first={page_url:'https://commons.wikimedia.org/wiki/File:X.jpg',image_url:'https://upload.wikimedia.org/a/X.jpg',thumb:'https://upload.wikimedia.org/a/X.jpg',title:t.query,license:'CC BY 4.0',alt_text:'公開圖片替代文字',article_title:'來源文章標題'}
 const raw={items:[first,{...first,image_url:first.image_url+'?utm_source=y'},{...first,image_url:''}],hidden:{minor:1},raw:4,ok:true,api_calls:1,next_cursor:30}
 const results=collect(raw,t,new Set(),0,pref)
 assert.equal(results.photos.length,1)
 assert.deepEqual(results.rejected,{minor:1,'重複圖片':1,'無可用圖片或來源網址':1})
 assert.equal(canKeepPhoto(results.photos[0]),true)
 assert.equal(canKeepPhoto({...results.photos[0],source:'brave'}),false)
+assert.equal(results.photos[0].alt_text,'公開圖片替代文字')
+assert.equal(results.photos[0].article_title,'來源文章標題')
 const a=results.photos[0]
 assert.equal(rank([a,{...a,key:'b',topic:0}], 'personal',pref)[0].topic,2)
 const round=createRound(config,pref), ctl=new AbortController()

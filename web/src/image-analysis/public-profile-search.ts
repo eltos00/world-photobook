@@ -1,9 +1,12 @@
 import { gwCall } from '../api'
+import { browsePersona, publicFactKeys } from './browse-persona'
+import type { Field } from '../persona'
+import { diagnostic } from './diagnostics'
 import { sourceUrl } from './sizes'
 
-type Reference = { url: string; title: string; description: string }
+type Reference = { url: string; title: string; description?: string; fields?: Record<string, Field> }
 type Cached = { until: number; references: Reference[] }
-const cacheKey = 'wp-person-references-v1'
+const cacheKey = 'wp-person-references-v2'
 const pending = new Map<string, Promise<Reference[]>>()
 const retryAfter = new Map<string, number>()
 const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -12,6 +15,11 @@ const day = 86_400_000
 function readCache(): Record<string, Cached> {
   try { return JSON.parse(localStorage.getItem(cacheKey) || '{}') || {} }
   catch { return {} }
+}
+
+export function cachedProfileReferences(raw: string): Reference[] {
+  const value = readCache()[normalize(raw)]
+  return value?.until > Date.now() && Array.isArray(value.references) ? value.references : []
 }
 
 export function findProfileReferences(raw: string): Promise<Reference[]> {
@@ -27,17 +35,26 @@ export function findProfileReferences(raw: string): Promise<Reference[]> {
   const request = (async () => {
     const result = await gwCall('search', { kind: 'web', prefer: 'brave', exclude: ['serper', 'serpapi', 'gemini'],
       count: 8, q: `"${name}" (profile OR 出生日期 OR 身高 OR 三圍 OR プロフィール OR スリーサイズ OR 프로필 OR height OR measurements)` })
-    if (!result?.ok) throw new Error('公開搜尋目前無法使用')
+    if (!result?.ok) {
+      diagnostic('公開資料', 'Brave 未回傳可用結果')
+      throw new Error('公開搜尋目前無法使用')
+    }
+    diagnostic('公開資料', '已收到 Brave 搜尋回應')
     const references = new Map<string, Reference>()
     for (const hit of Array.isArray(result.results) ? result.results.slice(0, 8) : []) {
       const url = typeof hit?.url === 'string' ? sourceUrl(hit.url) : ''
       const title = typeof hit?.title === 'string' ? hit.title.trim().slice(0, 180) : ''
       if (!url || !normalize(title).includes(key)) continue
       const description = typeof hit.desc === 'string' ? hit.desc.trim().slice(0, 300) : ''
-      references.set(url, { url, title, description })
+      // 只有人物專頁樣式的標題才整理欄位，網頁一般提及不視為人物檔案。
+      const isProfile = /biograph|profile|official|プロフィール|プロフィル|個人資料|个人资料|人物介紹|프로필|經紀/i.test(title)
+      const profile = isProfile ? browsePersona({ title, desc: description, page_url: url, subject_names: [name] }, null) : null
+      const fields = profile && !profile.minor ? Object.fromEntries(publicFactKeys
+        .filter(field => profile.fields[field]?.src === 'page').map(field => [field, profile.fields[field]])) : undefined
+      references.set(url, { url, title, description, fields })
     }
     const hits = [...references.values()].slice(0, 4)
-    const cache = Object.entries({ ...readCache(), [key]: { until: Date.now() + 30 * day, references: hits } })
+    const cache = Object.entries({ ...readCache(), [key]: { until: Date.now() + 30 * day, references: hits.filter(hit => hit.fields && Object.keys(hit.fields).length).map(({ url, fields }) => ({ url, title: new URL(url).hostname, fields })) } })
       .filter(([, entry]) => entry?.until > Date.now()).sort(([, a], [, b]) => b.until - a.until).slice(0, 64)
     try { localStorage.setItem(cacheKey, JSON.stringify(Object.fromEntries(cache))) } catch { /* 儲存空間不足 */ }
     return hits

@@ -1,6 +1,7 @@
 import { getVision, putVision, type Vision } from './persona'
 import { modelLoaded,modelRuntime,modelSettings,modelWork,registerModel } from './model-manager'
 import type { AppearanceContext } from './image-analysis/modules/appearance-geometry'
+import { resolveImageInput, type ImageInput } from './image-analysis/image-input'
 import type { AnalysisResult } from './image-analysis/types'
 let worker:Worker|undefined, seq=0
 const pending=new Map<number,(error:Error|null,value?:unknown)=>void>()
@@ -44,14 +45,13 @@ function infer<T>(type:string, values:Record<string,unknown>, bmp?:ImageBitmap) 
 }
 const fail=(error:string):Vision=>({ok:false,error,ms:0,people:0,quality:{level:'無法判斷',w:0,h:0,sharp:0,luma:0}})
 export function warmVisualModels() { return modelWork('visual',undefined,()=>infer('warm',{classifier:modelSettings.classifier})) }
-export async function analyze(p:any, url:string, signal?:AbortSignal):Promise<Vision> {
+export async function analyze(p:any, source:string | ImageInput, signal?:AbortSignal):Promise<Vision> {
   const cached=getVision(p)
   if (cached) return cached
-  if (!url || url.startsWith('data:')) return fail('沒有可分析的圖片')
   try {
-    const response=await fetch(url,{mode:'cors',credentials:'omit',referrerPolicy:'no-referrer',signal})
-    if (!response.ok) return fail('原網站回應 '+response.status)
-    const full=await createImageBitmap(await response.blob())
+    const input = typeof source === 'string' ? await resolveImageInput(p || {}, source, signal || new AbortController().signal) : source
+    if (!input) return fail('沒有可供本機分析的圖片')
+    const full=await createImageBitmap(input.blob)
     const {width:srcW,height:srcH}=full
     const scale=Math.min(1,512/Math.max(srcW,srcH))
     let bitmap:ImageBitmap=full

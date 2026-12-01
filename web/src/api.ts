@@ -1,3 +1,4 @@
+import { diagnostic } from './image-analysis/diagnostics'
 // 雲端版 API：把網頁原本的 /api/* 呼叫轉成 Supabase 資料庫函式、資料表與雲端引擎呼叫
 import { reactive } from 'vue'
 import { sb } from './sb'
@@ -125,7 +126,7 @@ const on = (method: string, pattern: string, h: Handler) => routes.push([method,
 
 // ---------- 一般
 on('GET', '/meta', async () => meta(await rpc('wp_meta_counts')))
-on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.0', cloud: true }))
+on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.1', cloud: true }))
 on('PUT', '/settings', async (_m, _q, b) => {
   const rows = Object.entries(b).filter(([k]) => k in SETTING_DEFAULTS || ['discovery', 'ai'].includes(k)).map(([key, value]) => ({ key, value }))
   if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ sched_hours: Number(b.default_interval) || 12, interval_hours: 0, next_run_at: null }).neq('adapter', 'manual'))
@@ -441,10 +442,22 @@ export async function freeCall(action: string, body: any = {}) {
 export async function gwCall(action: string, body: any = {}) {
   const { data, error } = await sb.functions.invoke('wp-gw', { body: { action, ...body } })
   if (error) {
-    let msg = error.message
-    try { const j = await (error as any).context?.json?.(); if (j?.error) msg = j.error } catch { /* 保留原訊息 */ }
-    throw new ApiError(400, msg)
+    const response: unknown = error.context
+    const status = response instanceof Response ? response.status : 0
+    let message = error.message
+    try {
+      if (response instanceof Response) {
+        const json = await response.json()
+        if (typeof json?.error === 'string') message = json.error
+      }
+    } catch { /* 保留原訊息 */ }
+    diagnostic('Supabase 閘道', status ? '閘道回應錯誤' : '閘道連線未取得 HTTP 回應', { http: status || undefined })
+    throw new ApiError(status, message)
   }
-  if (data?.error) throw new ApiError(400, data.error)
+  if (data?.error) {
+    diagnostic('Supabase 閘道', '閘道已回應，操作失敗', { http: 200 })
+    throw new ApiError(200, data.error)
+  }
+  diagnostic('Supabase 閘道', data?.all_unavailable ? '閘道已回應，搜尋來源暫不可用' : '閘道已回應', { http: 200 })
   return data
 }
