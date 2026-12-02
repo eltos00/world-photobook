@@ -20,7 +20,7 @@ const hostOf = (url:string) => new URL(url).hostname.toLowerCase().replace(/^www
 const verifiedLicense = /^(?:CC0(?:\s|$)|CC[- ]BY(?:[- ]SA)?(?:\s+\d(?:\.\d)?(?:\s|$)|$)|Public domain$)/i
 const official = /(?:^|\.)(?:vogue\.[a-z.]+|elle\.[a-z.]+|gq\.[a-z.]+|commons\.wikimedia\.org|[^.]+\.jype\.com|chanel\.com|dior\.com|gucci\.com)$/iu
 const professional = /寫真|写真|攝影|摄影|形象照|肖像|封面|封底|專題|雜誌|人像|photoshoot|photography|portrait|editorial|cover|lookbook|studio|화보/iu
-const complete = /全套|完整|寫真集|写真集|圖輯|写真ギャラリー|photo(?:book| gallery| series)|portfolio|collection|lookbook/iu
+const complete = /全套|完整|寫真(?:集|套書)|写真(?:集|本)|圖輯|写真ギャラリー|photo(?:book| gallery| series)|portfolio|collection|lookbook/iu
 const offTopic: Array<[string,RegExp]> = [
   ['crowd',/觀眾|观众|群眾|人群|粉絲湧入|crowd|spectators|audience|group of (?:people|fans)/iu],
   ['street',/街景|觀光|景點|旅遊|街道|skyline|street scene|touris[mt]|landscape/iu],
@@ -30,6 +30,9 @@ const offTopic: Array<[string,RegExp]> = [
   ['catalog',/商品|產品圖|拼貼|型錄|product (?:catalog|listing)|collage/iu],
   ['event',/遠景|全場|典禮|會場|long shot|wide shot/iu],
 ]
+const publishedEditionHost = /(?:^|\.)(?:books\.com\.tw|eslite\.com|kingstone\.com\.tw|photobook\.[a-z]+)$/i
+const salesListing = /二手|拍賣|網拍|賣場|購物|購買|搶購|搶購潮|預購|優惠推薦|auction|resale|promotion/iu
+const diversion = /尺度|18禁|罩杯|三[圍围]|爆料|身高多少|偷拍|首日|近距離接觸|書展|新聞|unboxing|gossip/iu
 const blurred = /模糊|畫質差|blurred|blurry|low quality|低解像/iu
 
 export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images', intent:Intent):Result|null {
@@ -84,7 +87,13 @@ export class ResultQualityRanker {
     const overlap = requested.filter(topic=>themes.has(topic)).length
     const terms = normalize(this.intent.query).match(/\p{Script=Han}{2,}|[a-z\d]{3,}/gu) || []
     const matches = terms.filter(term=>normalize(text).includes(term)).length
-    const penalties = offTopic.filter(([key,pattern])=>!requested.includes(key) && pattern.test(imageText))
+    const penalties = offTopic.filter(([key,pattern])=>!requested.includes(key) &&
+      !(key==='archive' && this.intent.period==='classic') && pattern.test(imageText))
+    const publicationIntent = requested.includes('book')
+    const primaryEdition = publicationIntent && publishedEditionHost.test(item.host) && complete.test(item.title)
+    const commercialIntent = salesListing.test(this.intent.query) || requested.includes('catalog')
+    const diversionPenalty = !this.intent.topics.includes('news') && !this.intent.topics.includes('event') && diversion.test(item.title) ? .23 : 0
+    const salesPenalty = !commercialIntent && !primaryEdition && salesListing.test(item.title) ? .29 : 0
     const profession = professional.test(imageText)
     const groupPenalty = penalties.reduce((value,[key])=>value+(key==='crowd'||key==='video' ? .38 : .18),0)
     const targetMatch = targets.filter(target=>matchTarget(text,target)).length
@@ -92,13 +101,13 @@ export class ResultQualityRanker {
     const emphasis = requested.filter(topic=>['cheer','editorial','magazine','book','swim'].includes(topic))
     const emphasisMiss = emphasis.length && !emphasis.some(topic=>themes.has(topic)) ? .25 : 0
     const relevance = clamp((requested.length ? overlap / requested.length * .72 : targets.length ? 0 : .22) +
-      (targets.length ? targetMatch / targets.length * .68 : 0) + (terms.length ? matches / terms.length * .36 : 0) + (exact ? .20 : 0) - groupPenalty - emphasisMiss)
+      (targets.length ? targetMatch / targets.length * .68 : 0) + (terms.length ? matches / terms.length * .36 : 0) + (exact ? .20 : 0) - groupPenalty - emphasisMiss - diversionPenalty - salesPenalty + (primaryEdition ? .27 : 0))
     const weights = preferenceKeys(item).map(key=>this.preference.scores[key] || 0)
     const preferred = this.preference.enabled ? clamp(.5 + weights.reduce((sum,weight)=>sum+weight,0)/36 + (this.preference.favorites[item.key] ? .28 : 0)) : .5
     const composition = clamp((profession ? .74 : .38) + (item.caption && professional.test(item.caption) ? .12 : 0) -
       (blurred.test(imageText) ? .42 : 0) - groupPenalty)
-    const completeness = clamp((complete.test(text) ? .65 : .12) + (Math.min(6,inSet)-1)/13)
-    const reliable = item.access==='licensed' || official.test(item.host) ? 1 : /\.gov\.|\.edu\./.test(item.host) ? .70 : .35
+    const completeness = clamp((primaryEdition ? .93 : complete.test(text) ? .65 : .12) + (Math.min(6,inSet)-1)/13)
+    const reliable = item.access==='licensed' || official.test(item.host) || primaryEdition ? 1 : /\.gov\.|\.edu\./.test(item.host) ? .70 : .35
     const age = published(item)
     const recent = Date.now()-age < 365*86400000
     const period = age && this.intent.period ? (recent === (this.intent.period==='new') ? .04 : -.04) : 0

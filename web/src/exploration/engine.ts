@@ -243,16 +243,24 @@ export function resetExplorePreferences() {
 
 async function visionPass(run:Run, signal:AbortSignal) {
   if (capState.model!=='smolvlm2-500m') { run.message='已用來源文字排序。可先在模型中心選用 SmolVLM2，再重新分析。';return }
-  if (capState.status!=='ready' && !(await smolCachedModel())) { run.message='裝置尚無完整的 SmolVLM2 快取，已使用來源文字排序。';return }
   const top=explorationRanker(run).rank(run.results).filter(row=>row.item.access==='licensed').slice(0,3)
   if (!top.length) { run.message='沒有可供本機分析的授權圖片，已使用來源文字排序。';return }
+  const pending=top.map(row=>row.item).filter(item=>{
+    if (item.caption) return false
+    const prior=getCaption(item)
+    if (!prior?.text) return true
+    item.caption=prior.text
+    run.vision++
+    return false
+  })
+  if (pending.length && capState.status!=='ready' && !(await smolCachedModel())) {
+    run.message=run.vision ? '已使用本機判讀快取；其餘照片依來源文字排序。' : '裝置尚無完整的 SmolVLM2 快取，已使用來源文字排序。'
+    return
+  }
   run.phase='vision'
   run.message='正在分析排名較高的授權照片'
-  for (const {item} of top) {
+  for (const item of pending) {
     signal.throwIfAborted()
-    if (item.caption) continue
-    const prior=getCaption(item)
-    if (prior?.text) { item.caption=prior.text;run.vision++;continue }
     const input=await resolveImageInput(item,item.thumb_url,signal).catch(()=>null)
     if (!input || signal.aborted) continue
     const result=await describe(item,input,signal).catch(()=>null)
