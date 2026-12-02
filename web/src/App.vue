@@ -115,7 +115,12 @@ const tabs = [
 ]
 const isOn = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
 // 列表頁以路徑區分快取；同頁不同查詢參數由頁面自行監聽，不會重新整頁載入
-const keyFor = (r: RouteLocationNormalizedLoaded) => (['browse', 'search', 'brave', 'agent', 'discovery', 'photos'].includes(String(r.name)) ? String(r.name) : r.fullPath)
+const keyFor = (r: RouteLocationNormalizedLoaded) => {
+  // 相簿以 id 區分檢視器。翻到下一張只更新網址的 i，須保留目前的檢視器與返回紀錄。
+  if (r.name === 'viewer') return r.path
+  const name = String(r.name)
+  return ['browse', 'search', 'brave', 'agent', 'discovery', 'photos'].includes(name) ? name : r.fullPath
+}
 // 每個分頁記住最後停留的網址（含搜尋字），切到別頁再按回來時回到原本的搜尋結果
 const lastPath = reactive<Record<string, string>>(JSON.parse(sessionStorage.getItem('wp-last-path') || '{}'))
 watch(() => route.fullPath, (p) => {

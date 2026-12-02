@@ -8,7 +8,7 @@
         <button class="btn" @click="close">返回</button>
       </div>
     </div>
-    <ImmersiveViewer v-else-if="photos.length" :photos="vp" same-album :start="idx" :title="albumTitle" @index="idx = $event" @close="close" />
+    <ImmersiveViewer v-else-if="photos.length" :photos="vp" same-album route-managed :start="idx" :title="albumTitle" @index="idx = $event" @close="close" />
     <div v-else class="center muted">此相簿目前沒有可站內瀏覽的照片。<a class="gold" :href="origUrl" target="_blank" rel="noopener noreferrer">前往原始網站</a></div>
   </div>
 </template>
@@ -64,17 +64,25 @@ async function load() {
     albumTitle.value = a.title_zh || a.title || ''
     if (idx.value >= photos.value.length) idx.value = 0
     state.value = 'ok'
-    post(`/albums/${props.id}/history`, { index: idx.value, open: true }).catch(() => {})
+    saveHistory(idx.value, true)
     nextTick(scrollStrip)
   } catch (e: any) { state.value = 'denied'; message.value = e.message }
 }
 
 let saveT = 0
+let historyWrite: Promise<unknown> = Promise.resolve()
+function saveHistory(index: number, open = false) {
+  const path = `/albums/${props.id}/history`
+  historyWrite = historyWrite.then(() => post(path, { index, open })).catch(() => {})
+}
 watch(idx, i => {
   loaded.value = false; resetZoom()
   router.replace({ query: { ...route.query, i: String(i) } })
   clearTimeout(saveT)
-  saveT = window.setTimeout(() => post(`/albums/${props.id}/history`, { index: i }).catch(() => {}), 600)
+  saveT = window.setTimeout(() => {
+    saveT = 0
+    saveHistory(i)
+  }, 600)
   preload(); nextTick(scrollStrip)
 })
 function preload() {
@@ -90,7 +98,19 @@ function scrollStrip() {
 function onLoad() { loaded.value = true; if (idx.value === 0) preload() }
 function go(d: number) { if (!photos.value.length) return; idx.value = (idx.value + d + photos.value.length) % photos.value.length }
 function jump(i: number) { idx.value = i }
-function close() { if (document.fullscreenElement) document.exitFullscreen(); router.replace(`/album/${props.id}`) }
+async function close() {
+  const albumPath = `/album/${props.id}`
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  if (saveT) {
+    clearTimeout(saveT)
+    saveT = 0
+    saveHistory(idx.value)
+  }
+  await historyWrite
+  if (route.path !== `${albumPath}/view`) return
+  if (router.options.history.state.back === albumPath) router.back()
+  else await router.replace(albumPath)
+}
 function setFit(m: typeof fit.value) { fit.value = m; localStorage.setItem('wp-fit', m); resetZoom() }
 function resetZoom() { z.scale = 1; z.x = 0; z.y = 0 }
 function toggleZoom(e?: MouseEvent) {
