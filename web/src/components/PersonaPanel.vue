@@ -25,7 +25,7 @@
       <button class="chip expand" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '縮小面板' : '展開面板' }}</button>
     </nav>
     <div v-if="tab === 'fiction'" class="pp-body">
-      <FictionCard :photo-key="taggedKey(photo)" :photo="photo" :album-photos="batchPhotos" :initial-language="fictionLanguage" :style-prompt="stylePrompt" :source-age="sourceAge" :confirmed-name="confirmedName" :known-fields="fictionKnown" />
+      <FictionCard :photo-key="taggedKey(photo)" :photo="photo" :album-photos="batchPhotos" :initial-language="fictionLanguage" :style-prompt="stylePrompt" />
     </div>
     <div v-else class="pp-body">
       <template v-if="!editing">
@@ -36,55 +36,77 @@
             <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
           </div>
         </div>
-        <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
-        <p v-else-if="profileStatus" class="muted tiny" role="status">{{ profileStatus }}</p>
-        <p v-if="reportedSizes.length" class="muted tiny">原文尺碼 {{ [...new Set(reportedSizes.map(entry => entry.fields.braLabel))].join('、') }} · 詳見資料來源</p>
-        <details v-if="profile?.lookupHistory?.length" class="pp-more">
-          <summary>公開搜尋紀錄</summary>
-          <div v-for="attempt in profile.lookupHistory" :key="attempt.at" class="pp-source muted tiny">
-            <b>{{ new Date(attempt.at).toLocaleString() }} · {{ attempt.hits }} 筆回應 · {{ attempt.sources }} 個有資料的來源</b>
-            <span v-for="check in attempt.checks" :key="check.query">
-              <a v-if="publicQueryUrl(check.query, check.provider)" :href="publicQueryUrl(check.query, check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
-              <template v-else>{{ check.query }}</template>
-              · {{ check.provider || '搜尋閘道' }} · {{ check.status === 'ok' ? check.hits + ' 筆' : check.status }}
-            </span>
+        <div v-if="!minor" class="pp-grid">
+          <div>
+            <span class="lab">胸－腰－臀（英吋）</span>
+            <span class="value">{{ shownMeasurements.inches }}</span>
+            <small v-if="shownMeasurements.any" class="muted pp-unit">{{ shownMeasurements.cm }} cm</small>
           </div>
-        </details>
+          <div>
+            <span class="lab">內衣尺碼</span>
+            <span class="value">{{ show('cup') }}</span>
+            <small v-if="F('cup').src !== 'none'" class="muted pp-unit">{{ braStandard }}</small>
+          </div>
+        </div>
+        <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
+        <p v-if="publicState" class="muted tiny" role="status">{{ publicState }}</p>
 
         <section class="pp-more">
           <b class="source-ai">AI 外觀分析</b>
-          <p v-if="capMsg || appearanceBusy" class="muted tiny" role="status">{{ capMsg || '正在分析可見輪廓' }}</p>
-          <div v-if="visualTags.length" class="pp-tags">
-            <span v-for="tag in visualTags" :key="tag.label" class="chip">{{ tag.label }} {{ tag.value }}</span>
+          <div v-if="compactTags.length" class="pp-tags">
+            <span v-for="tag in compactTags" :key="tag" class="chip">{{ tag }}</span>
           </div>
-          <p v-if="captionText && !Object.keys(visualLanguage).length" class="cap-text">{{ captionText }}</p>
-          <details v-if="stylePrompt" class="pp-more">
-            <summary>生成類似風格的提示詞</summary>
-            <p class="cap-text" lang="en">{{ stylePrompt }}</p>
-            <p v-if="suggestedPose" class="muted tiny">原照動作 · {{ suggestedPose }}</p>
-            <label class="pp-prompt-pose tiny">動作（可選）
-              <input v-model.trim="promptPose" maxlength="120" placeholder="例如 walking with one hand raised" />
-            </label>
-            <button class="chip" @click="copyStylePrompt">{{ promptCopied ? '已複製' : '複製提示詞' }}</button>
+          <details v-if="captionText || visualTags.length || capMsg || stylePrompt || error || appearanceStatus" class="pp-more">
+            <summary>完整 AI 描述</summary>
+            <p v-if="capMsg || appearanceBusy" class="muted tiny" role="status">{{ capMsg || '正在分析可見輪廓' }}</p>
+            <p v-if="captionText && !Object.keys(visualLanguage).length" class="cap-text">{{ captionText }}</p>
+            <div v-for="tag in visualTags" :key="tag.label" class="pp-detail"><span>{{ tag.label }}</span><span>{{ tag.value }}</span></div>
+            <details v-if="stylePrompt" class="pp-more">
+              <summary>生成類似風格的提示詞</summary>
+              <p class="cap-text" lang="en">{{ stylePrompt }}</p>
+              <p v-if="suggestedPose" class="muted tiny">原照動作 · {{ suggestedPose }}</p>
+              <label class="pp-prompt-pose tiny">動作（可選）
+                <input v-model.trim="promptPose" maxlength="120" placeholder="例如 walking with one hand raised" />
+              </label>
+              <button class="chip" @click="copyStylePrompt">{{ promptCopied ? '已複製' : '複製提示詞' }}</button>
+            </details>
+            <p v-if="!minor && appearanceStatus" class="muted tiny">{{ appearanceStatus }}</p>
+            <p v-if="error" class="muted tiny">{{ error }}</p>
           </details>
-          <p v-if="!minor && appearanceStatus" class="muted tiny">{{ appearanceStatus }}</p>
-          <p v-if="error" class="muted tiny">{{ error }}</p>
           <div class="pp-actions">
             <button v-if="profile" class="chip gold" @click="openRelatedPhotos">瀏覽其他寫真</button>
-            <button v-if="!minor && (profile || candidateName)" class="chip" :disabled="publicState === '正在查詢公開資料'" @click="searchAgain">搜尋公開資料</button>
+            <button v-if="!minor && (profile || candidateName)" class="chip" :disabled="profile?.overrides.locked === '1' || publicState === '正在查詢公開資料'" @click="searchAgain()">搜尋公開資料</button>
             <button v-if="!minor && !profile && !candidateName && origin" class="chip"
               :disabled="publicState === '正在依來源查找人名'" @click="searchSource">依來源查找人名</button>
             <button class="chip" :disabled="busy || appearanceBusy || capBusy" @click="reanalyze">重新分析</button>
             <button v-if="!capState.model" class="chip" @click="enableVision">啟用 SmolVLM2</button>
           </div>
-          <div v-if="shownQueries.length" class="pp-source muted tiny" aria-label="本次搜尋關鍵字">
-            <b>本次搜尋關鍵字</b>
-            <span v-for="check in shownQueries" :key="check.query">
-              <a v-if="publicQueryUrl(check.query, check.provider)" :href="publicQueryUrl(check.query, check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
-              <template v-else>{{ check.query }}</template><template v-if="check.provider"> · {{ check.provider }}</template>
-              <template v-if="check.status"> · {{ check.status === 'ok' ? check.hits + ' 筆' : check.status }}</template>
-            </span>
-          </div>
+          <details v-if="lookupAttempts.length || shownQueries.length" class="pp-more">
+            <summary>公開搜尋紀錄與診斷</summary>
+            <button v-if="profile && lookupAttempts.some(item => item.articles?.success || item.articles?.reused)"
+              class="chip" :disabled="profile.overrides.locked === '1' || publicState === '正在查詢公開資料'" @click="searchAgain(true)">重新解析已存文章</button>
+            <div v-for="attempt in lookupAttempts" :key="attempt.at" class="pp-source muted tiny">
+              <b>{{ new Date(attempt.at).toLocaleString() }} · {{ attempt.mode === 'reparse' ? '快取重解析' : '外部搜尋' }} · {{ attempt.apiCalls }} 次 API</b>
+              <span>API 原始 {{ attempt.rawHits ?? attempt.hits }} 筆 · 通過篩選 {{ attempt.hits }} 筆 · 額外摘要 {{ attempt.extraSnippets ?? '—' }} 段</span>
+              <span v-if="attempt.articles">文章讀取 {{ attempt.articles.attempted }} 篇 · 成功 {{ attempt.articles.success }} · 失敗 {{ attempt.articles.failed }} · 既存 {{ attempt.articles.reused }}</span>
+              <span>擷取 {{ attempt.fields?.length || 0 }} 欄 · 可填入 {{ attempt.filled?.length ?? '—' }} 欄 · 面板已有值 {{ populated }}</span>
+              <span v-for="check in attempt.checks" :key="check.query">
+                <a v-if="publicQueryUrl(check.query, check.provider)" :href="publicQueryUrl(check.query, check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
+                <template v-else>{{ check.query }}</template>
+                · {{ check.provider || '搜尋閘道' }} · {{ check.status === 'ok' ? check.hits + ' 筆' : check.status }}
+              </span>
+              <span v-for="result in attempt.articles?.outcomes || []" :key="result.url">
+                <a v-if="sourceUrl(result.url)" :href="result.url" target="_blank" rel="noopener noreferrer">{{ requestHost(result.url) }} ↗</a>
+                · {{ result.status === 'ok' ? (result.layers.map(layerLabel).join('、') || '已讀取，無相符欄位') : reasonLabel(result.status) }}
+              </span>
+              <span v-for="(n, key) in (attempt.reasons || {})" :key="key">{{ reasonLabel(key) }} · {{ n }}</span>
+            </div>
+            <div v-if="!lookupAttempts.length" class="pp-source muted tiny">
+              <span v-for="check in shownQueries" :key="check.query">
+                <a v-if="publicQueryUrl(check.query, check.provider)" :href="publicQueryUrl(check.query, check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
+              </span>
+            </div>
+          </details>
         </section>
       </template>
       <template v-else :key="photoSession">
@@ -94,7 +116,7 @@
       </template>
         <details class="pp-more">
           <summary>資料來源與差異</summary>
-          <div class="pp-detail"><span class="lab">公開人物資料</span><span>{{ publicState || persona.publicStatus }}</span></div>
+          <div class="pp-detail"><span class="lab">公開人物資料</span><span>{{ profileStatus || persona.publicStatus }}</span></div>
           <div class="pp-detail"><span class="lab">尺寸資料</span><span>{{ minor ? '已隱藏' : persona.sizeStatus }}</span></div>
           <a v-if="origin" :href="origin" target="_blank" rel="noopener noreferrer" class="gold">原始網頁 ↗</a>
           <a v-else-if="imageSource" :href="imageSource" target="_blank" rel="noopener noreferrer" class="gold">圖片來源 ↗</a>
@@ -123,10 +145,19 @@
           </div>
           <div v-for="(entry, key) in (minor ? {} : sharedFacts)" :key="key" class="pp-source">
             <span>{{ sourceRows.find(row => row.key === key)?.label }}</span>
-            <a v-for="hit in entry.history" :key="hit.url" :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">
-              {{ hit.official ? '官方或本人網站' : '網路參考' }} · {{ hit.fields[key === 'age' ? 'birth' : key] || hit.fields.braLabel }} · {{ (hit.updated || hit.checkedAt).slice(0, 10) || '日期未知' }} ↗
+            <div v-for="(hit, i) in entry.history" :key="hit.url">
+              <a :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">
+                {{ i === 0 && entry.field.src !== 'user' ? '採用' : '參考' }} · {{ hit.official ? '官方或本人網站' : '網路參考' }} ·
+                {{ hit.fields[key === 'age' ? 'birth' : key] ?? (key === 'cup' ? hit.fields.braLabel : '—') }} · {{ hit.updated?.slice(0, 10) || '發布日期未知' }} ↗
+              </a>
               <small v-if="hit.note"> · {{ hit.note }}</small>
-            </a>
+              <small v-for="fact in hit.facts?.filter(item=>item.key===(key==='age'?'birth':key) || (key==='cup'&&item.key==='braLabel'))"
+                :key="fact.key + fact.value" class="pp-unit">
+                {{ layerLabel(fact.layer) }} · {{ fact.raw || fact.value }}
+                <template v-if="fact.unit"> · {{ fact.inferredUnit ? '推定' : '原始' }}單位 {{ fact.unit }}</template>
+                <template v-if="fact.standard"> · {{ standardLabel(fact.standard) }}</template>
+              </small>
+            </div>
           </div>
         </details>
     </div>
@@ -152,6 +183,8 @@ import { aiChat, aiReady } from '../ai'
 import { checkedCandidate, evidenceText, mergePhotoEvidence, namesFromPhoto, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
 import { findPeople, personName, readProfile, lookupPublicProfile, taggedKey, taggedPerson, type LookupAttempt, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, fieldValue, profileFacts } from '../image-analysis/profile-fields'
+import { centimetres, measuredInches } from '../image-analysis/measurement-display'
+import { compactAppearance, layerLabel, reasonLabel, standardLabel } from '../image-analysis/profile-presentation'
 import PersonTagEditor from '../image-analysis/PersonTagEditor.vue'
 import { diagnostic, requestHost } from '../image-analysis/diagnostics'
 import { resolveImageInput, type ImageInput } from '../image-analysis/image-input'
@@ -172,11 +205,10 @@ import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 const props = withDefaults(defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[]; visible?: boolean; initiallyOpen?: boolean }>(), { visible: true })
 const groups = [
   [{ key: 'age', label: '年齡' }, { key: 'height', label: '身高' }],
-  [{ key: 'bust', label: '胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '日規罩杯' }],
-  [{ key: 'clothing', label: '服裝風格' }],
 ]
+const bodyRows = [{ key: 'bust', label: '上胸圍' }, { key: 'under', label: '下胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '內衣尺碼' }]
 const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'quality', label: '照片畫質' }]
-const sourceRows = [{ key: 'name', label: '人物姓名' }, ...groups.flat(), ...visualRows]
+const sourceRows = [{ key: 'name', label: '人物姓名' }, ...groups.flat(), ...bodyRows, { key: 'clothing', label: '服裝風格' }, ...visualRows]
 
 const open = ref(props.visible && !!props.initiallyOpen)
 const photoSession = ref(0)
@@ -298,7 +330,7 @@ const minor = computed(() => {
 })
 const F = (k: string): Field => {
   const current = persona.value.fields[k] || { value: '—', src: 'none' }
-  if (minor.value && sizeKeys.some((key) => key === k)) return { value: '—', src: 'none' }
+  if (minor.value && (k === 'under' || sizeKeys.some((key) => key === k))) return { value: '—', src: 'none' }
   if (sharedFacts.value[k]?.field.src === 'user') return sharedFacts.value[k].field
   const birthAge = k === 'age' ? ageFromBirth(corrections.value.birth || '') : null
   const manual = corrections.value[k] || (birthAge == null ? '' : String(birthAge))
@@ -307,7 +339,7 @@ const F = (k: string): Field => {
     return { value: override || personName(profile.value.person), src: override ? 'user' : 'page' }
   }
   if (manual) {
-    const unit = k === 'age' ? ' 歲' : sizeKeys.some((key) => key === k && key !== 'cup') ? ' cm' : ''
+    const unit = k === 'age' ? ' 歲' : (k === 'under' || sizeKeys.some((key) => key === k && key !== 'cup')) ? ' cm' : ''
     return { value: manual + unit, src: 'user' }
   }
   if (current.src === 'user') return current
@@ -328,14 +360,20 @@ const heading = computed(() => profile.value ? profile.value.overrides.name || c
 const displayed = computed(() => ({ ...Object.fromEntries(sourceRows.map(({ key }) => [key, show(key) === '—' ? '' : show(key)])),
   name: heading.value === '—' ? '' : heading.value,
 }))
-const confirmedName = computed(() => profile.value ? heading.value : F('name').src === 'user' ? F('name').value : '')
-const fictionKnown = computed(() => {
-  if (!confirmedName.value || minor.value) return {}
-  return Object.fromEntries(['height','bust','waist','hip','cup'].flatMap(key => {
-    const field = F(key)
-    return ['user','official','page'].includes(field.src) && field.note !== '原刊尺碼' && field !== referenceFacts.value[key]?.field ? [[key, field.value]] : []
-  }))
+const shownMeasurements = computed(() => {
+  const values = ['bust','waist','hip'].map(key=>centimetres(show(key)))
+  return { inches:values.map(value=>value===null?'—':measuredInches(value)).join('－'),
+    cm:values.map(value=>value??'—').join('－'), any:values.some(value=>value!==null) }
 })
+const braStandard = computed(() => {
+  const value = F('cup')
+  if (value.src === 'user') return '手動修正'
+  if (value.note !== '原刊尺碼') return '日規'
+  const fact = sharedFacts.value.cup?.history?.find(hit=>hit.fields.braLabel===value.value)?.facts?.find(f=>f.key==='braLabel'&&f.value===value.value)
+  return standardLabel(fact?.standard)
+})
+const lookupAttempts = computed(() => profile.value?.lookupHistory || [])
+const populated = computed(() => ['age','height','under','bust','waist','hip','cup'].filter(key=>F(key).src!=='none').length)
 const reportedSizes = computed(() => {
   if (minor.value || !profile.value) return []
   const rows = profile.value.person.measurements?.reference_observations
@@ -516,13 +554,6 @@ async function copyStylePrompt() {
   try { await navigator.clipboard.writeText([stylePrompt.value, promptPose.value].filter(Boolean).join(', ')); promptCopied.value = true }
   catch { promptCopied.value = false }
 }
-const sourceAge = computed(() => {
-  if (minor.value) return undefined
-  const field = F('age')
-  const age = Number.parseInt(field.value, 10)
-  return (field.src === 'official' || field.src === 'page' || field.src === 'user') &&
-    field !== referenceFacts.value.age?.field && Number.isInteger(age) && age >= 18 && age <= 125 ? age : undefined
-})
 const ocrName = computed(() => {
   const value = visualLanguage.value.text || ''
   if (!/^(?:model|featuring|模特兒|模特儿|モデル|모델)[：:\s]/iu.test(value)) return ''
@@ -539,6 +570,7 @@ const visualTags = computed(() => {
   if (canDescribeSilhouette.value) for (const row of appearanceRows.value) visible.push({ ...row, value: String(row.value) })
   return visible
 })
+const compactTags = computed(() => compactAppearance(captionText.value, visualLanguage.value, vision.value?.shot))
 function enableVision() { setVisionModel('smolvlm2-500m'); setAutoCaption(true) }
 async function searchSource() {
   const session = photoSession.value
@@ -552,7 +584,7 @@ async function searchSource() {
     if (session === photoSession.value) publicState.value = '公開資料暫不可用'
   }
 }
-async function searchAgain() {
+async function searchAgain(reparse = false) {
   const id = profile.value?.person.id
   const candidate = candidateName.value
   if (minor.value || (!id && !candidate)) return
@@ -568,13 +600,13 @@ async function searchAgain() {
       publicState.value = hits.length ? '已取得候選人物參考' : '未找到相符的公開人物資料'
       return
     }
-    const { profile: refreshed, attempt, cached } = await lookupPublicProfile(id, true)
+    const { profile: refreshed, attempt, cached } = await lookupPublicProfile(id, !reparse, reparse)
     if (session !== photoSession.value) return
     applyPublicProfile(refreshed)
     shownQueries.value = attempt?.checks || refreshed.lookupHistory?.[0]?.checks || []
-    publicState.value = cached ? '已讀取最近的公開搜尋紀錄' : attempt && !attempt.successful
+    publicState.value = reparse ? (attempt ? '已重新解析既有資料 · 0 次外部搜尋' : '沒有可重新解析的文章') : cached ? '已讀取最近的公開搜尋紀錄' : attempt && !attempt.successful
       ? '搜尋來源暫不可用，已保留原有資料及本次紀錄'
-      : attempt ? `已檢查 ${attempt.hits} 筆回應，取得 ${attempt.sources} 個參考來源` : '已更新公開資料'
+      : attempt ? `已更新公開資料 · ${attempt.sources} 個參考來源` : '已更新公開資料'
   } catch { if (session === photoSession.value) publicState.value = '公開資料暫不可用' }
 }
 const capBusy = ref(false)
@@ -759,6 +791,7 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
 .src-val { text-align: right; overflow-wrap: anywhere; }
 .src-val em { display: block; font-style: normal; font-size: 11px; color: #8d8d8d; }
 .pp-source { display: grid; gap: 3px; margin: 6px 0; }
+.pp-unit { display: block; }
 .pp-source a { overflow-wrap: anywhere; }
 .pp-prompt-pose { display: grid; gap: 4px; margin: 6px 0; }
 .pp-prompt-pose input { width: 100%; }

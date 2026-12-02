@@ -1,90 +1,82 @@
 import { db } from './db.ts'
 
-type Hit = { url: string; title: string; desc: string; age?: string }
-type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number }) =>
+import { parseMeasurements, validDate, type Fact } from './measurement-parser.ts'
+import { articleAllowed, articleFacts, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
+
+type Hit = { url: string; title: string; desc: string; age?: string; snippets?: string[] }
+type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number; personEvidence: true }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
-const keyPatterns = {
-  height: /(?:\bheight\b|身高|身長|신장|키)\s*[:：]?\s*(?:約|约|為|为|about\b|is\b)?\s*([^;；｜]{1,32})/iu,
-  bust: /(?:bust|胸圍|胸围|バスト|가슴둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
-  waist: /(?:waist|腰圍|腰围|ウエスト|허리둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
-  hip: /(?:hips?|臀圍|臀围|ヒップ|엉덩이둘레)\s*[:：]?\s*([^;；｜]{1,32})/iu,
-  cup: /(?:日規(?:罩杯|尺碼)?\s*[:：]?\s*((?:AA|[A-Z])(?:\s*(?:[6-9]\d|1[0-4]\d))?)\b|(AA|[A-Z])\s*カップ)/iu,
-  birth: /(?:出生日期|出生年月日|生年月日|生日|出生|born|birth\s*date|date of birth|birthday|생년월일|생일)\s*[:：]?\s*(?:on\s+)?(.{8,40})/iu,
-}
-function dateOf(value: string) {
-  const date=value.match(/^(\d{4})\s*[-年/.년]\s*(\d{1,2})\s*[-月/.월]\s*(\d{1,2})(?=\D|$)/u)
-  const eng=value.match(/^([a-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})(?=\D|$)/i)
-  const reverse=value.match(/^(\d{1,2})\s+([a-z]{3,9})\s+(\d{4})(?=\D|$)/i)
-  const month=eng?.[1] || reverse?.[2]
-  const m=month ? 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(month.slice(0,3).toLowerCase())+1 : 0
-  const parts=date?date.slice(1,4):eng&&m?[eng[3],String(m),eng[2]]:reverse&&m?[reverse[3],String(m),reverse[1]]:[]
-  if (parts.length!==3 || +parts[0]<1900) return ''
-  const iso=parts.map((part,i)=>i===0?part:part.padStart(2,'0')).join('-')
-  const parsed=new Date(iso+'T00:00:00Z')
-  return Number.isFinite(+parsed) && parsed.toISOString().slice(0,10)===iso && +parsed<=Date.now()?iso:''
-}
-function cm(value: string) {
-  const normalized=value.replace(/(\d),(\d)/g,'$1.$2')
-  const feet=normalized.match(/^(\d)\s*(?:['’′]|ft|feet)\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:["”″]|′′|in|inches))?/i)
-  if (feet) return (+feet[1]*12+Number(feet[2]||0))*2.54
-  const metric=normalized.match(/^(\d{1,3}(?:\.\d+)?)\s*(cm\b|m\b|mm\b|in(?:ches)?\b|["″]|′′|公分|厘米|センチ)/iu)
-  if (!metric) return NaN
-  return +metric[1]*(metric[2].toLowerCase()==='m'?100:metric[2].toLowerCase()==='mm'?.1:/^(?:in|["″]|′′)/i.test(metric[2])?2.54:1)
-}
-const profile = /profile|biograph|プロフィール|プロフィル|프로필|個人資料|个人资料|人物介紹|基本資料|明星資料|演員資料|星光大賞|官方|agency/iu
+type SourcedFact = Omit<Fact,'raw'> & { raw?: string; layer: string }
+type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string,string|number>; facts?: SourcedFact[] }
+const profileTitle = /profile|biograph|プロフィール|프로필|個人資料|个人资料|人物介紹|基本資料|明星資料|演員資料|星光大賞|官方|agency/iu
+const protectedFields = new Set(['bust','waist','hip','under','cup','braLabel'])
+const bodyFields = new Set(['height','birth',...protectedFields])
 function canonical(value: string) {
   try {
     const url = new URL(value)
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return ''
     for (const key of [...url.searchParams.keys()]) if (key.startsWith('utm_')) url.searchParams.delete(key)
     url.searchParams.sort()
     return url.hostname.toLowerCase().replace(/^www\./, '') + url.pathname.replace(/\/$/, '') + url.search
   } catch { return '' }
 }
-
-export function extractObservations(hits: Hit[], names: string[], officialUrl: string, checkedAt: string, unique: boolean) {
-  return hits.flatMap((hit) => {
-    if (!names.some((name) => hit.title.normalize('NFKC').toLocaleLowerCase().includes(name.toLocaleLowerCase()))) return []
-    const official = !!canonical(officialUrl) && canonical(officialUrl) === canonical(hit.url)
-    if (!official && (!unique || !profile.test(hit.title))) return []
-    // 僅保留明示的事實、來源及日期，搜尋摘要不永久保存。
-    const fields: Record<string, string | number> = {}
-    const text = hit.desc.normalize('NFKC')
-    for (const [key, pattern] of Object.entries(keyPatterns)) {
-      const found = text.match(pattern)
-      if (!found) continue
-      if (key === 'cup') {
-        fields.cup = (found[1] || found[2]).replace(/\s+/g, '').toUpperCase()
-      } else if (key === 'birth') {
-        const date=dateOf(found[1])
-        if (date) fields.birth=date
-      } else {
-        const value=cm(found[1])
-        if (value >= (key === 'height' ? 100 : 40) && value <= (key === 'height' ? 240 : 220)) fields[key]=Math.round(value*10)/10
-      }
-    }
-    const measures = text.match(/(?:\bB\s*[:：]?|三圍\s*[:：])\s*(\d{2,3})\s*(?:[・/、, -]*W\s*[:：]?|[・/、-])\s*(\d{2,3})\s*(?:[・/、, -]*H\s*[:：]?|[・/、-])\s*(\d{2,3})/iu)
-    if (measures) {
-      for (const [i, key] of ['bust', 'waist', 'hip'].entries()) {
-        const value = Number(measures[i + 1])
-        if (value >= 40 && value <= 220) fields[key] ??= value
-      }
-    }
-    // 只有明示英吋的舊式三圍才換算。帶杯別的 32B 等是內衣尺碼，不能當上胸圍。
-    const imperial = text.match(/(?:三圍|三围|スリーサイズ|measurements?)\s*[:：]?\s*(\d{2}(?:\.\d+)?)([A-Z]{1,3})?\s*[、,・/-]\s*(\d{2}(?:\.\d+)?)\s*[、,・/-]\s*(\d{2}(?:\.\d+)?)\s*[（(]?\s*(?:英吋|英寸|インチ|in(?:ches)?\b)/iu)
-    if (imperial) {
-      if (imperial[2]) fields.braLabel = (imperial[1] + imperial[2]).toUpperCase()
-      for (const [key, raw] of [['bust', imperial[2] ? '' : imperial[1]], ['waist', imperial[3]], ['hip', imperial[4]]]) {
-        const value = Number(raw) * 2.54
-        if (value >= 40 && value <= 220) fields[key] = Math.round(value * 10) / 10
-      }
-    }
-    const listed = text.match(/(?:\bbra size\b|內衣尺碼|内衣尺码|胸罩尺碼|胸罩尺码|(?:罩杯|三圍|三围)\s*[:：])\s*[:：]?\s*(\d{2,3}\s*[A-Z]{1,3}|[A-Z]{1,3}\s*\d{2,3}|AA|[A-Z])(?![A-Z0-9])/iu)
-    if (listed) fields.braLabel ??= listed[1].replace(/\s+/g, '').toUpperCase()
-    const updated = /^\d{4}-\d{2}-\d{2}$/.test(hit.age || '') ? hit.age : undefined
-    return Object.keys(fields).length ? [{ url: hit.url, official, checkedAt, updated, fields }] : []
-  })
+function makeObservation(url: string, official: boolean, checkedAt: string, updated: string | undefined, facts: SourcedFact[]): Observation {
+  const fields: Record<string,string|number> = {}
+  for (const fact of facts) fields[fact.key] ??= fact.value
+  return { url, official, checkedAt, updated, fields, facts }
 }
 
+export function extractObservations(hits: Hit[], names: string[], officialUrl: string, checkedAt: string, unique: boolean, diagnoses = new Map<string,number>()) {
+  const note = (reason: string) => diagnoses.set(reason,(diagnoses.get(reason)||0)+1)
+  return hits.flatMap(hit => {
+    const key = canonical(hit.url)
+    if (!key || !relatedSubject(hit.title,names)) { note('identity_unconfirmed'); return [] }
+    const official = canonical(officialUrl) === key
+    const profile = profileTitle.test(hit.title)
+    if (!official && (!unique || (!profile && !articleAllowed(hit.url)))) { note('source_unconfirmed'); return [] }
+    const facts: SourcedFact[] = []
+    const texts = [{text:hit.title,layer:'title'},{text:hit.desc,layer:'snippet'},...(hit.snippets || []).map(text=>({text,layer:'extra_snippet'}))]
+    for (const {text,layer} of texts) {
+      if (!official && !profile && !relatedSubject(text,names)) continue
+      const parsed = parseMeasurements(text,false)
+      parsed.issues.forEach(note)
+      for (const {raw: _raw, ...fact} of parsed.facts) {
+        // Brave 只保存正規化事實與其網址。未從原頁核對的私密尺寸不自動採用。
+        if (protectedFields.has(fact.key)) { note('needs_article_verification'); continue }
+        if (!facts.some(item=>item.key===fact.key&&item.value===fact.value)) facts.push({...fact,layer})
+      }
+    }
+    const updated = validDate((hit.age || '').slice(0,10)) || undefined
+    if (!facts.length) { note('no_matching_facts'); return [] }
+    return [makeObservation(hit.url,official,checkedAt,updated,facts)]
+  })
+}
+function adultAt(birth: string, when: string) {
+  const date = new Date(birth+'T00:00:00Z')
+  if (!Number.isFinite(+date)) return false
+  date.setUTCFullYear(date.getUTCFullYear()+18)
+  return date.toISOString().slice(0,10) <= when
+}
+function articleObservation(article: ArticleEvidence, canonicalOfficial: string, checkedAt: string, birth: string, confirmedAdult: boolean, diagnoses: Map<string,number>) {
+  const ranks: Record<string,number> = {structured:4,table:3,article:2,meta:1}
+  const extracted = articleFacts(article).sort((a,b)=>ranks[b.layer]-ranks[a.layer])
+  const adult = article.published ? adultAt(birth,article.published) : confirmedAdult && canonical(article.url)===canonicalOfficial
+  const facts = extracted.filter(fact=>!protectedFields.has(fact.key)||adult)
+  if (facts.length < extracted.length) diagnoses.set('adult_at_source_unverified',(diagnoses.get('adult_at_source_unverified')||0)+1)
+  return makeObservation(article.url,!!canonicalOfficial&&canonical(article.url)===canonicalOfficial,checkedAt,article.published,facts)
+}
+function mergeObservations(all: Observation[]) {
+  const result = new Map<string, Observation>()
+  for (const item of all) {
+    const key=canonical(item?.url)
+    if (!key || !item.fields || !Object.keys(item.fields).length) continue
+    const old = result.get(key)
+    const merged = [...(item.facts||[]),...(old?.facts||[])].filter((fact,i,items)=>items.findIndex(other=>other.key===fact.key&&other.value===fact.value&&other.standard===fact.standard)===i)
+    result.set(key, old ? {...old,...item,official:old.official||item.official,updated:item.updated||old.updated,
+      fields:{...old.fields,...item.fields},...(merged.length?{facts:merged.slice(0,30)}:{})} : item)
+  }
+  return [...result.values()].sort((a,b)=>Number(b.official)-Number(a.official)||b.checkedAt.localeCompare(a.checkedAt)).slice(0,80)
+}
 /** 只查站內已綁定的 Wikidata ID，避免把同名項目的數值寫入人物。 */
 export async function wikidataObservation(qid: string, checkedAt: string, expectedNames: string[]) {
   if (!/^Q[1-9]\d{0,13}$/.test(qid)) return null
@@ -123,7 +115,7 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   const id = Number(body.personId)
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('人物編號無效')
   const client = db()
-  const row = await client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id').eq('id', id).single()
+  const row = await client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id,age_status,measurements').eq('id', id).single()
   if (row.error || row.data.merged_into) throw new Error('找不到此人物')
   const entry = row.data
   const cutoff = new Date()
@@ -133,6 +125,7 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
   }
   const overrides = await client.from('wp_person_field_overrides').select('fields').eq('person_id', id).maybeSingle()
   if (overrides.error) throw new Error(overrides.error.message)
+  if (overrides.data?.fields?.locked === '1') return {ok:true,cached:true,api_calls:0}
   const manual = overrides.data?.fields?.name
   const allowedNames = typeof manual === 'string' && manual.trim() ? [manual, ...String(overrides.data?.fields?.aliases || '').split(/[、,;；]/)] :
     [entry.name_zh, entry.name_original, entry.name_en, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
@@ -141,49 +134,94 @@ export async function lookupPerson(body: Record<string, unknown>, exclude: strin
     .map((value) => value.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·'-]/gu, '').trim().slice(0, 70))
     .filter((value) => value.length >= 2))].slice(0, 4)
   if (!names.length) throw new Error('缺少可查詢的人名')
-  const claim = await client.rpc('wp_person_lookup_claim', { pid: id, refresh: body.refresh === true })
-  if (claim.error) throw new Error(claim.error.message)
-  if (!claim.data) return { ok: true, cached: true, api_calls: 0 }
-  const peers = await client.rpc('wp_person_lookup_has_peers', { pid: id, them: names })
-  const previous = await client.from('wp_person_lookup_cache').select('observations,lookup_history').eq('person_id', id).single()
+  const reparse = body.reparseOnly === true
+  const claim = reparse ? null : await client.rpc('wp_person_lookup_claim', { pid: id, refresh: body.refresh === true })
+  if (claim?.error) throw new Error(claim.error.message)
+  if (!reparse && !claim?.data) return { ok: true, cached: true, api_calls: 0 }
+  const previous = await client.from('wp_person_lookup_cache').select('observations,lookup_history,article_evidence,looked_up_at').eq('person_id', id).maybeSingle()
   if (previous.error) throw new Error(previous.error.message)
+  if (!previous.data) return { ok:true,cached:true,api_calls:0 }
+  const checkedAt = claim?.data || new Date().toISOString()
   const quoted = '"' + names[0] + '"'
   const distinctAlias = names.find(name => /[a-z]/i.test(name) && name.toLowerCase() !== names[0].toLowerCase())
   const queries = [
     quoted + ' (身高 OR 身長 OR height OR 三圍 OR 胸圍 OR 罩杯 OR measurements)',
     '"' + (distinctAlias || names[0]) + '" (出生日期 OR 生日 OR 生年月日 OR birthday OR "date of birth" OR profile OR 프로필)',
   ]
-  const [responses, wikidata] = await Promise.all([
-    Promise.all(queries.map(q => search({ kind: 'web', prefer: 'brave', exclude, count: 12, maxCalls: 1, q })
-      .catch((): Awaited<ReturnType<Search>> => ({ ok: false, switched: [{ provider: 'gateway', reason: 'network' }] })))),
-    wikidataObservation(entry.wikidata_id || '', claim.data, names).catch(() => null),
+  const [responses,wikidata,peers] = reparse ? [[],null,null] as const : await Promise.all([
+    Promise.all(queries.map(q => search({ kind:'web',prefer:'brave',exclude,count:12,maxCalls:1,q,personEvidence:true })
+      .catch((): Awaited<ReturnType<Search>> => ({ok:false,switched:[{provider:'gateway',reason:'network'}]})))),
+    wikidataObservation(entry.wikidata_id || '',checkedAt,names).catch(()=>null),
+    client.rpc('wp_person_lookup_has_peers',{pid:id,them:names}),
   ])
-  const results = responses.flatMap(result => result.results || [])
-  const found = extractObservations(results, names, String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || ''), claim.data, !peers.error && peers.data === false)
+  const results = responses.flatMap(result=>result.results || [])
+  const officialUrl = String(overrides.data?.fields?.officialUrl || wikidata?.fields.officialUrl || '')
+  const official = canonical(officialUrl)
+  const diagnoses = new Map<string,number>()
+  const note=(reason:string)=>diagnoses.set(reason,(diagnoses.get(reason)||0)+1)
+  const unique = !!peers && !peers.error && peers.data===false
+  const found = extractObservations(results,names,officialUrl,checkedAt,unique,diagnoses)
   if (wikidata) found.push(wikidata)
-  const merged = new Map<string, typeof found[number]>()
-  const earlier = Array.isArray(previous.data.observations) ? previous.data.observations : []
-  for (const hit of [...earlier, ...found]) {
-    const key = canonical(hit?.url)
-    if (!key || !hit.fields || !Object.keys(hit.fields).length) continue
-    const old = merged.get(key)
-    merged.set(key, old ? { ...old, ...hit, official: old.official || hit.official,
-      updated: hit.updated || old.updated, fields: { ...old.fields, ...hit.fields } } : hit)
+  const previousArticles = Array.isArray(previous.data.article_evidence) ? previous.data.article_evidence.filter((item:ArticleEvidence) =>
+    item?.url && Array.isArray(item.lines) && (relatedSubject(item.title || '',names) || (!!official && canonical(item.url)===official))) as ArticleEvidence[] : []
+  // 先讀已核對的官方網址及站內參考，再按搜尋相關性挑不同主機；每次最多五篇文章。
+  const known = (Array.isArray(entry.measurements?.profile_sources) ? entry.measurements.profile_sources : [])
+    .filter((url:unknown):url is string=>typeof url==='string').slice(0,3)
+  const candidateUrls = reparse ? [] : [officialUrl,...(unique ? known : []),...results.filter(hit=>{
+    const matched=relatedSubject(hit.title,names)
+    if (!matched) return false
+    if (!articleAllowed(hit.url)) note('article_host_not_enabled')
+    return unique && matched
+  }).sort((a,b)=>Number(/身高|三圍|三围|measurements|身長|height/i.test(b.title+' '+b.desc))-Number(/身高|三圍|三围|measurements|身長|height/i.test(a.title+' '+a.desc))).map(hit=>hit.url)]
+  const visited = new Set<string>()
+  const sites = new Set<string>()
+  const urls = candidateUrls.filter(url=>{
+    const key=canonical(url)
+    if (!key || !articleAllowed(url) || visited.has(key)) return false
+    const host=new URL(url).hostname
+    if (sites.has(host)) return false
+    visited.add(key); sites.add(host); return true
+  }).slice(0,5)
+  const reads = await Promise.all(urls.map(async url=>({url,result:await readArticle(url, names,canonical(url)===official)})))
+  const articles = new Map(previousArticles.map(item=>[canonical(item.url),item]))
+  for (const {result} of reads) {
+    if (!result.ok) { note(result.reason); continue }
+    if (!result.evidence.lines.length) note('article_no_matching_facts')
+    if (result.evidence.lines.length) articles.set(canonical(result.evidence.url),result.evidence)
   }
-  const observations = [...merged.values()].sort((a,b) => Number(b.official) - Number(a.official) || String(b.checkedAt).localeCompare(String(a.checkedAt))).slice(0, 80)
+  const storedArticles = [...articles.values()].slice(-24)
+  const sourcedBirth = validDate(entry.birth_date || '') || validDate(String(wikidata?.fields.birth || '')) ||
+    validDate(String(storedArticles.flatMap(articleFacts).find(fact=>fact.key==='birth')?.value || ''))
+  const adult = adultAt(sourcedBirth,checkedAt.slice(0,10)) || entry.age_status === 'confirmed_adult'
+  for (const article of storedArticles) {
+    article.issues?.forEach(note)
+    const observation=articleObservation(article,official,checkedAt,sourcedBirth,adult,diagnoses)
+    if (Object.keys(observation.fields).length) found.push(observation)
+  }
+  const earlier = Array.isArray(previous.data.observations) ? previous.data.observations as Observation[] : []
+  const observations = mergeObservations([...earlier,...found])
+  const fields = [...new Set(found.flatMap(hit=>Object.keys(hit.fields)))].filter(key=>bodyFields.has(key))
+  const locked = Object.keys(overrides.data?.fields || {}).filter(key=>String(overrides.data?.fields[key] ?? '').trim())
+  for (const field of fields) if (locked.includes(field)) note('manual_value_preserved')
   const attempt = {
-    at: claim.data, apiCalls: responses.reduce((n,r) => n + (r.api_calls || 0), 0),
-    successful: responses.filter(r => r.ok).length, hits: results.length,
-    sources: new Set(found.map(hit => canonical(hit.url))).size,
-    fields: [...new Set(found.flatMap(hit => Object.keys(hit.fields)))],
-    checks: responses.map((r,index) => ({ query: queries[index], provider: r.provider || r.switched?.at(-1)?.provider || '',
-      status: r.ok ? 'ok' : r.switched?.at(-1)?.reason || 'unavailable', hits: r.results?.length || 0 })),
+    at:checkedAt, mode:reparse?'reparse':'search',
+    apiCalls:responses.reduce((n,r)=>n+(r.api_calls||0),0),successful:responses.filter(r=>r.ok).length,
+    rawHits:responses.reduce((n,r)=>n+(r.raw??r.results?.length??0),0), hits:results.length,
+    extraSnippets:results.reduce((n,hit)=>n+(hit.snippets?.length||0),0),
+    sources:new Set(found.map(hit=>canonical(hit.url))).size, fields,
+    filled:fields.filter(key=>!locked.includes(key) && (key!=='braLabel'||!locked.includes('cup'))),
+    articles:{ attempted:urls.length, success:reads.filter(r=>r.result.ok).length, failed:reads.filter(r=>!r.result.ok).length,
+      reused:storedArticles.filter(item=>!reads.some(x=>x.result.ok && canonical(x.result.evidence.url)===canonical(item.url))).length,
+      outcomes:reads.map(({url,result})=>({url,status:result.ok?'ok':result.reason,layers:result.ok?[...new Set(result.evidence.lines.map(line=>line.layer))]:[]})) },
+    reasons:Object.fromEntries(diagnoses),
+    checks:responses.map((r,index)=>({query:queries[index],provider:r.provider||r.switched?.at(-1)?.provider||'',
+      status:r.ok?'ok':r.switched?.at(-1)?.reason||'unavailable',hits:r.results?.length||0})),
   }
   const history = Array.isArray(previous.data.lookup_history) ? previous.data.lookup_history : []
   const saved = await client.from('wp_person_lookup_cache').update({
-    observations, lookup_history: [attempt, ...history].slice(0, 20),
-    ...(!attempt.successful ? { expires_at: new Date(Date.now() + 5 * 60_000).toISOString() } : {}),
-  }).eq('person_id', id).eq('looked_up_at', claim.data)
+    observations, article_evidence:storedArticles, lookup_history:[attempt,...history].slice(0,20),
+    ...(!reparse&&!attempt.successful?{expires_at:new Date(Date.now()+5*60_000).toISOString()}:{}),
+  }).eq('person_id',id).eq('looked_up_at',previous.data.looked_up_at)
   if (saved.error) throw new Error(saved.error.message)
-  return { ok: true, api_calls: attempt.apiCalls, observations, attempt }
+  return {ok:true,api_calls:attempt.apiCalls,observations,attempt}
 }

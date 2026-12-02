@@ -9,6 +9,8 @@ import { sourceUrl } from '../src/image-analysis/sizes'
 import { buildStylePrompt, cleanImageDescription, originalPose } from '../src/image-analysis/style-prompt'
 import { captionClothing, readVisualDescription } from '../src/image-analysis/visual-language'
 import type { Profile } from '../src/image-analysis/people-store'
+import { fictionalBrandSize, measuredInches } from '../src/image-analysis/measurement-display'
+import { compactAppearance } from '../src/image-analysis/profile-presentation'
 
 assert.equal(namesFromPhoto({ title: '模特兒林予安（28）棚拍｜攝影：陳小明' }).name, '林予安')
 assert.equal(namesFromPhoto({ article_title: '田中美久の写真集' }).name, '田中美久')
@@ -107,3 +109,21 @@ assert.deepEqual(images[0], { ...albumPhoto, title: 'Gwei Lun-mei 20220611', des
 assert.equal('person_id' in images[1], false)
 assert.deepEqual(enrichAlbumPhotos([albumPhoto], [sourcePhoto, { ...sourcePhoto, person_id: 21 }], people), [albumPhoto])
 console.log('人物資料短測通過：姓名擷取、公開資料優先序、年齡換算')
+
+assert.equal(measuredInches(86.36), 34)
+assert.equal(measuredInches(60.96), 24)
+assert.equal(measuredInches(88.9), 35)
+assert.equal(fictionalBrandSize(83, 70), '32B')
+assert.equal(fictionalBrandSize(104, 75), '')
+assert.deepEqual(compactAppearance('室內近景，穿淺色系連身衣，光線柔和。', {}, ''), ['室內寫真', '淺色服裝', '柔光攝影', '近景人像'])
+const conflicting: Profile = { ...profile, overrides: {}, observations: [
+  { url: 'https://example.invalid/old', checkedAt: '2026-12-02', updated: '2020-12-02', official: false, fields: { height: 168 } },
+  { url: 'https://example.invalid/report', checkedAt: '2026-12-02', updated: '2018-12-02', official: false,
+    fields: { height: 163, waist: 60.96, hip: 83.82, braLabel: '32C' }, facts: [{key:'height',value:163,layer:'article'}] },
+] }
+assert.equal(profileFacts(conflicting, true).height.field.value, '163 cm')
+assert.equal(profileFacts(conflicting, true).height.history.length, 2)
+assert.equal(profileFacts(conflicting, true).waist.field.value, '60.96 cm')
+assert.equal(profileFacts(conflicting, true).bust, undefined)
+assert.equal(profileFacts(conflicting, true).cup.field.value, '32C')
+assert.equal(profileFacts({ ...conflicting, overrides: {height:'165'} }, true).height.field.value, '165 cm')
