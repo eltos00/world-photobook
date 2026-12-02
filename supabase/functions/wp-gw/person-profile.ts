@@ -114,7 +114,7 @@ export async function wikidataObservation(qid: string, checkedAt: string, expect
 }
 
 /** 以維基百科精確條目連結查結構化資料，候選參考不會改寫照片的人物關聯。 */
-export async function encyclopediaObservation(name: string, locale: string, checkedAt: string, expectedNames: string[]) {
+export async function encyclopediaObservation(name: string, locale: string, checkedAt: string, expectedNames: string[]): Promise<Observation | null> {
   const wiki = ({zh:'zh',ja:'ja',ko:'ko',vi:'vi',th:'th',en:'en'} as Record<string,string>)[locale]
   if (!wiki) return null
   const url = new URL(`https://${wiki}.wikipedia.org/w/api.php`)
