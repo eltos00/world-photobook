@@ -12,6 +12,7 @@
 </template>
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+defineOptions({ name: 'History' })
 import AlbumGrid from '../components/AlbumGrid.vue'
 import { del, get } from '../api'
 import { useApp } from '../stores/app'

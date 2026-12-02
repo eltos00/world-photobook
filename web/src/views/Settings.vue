@@ -29,6 +29,18 @@
     </section>
 
     <section class="panel">
+      <h2 class="serif">照片瀏覽設定</h2>
+      <label v-for="(label, option) in photoToggles" :key="option" class="check">
+        <input v-model="photoSettings[option]" type="checkbox" />{{ label }}
+      </label>
+      <label class="field" style="max-width:220px">預設照片適應方式
+        <select v-model="photoSettings.fit" class="select">
+          <option v-for="(label, mode) in photoFits" :key="mode" :value="mode">{{ label }}</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="panel">
       <h2 class="serif">隱私</h2>
       <label class="check"><input type="checkbox" :checked="app.privateMode" @change="app.setPrivate(!app.privateMode)" />私人瀏覽模式（本裝置本次工作階段不記錄瀏覽紀錄）</label>
       <label class="check"><input v-model="s.private_mode" type="checkbox" @change="save({ private_mode: s.private_mode })" />全域停用瀏覽紀錄（所有裝置）</label>
@@ -145,6 +157,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { photoFits, photoSettings, photoToggles } from '../photo-browsing/preferences'
 import { computed, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
 import { api, get, post, put, searchEngine } from '../api'

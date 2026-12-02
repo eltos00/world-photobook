@@ -2,7 +2,7 @@
   <div class="page">
     <div v-if="err" class="empty"><div class="serif">{{ err }}</div></div>
     <template v-if="p">
-      <div class="head">
+      <div class="head gallery-chrome">
         <div class="avatar"><img v-if="p.cover_url || p.latest_cover" :src="p.cover_url || p.latest_cover" referrerpolicy="no-referrer" alt="" /><span v-else class="serif">{{ (p.name_zh || p.name_en || '?').charAt(0) }}</span></div>
         <div class="info">
           <div class="eyebrow">PROFILE</div>
@@ -40,7 +40,7 @@
           </div>
         </div>
       </div>
-      <section class="panel prof">
+      <section class="panel prof gallery-chrome">
         <div class="prof-head">
           <h2 class="serif">人物介紹</h2>
           <button class="btn small" :disabled="enriching" @click="enrich">{{ enriching ? '更新中…' : p.profile?.fetched_at ? '重新抓取資料' : '抓取介紹與寫真集資料' }}</button>
@@ -75,13 +75,13 @@
       </section>
 
       <TaggedPhotos :id="p.id" :names="[p.name_original, p.name_zh, p.name_en, ...otherAliases]" :books="personBooks" />
-      <div class="row pbtools">
+      <div class="row pbtools gallery-chrome">
         <button class="btn primary small" :disabled="building" @click="autoBuild"><Icon name="sparkle" :size="14" />{{ building ? '整理中…' : '自動建立寫真集' }}</button>
         <button class="btn small" @click="builderOpen = true">自訂寫真集</button>
         <button class="btn small" :disabled="harvesting" @click="harvest">{{ harvesting ? '蒐集中…' : '蒐集公開照片' }}</button>
         <button class="btn small" :disabled="themeBusy" @click="themeSearch">{{ themeBusy ? '搜尋中…' : '搜尋泳裝／寫真主題照片' }}</button>
       </div>
-      <div class="tabs">
+      <div class="tabs gallery-chrome">
         <button v-for="t in tabs" :key="t.k" :class="{ on: tab === t.k }" @click="setTab(t.k)">{{ t.n }} <small>{{ t.c }}</small></button>
       </div>
       <template v-if="tab === 'official'">
@@ -124,18 +124,19 @@
         <div v-if="!p.photobooks.length" class="empty">尚無虛擬寫真集。</div>
       </div>
       <template v-else>
-        <div class="chips wrap themes">
+        <div class="chips wrap themes gallery-chrome">
           <button class="chip" :class="{ on: !theme }" @click="theme = ''; setTab(tab)">全部</button>
           <button v-for="t in themeChips" :key="t.k" class="chip" :class="{ on: theme === t.k }" @click="theme = t.k; setTab(tab)">{{ app.catName(t.k) }} {{ t.n }}</button>
         </div>
         <div class="pgrid">
-          <a v-for="ph in photos" :key="ph.id" :href="ph.page_url || ph.image_url" target="_blank" rel="noopener noreferrer" class="pcell" :title="`${ph.photographer || ''} · ${ph.license_name}`">
-            <img :src="(ph.thumb_url || ph.image_url).replace(/\/\d+px-/, '/400px-')" loading="lazy" referrerpolicy="no-referrer" alt="" />
-          </a>
+          <button v-for="(ph, i) in photos" :key="ph.id" type="button" class="pcell" @click="openPhoto(i)" :aria-label="`開啟第 ${i + 1} 張照片`">
+            <img :src="(ph.thumb_url || ph.image_url).replace(/\/\d+px-/, '/400px-')" loading="lazy" referrerpolicy="no-referrer" :alt="ph.title || ''" />
+          </button>
         </div>
         <div v-if="!photos.length" class="empty">尚無已確認身分且具展示授權的照片。按「蒐集公開照片」從 Wikimedia Commons 取得此人物的公開授權作品（依公開署名資料，不使用臉部辨識）。</div>
         <div class="muted small" style="margin-top:10px">共 {{ photoTotal }} 張；照片分析與畫質篩選在雲端背景進行。</div>
       </template>
+      <ImmersiveViewer v-if="viewing" :photos="viewing.photos" :start="viewing.index" @close="viewing = null" />
     </template>
     <PhotobookBuilder :open="builderOpen" :person="p" @close="builderOpen = false" @built="onBuilt" />
     <Modal :open="editOpen" title="編輯人物資料" @close="editOpen = false">
@@ -165,6 +166,9 @@ import PhotobookBuilder from '../components/PhotobookBuilder.vue'
 import PhotobookCard from '../components/PhotobookCard.vue'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
+defineOptions({ name: 'Person' })
 const props = defineProps<{ id: string }>()
 const app = useApp()
 const router = useRouter()
@@ -176,6 +180,13 @@ const picked = ref<number[]>([])
 const ed = reactive<any>({})
 const tab = ref('official')
 const photos = ref<any[]>([]); const photoTotal = ref(0)
+const viewing = ref<{ index: number; photos: any[] } | null>(null)
+function openPhoto(index: number) {
+  requestPhotoFullscreen()
+  // 這個清單只含已確認且有展示授權的照片。
+  viewing.value = { index, photos: photos.value.map(photo => ({ ...photo, display: true,
+    author: photo.author || photo.photographer, license: photo.license || photo.license_name })) }
+}
 const builderOpen = ref(false); const building = ref(false); const harvesting = ref(false)
 const tabs = computed(() => [
   { k: 'official', n: '官方寫真集', c: p.value?.album_total ?? '' }, { k: 'virtual', n: '系統虛擬寫真集', c: p.value?.photobook_count ?? '' },
@@ -304,7 +315,7 @@ h1 { margin: 4px 0; font-size: clamp(26px, 3.4vw, 42px); font-weight: 500; }
 .tabs small { margin-left: 4px; }
 .books { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 20px 16px; }
 .pgrid { columns: 5 180px; column-gap: 10px; }
-.pcell { display: block; margin-bottom: 10px; border-radius: 8px; overflow: hidden; break-inside: avoid; }
+.pcell { display: block; width: 100%; padding: 0; border: 0; background: #000; cursor: pointer; margin-bottom: 10px; border-radius: 8px; overflow: hidden; break-inside: avoid; }
 .pcell img { width: 100%; display: block; }
 @media (max-width: 700px) { .head { grid-template-columns: 1fr; } .avatar { width: 130px; height: 170px; } }
 </style>

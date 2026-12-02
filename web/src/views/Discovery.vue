@@ -1,8 +1,8 @@
 <template>
   <main class="page">
     <h1 class="page-title">{{ diagnostics ? '搜尋診斷' : '全球智慧搜尋' }}</h1>
-    <div class="row opts"><RouterLink to="/discovery" class="chip">搜尋控制</RouterLink><RouterLink to="/search-diagnostics" class="chip">搜尋診斷</RouterLink><RouterLink to="/search-gallery" class="chip">歷史圖庫</RouterLink></div>
-    <section v-if="!diagnostics" class="panel control">
+    <div class="row opts gallery-chrome"><RouterLink to="/discovery" class="chip">搜尋控制</RouterLink><RouterLink to="/search-diagnostics" class="chip">搜尋診斷</RouterLink><RouterLink to="/search-gallery" class="chip">歷史圖庫</RouterLink></div>
+    <section v-if="!diagnostics" class="panel control gallery-chrome">
       <form class="control" @submit.prevent="startRound" @change="savePreferences">
         <label>搜尋方向或公開人物 <input v-model.trim="searchState.settings.q" class="input" placeholder="例如：時尚雜誌的自然光人像" maxlength="120" /></label>
         <div class="row opts">
@@ -57,7 +57,7 @@
       </details>
     </section>
     <section v-if="!diagnostics" class="panel control">
-      <div class="row opts">
+      <div class="row opts gallery-chrome">
         <button class="chip" :aria-pressed="!history" @click="history=false">本輪結果</button>
         <button class="chip" :aria-pressed="history" @click="history=true">歷史搜尋圖庫</button>
         <select :value="currentSort" class="select" aria-label="結果排序" @change="changeSort">
@@ -66,7 +66,7 @@
         <input :value="currentFilter" class="input" placeholder="篩選標題、來源或主題" aria-label="篩選結果" @change="changeFilter" />
         <label v-if="history">狀態 <select v-model="historyFilter" class="select" aria-label="歷史瀏覽狀態"><option value="">全部</option><option value="favorites">收藏</option><option value="seen">已瀏覽</option><option value="unseen">尚未瀏覽</option></select></label>
       </div>
-      <div v-if="runs.length" class="row opts">
+      <div v-if="runs.length" class="row opts gallery-chrome">
         <label>搜尋紀錄 <select :value="searchState.current" class="select" :disabled="searchState.running" @change="select($event)">
           <option v-for="r in runs" :key="r.id" :value="r.id">{{ new Date(r.at).toLocaleString('zh-TW') }} · {{ r.settings.q || modes[r.settings.mode] }} · {{ r.keys.length }} 張</option>
         </select></label>
@@ -81,7 +81,7 @@
           </button>
           <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold">{{ item.title || item.host }}</a>
           <span class="muted small">{{ broken.has(item.key) ? '來源縮圖無法載入' : sourceNames[item.source] }} · {{ item.license || '來源頁授權待核對' }}<template v-if="item.author"> · {{ item.author }}</template></span>
-          <div class="row opts"><button v-if="canKeepPhoto(item)" class="chip" @click="changePhoto(item,'favorite')">{{ item.favorite ? '取消收藏' : '收藏' }}</button>
+          <div class="row opts gallery-chrome"><button v-if="canKeepPhoto(item)" class="chip" @click="changePhoto(item,'favorite')">{{ item.favorite ? '取消收藏' : '收藏' }}</button>
             <button class="chip" @click="changePhoto(item,'dislike')">不感興趣</button>
             <button class="chip" @click="similar(item)">相近主題</button>
             <button v-if="history && !searchState.running && !item.favorite" class="chip" @click="removeItem(item.key)">刪除</button></div>
@@ -89,7 +89,7 @@
       </div>
       <button v-if="limit<shown.length" class="btn" @click="limit+=60">顯示更多</button>
     </section>
-    <section v-if="round" class="panel control" id="search-diagnostics">
+    <section v-if="round" class="panel control" id="search-diagnostics" :class="{ 'gallery-chrome': !diagnostics }">
       <h2 class="serif">搜尋診斷</h2>
       <p>任務 {{ round.records.length }} · 原始 {{ totals.raw }} · 有效 {{ totals.accepted }} · 重複 {{ totals.duplicate }} · 低相關 {{ low }} · 請求 {{ totals.calls }}</p>
       <p v-if="broken.size">縮圖載入失敗 {{ broken.size }} 張</p>
@@ -106,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
@@ -120,7 +121,7 @@ const runs=computed(()=>Object.values(searchState.rounds).sort((a,b)=>b.at-a.at)
 const route=useRoute()
 const diagnostics=computed(()=>route.query.view==='diagnostics')
 const history=ref(false)
-watch(()=>route.query.view,view=>{history.value=view==='history'},{immediate:true})
+watch(()=>route.query.view,view=>{if(route.name==='discovery') history.value=view==='history'},{immediate:true})
 const historySort=ref<Sort>('new'), historyQuery=ref(''), historyFilter=ref(''), host=ref(''), limit=ref(60)
 const direction=ref('')
 function applyDirection() {
@@ -155,7 +156,7 @@ const perSource=computed(()=>{
   }
   return out
 })
-function open(i:number) { changePhoto(visible.value[i],'view'); viewer.value={photos:visible.value,start:i} }
+function open(i:number) { requestPhotoFullscreen(); changePhoto(visible.value[i],'view'); viewer.value={photos:visible.value,start:i} }
 function viewNext(i:number) {
   const photo=viewer.value?.photos[i]
   if (photo) changePhoto(photo,'view')

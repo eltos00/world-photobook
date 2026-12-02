@@ -2,7 +2,7 @@
   <div ref="root" class="reader" :class="[layout, { hideui: hideUi }]" tabindex="0" @keydown="onKey">
     <div v-if="!book" class="center muted">{{ err || '載入寫真集中…' }}</div>
     <template v-else>
-      <header v-if="layout === 'masonry' || layout === 'double'" class="ui top">
+      <header v-if="layout === 'masonry' || layout === 'double'" class="ui top" :inert="hideUi">
         <button class="icon-btn" aria-label="返回" @click="back"><Icon name="chevronLeft" /></button>
         <div class="ttl">
           <div class="serif name">{{ book.title }}</div>
@@ -19,28 +19,29 @@
         <button class="icon-btn" title="章節與設定" @click="panel = !panel"><Icon name="menu" /></button>
       </header>
 
-      <div v-if="book.new_count && showNew" class="ui newbar">
+      <div v-if="book.new_count && showNew && (layout === 'masonry' || layout === 'double')" class="ui newbar" :inert="hideUi">
         有 {{ book.new_count }} 張新加入的照片 <button class="btn small primary" @click="jumpNew">前往</button><button class="btn small ghost" @click="showNew = false">略過</button>
       </div>
 
       <!-- 瀑布流 -->
-      <div v-if="layout === 'masonry'" class="masonry">
+      <div v-if="layout === 'masonry' || masonryPreview" v-show="layout === 'masonry'" class="masonry" @scroll="hideMasonry" @click.self="hideUi = false">
         <template v-for="ch in chapters" :key="ch.name">
           <h3 class="serif chap">{{ ch.name }}</h3>
           <div class="mgrid">
-            <button v-for="i in ch.idx" :key="items[i].photo_id" class="mcell" :class="{ seen: items[i].viewed }" @click="idx = i; setLayout('single')">
+            <button v-for="i in ch.idx" :key="items[i].photo_id" class="mcell" :class="{ seen: items[i].viewed }" @click="openMasonryPhoto(i)">
               <img :src="thumb(items[i], 500)" loading="lazy" referrerpolicy="no-referrer" alt="" />
             </button>
           </div>
         </template>
       </div>
+      <button v-if="layout === 'masonry' && hideUi" class="masonry-wake" aria-label="顯示照片集操作介面" @click="hideUi = false">━</button>
 
-      <!-- 單頁／翻頁／幻燈片：全螢幕沉浸式檢視（介面 3 秒內淡出、慣性縮放與翻頁） -->
-      <ImmersiveViewer v-else-if="layout !== 'double'" :photos="viewPhotos" :start="idx" :title="book.title"
+      <!-- 單頁、翻頁及幻燈片使用共用照片檢視器。 -->
+      <ImmersiveViewer v-if="layout !== 'double' && layout !== 'masonry'" :photos="viewPhotos" :start="idx" :title="book.title"
         :subtitle="`系統自動整理・非官方出版品 · ${idx + 1} / ${items.length}`" :autoplay="layout === 'slideshow'" menu
-        @index="idx = $event" @close="back" @menu="panel = true" />
+        :route-managed="!masonryPreview" @index="idx = $event" @close="closePhoto" @menu="panel = true" @controls="visible => { if (!visible) panel = false }" />
       <!-- 雙頁 -->
-      <div v-else class="stage" @pointerdown="pDown" @pointerup="pUp" @dblclick="zoom = zoom > 1 ? 1 : 2" @click.self="hideUi = !hideUi">
+      <div v-else-if="layout === 'double'" class="stage" @pointerdown="pDown" @pointerup="pUp" @dblclick="zoom = zoom > 1 ? 1 : 2" @click.self="hideUi = !hideUi">
         <div v-if="layout === 'double'" class="spread">
           <figure v-for="i in spreadIdx" :key="items[i].photo_id" class="page">
             <img :src="full(items[i])" referrerpolicy="no-referrer" alt="" @error="onErr(items[i])" />
@@ -106,6 +107,8 @@ import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import FavButton from '../components/FavButton.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
+import { photoSettings } from '../photo-browsing/preferences'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
 
@@ -176,6 +179,23 @@ function go(d: number) {
   idx.value = n
 }
 function setLayout(l: L) { layout.value = l; localStorage.setItem('wp-book-layout', l); playing.value = l === 'slideshow' }
+const masonryPreview = ref(false)
+function openMasonryPhoto(index: number) {
+  requestPhotoFullscreen()
+  idx.value = index
+  panel.value = false
+  masonryPreview.value = true
+  layout.value = 'single'
+}
+function hideMasonry() {
+  if (layout.value === 'masonry' && photoSettings.gallery && matchMedia('(max-width: 760px)').matches) hideUi.value = true
+}
+function closePhoto() {
+  if (!masonryPreview.value) { back(); return }
+  layout.value = 'masonry'
+  masonryPreview.value = false
+  panel.value = false
+}
 function jumpNew() {
   const since = book.value.progress?.last_opened_at || book.value.created_at
   const i = items.value.findIndex((x) => x.added_at > since)
@@ -222,8 +242,10 @@ onBeforeUnmount(() => { clearInterval(playT); clearTimeout(saveT) })
 <style scoped>
 .reader { position: fixed; inset: 0; z-index: 60; background: #060607; color: #efe6d2; outline: none; display: flex; flex-direction: column; overflow: hidden; }
 .center { margin: auto; }
-.ui { transition: opacity .3s; z-index: 3; }
-.hideui .ui { opacity: 0; pointer-events: none; }
+.ui { transition: opacity 180ms ease, translate 180ms ease, visibility 0s; z-index: 3; }
+.hideui .ui { opacity: 0; pointer-events: none; visibility: hidden; transition-delay: 0s, 0s, 180ms; }
+.hideui .top { translate: 0 -100%; }
+.hideui .bottom { translate: 0 100%; }
 .top { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; background: linear-gradient(180deg, rgba(0,0,0,.8), transparent); position: absolute; top: 0; left: 0; right: 0; }
 .ttl { min-width: 0; }
 .name { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -255,6 +277,8 @@ onBeforeUnmount(() => { clearInterval(playT); clearTimeout(saveT) })
 .count { font-size: 15px; white-space: nowrap; }
 .range { flex: 1; accent-color: var(--gold); }
 .masonry { flex: 1; overflow-y: auto; padding: calc(80px + env(safe-area-inset-top)) clamp(12px, 3vw, 40px) 40px; }
+.hideui .masonry { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.masonry-wake { position: absolute; right: 8px; bottom: env(safe-area-inset-bottom); width: 44px; min-height: 32px; border: 0; background: transparent; color: var(--gold); z-index: 4; }
 .chap { color: var(--gold); font-weight: 500; margin: 24px 0 12px; }
 .mgrid { columns: 4 220px; column-gap: 10px; }
 .mcell { display: block; width: 100%; margin: 0 0 10px; padding: 0; border: 0; background: none; cursor: pointer; break-inside: avoid; border-radius: 8px; overflow: hidden; }

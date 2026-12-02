@@ -19,6 +19,7 @@ import { useRoute, useRouter } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { get, post } from '../api'
 import { useApp } from '../stores/app'
+import { releasePhotoFullscreen } from '../photo-browsing/fullscreen'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -57,16 +58,17 @@ const imgStyle = computed(() => ({ transform: `translate(${z.x}px, ${z.y}px) sca
 async function load() {
   try {
     const r = await get(`/albums/${props.id}/photos`)
-    if (!r.display_allowed) { state.value = 'denied'; message.value = r.message; origUrl.value = r.url; return }
+    if (!r.display_allowed) { releasePhotoFullscreen(); state.value = 'denied'; message.value = r.message; origUrl.value = r.url; return }
     photos.value = r.photos
     const a = await get(`/albums/${props.id}`)
     origUrl.value = a.url
     albumTitle.value = a.title_zh || a.title || ''
     if (idx.value >= photos.value.length) idx.value = 0
     state.value = 'ok'
+    if (!photos.value.length) releasePhotoFullscreen()
     saveHistory(idx.value, true)
     nextTick(scrollStrip)
-  } catch (e: any) { state.value = 'denied'; message.value = e.message }
+  } catch (e: any) { releasePhotoFullscreen(); state.value = 'denied'; message.value = e.message }
 }
 
 let saveT = 0
@@ -108,7 +110,8 @@ async function close() {
   }
   await historyWrite
   if (route.path !== `${albumPath}/view`) return
-  if (router.options.history.state.back === albumPath) router.back()
+  const { back, wpAlbumViewerReturn } = router.options.history.state
+  if (back === albumPath || (wpAlbumViewerReturn && typeof back === 'string')) router.back()
   else await router.replace(albumPath)
 }
 function setFit(m: typeof fit.value) { fit.value = m; localStorage.setItem('wp-fit', m); resetZoom() }
@@ -181,7 +184,7 @@ watch([playing, speed], () => {
 // Android 返回鍵：先退出全螢幕
 function onPop() { if (document.fullscreenElement) document.exitFullscreen() }
 onMounted(() => { load(); root.value?.focus(); window.addEventListener('popstate', onPop) })
-onBeforeUnmount(() => { clearInterval(playT); clearTimeout(saveT); window.removeEventListener('popstate', onPop) })
+onBeforeUnmount(() => { if (state.value !== 'ok') releasePhotoFullscreen(); clearInterval(playT); clearTimeout(saveT); window.removeEventListener('popstate', onPop) })
 </script>
 
 <style scoped>

@@ -1,8 +1,9 @@
 <template>
-  <button v-if="!open" class="pp-tab ui" aria-expanded="false" @pointerdown.stop @click.stop="toggle(true)">
+  <button v-if="visible && !open" class="pp-tab ui" aria-expanded="false" @pointerdown.stop @click.stop="toggle(true)">
     人物資訊
   </button>
-  <aside v-else class="pp" :class="{ expanded, resized: !expanded && panelHeight !== null }"
+  <Transition name="person-panel">
+  <aside v-if="visible && open" class="pp" :class="{ expanded, resized: !expanded && panelHeight !== null }" :inert="!open || !visible"
     :style="panelHeight === null ? undefined : { '--pp-height': panelHeight + 'dvh' }" aria-label="人物資訊" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop @touchmove.stop>
     <div class="pp-resize" role="slider" aria-label="調整人物面板高度" aria-orientation="vertical" tabindex="0"
       :aria-valuemin="resizeLimits.low" :aria-valuemax="resizeLimits.high" :aria-valuenow="resizeValue"
@@ -138,6 +139,7 @@
       </div>
     </Modal>
   </aside>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -167,8 +169,7 @@ import Modal from './Modal.vue'
 import { get } from '../api'
 import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 
-const props = defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[] }>()
-const emit = defineEmits<{ reveal: [] }>()
+const props = withDefaults(defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[]; visible?: boolean; initiallyOpen?: boolean }>(), { visible: true })
 const groups = [
   [{ key: 'age', label: '年齡' }, { key: 'height', label: '身高' }],
   [{ key: 'bust', label: '胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '日規罩杯' }],
@@ -177,7 +178,7 @@ const groups = [
 const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'quality', label: '照片畫質' }]
 const sourceRows = [{ key: 'name', label: '人物姓名' }, ...groups.flat(), ...visualRows]
 
-const open = ref((() => { try { return localStorage.getItem('wp-persona-open') === '1' } catch { return false } })())
+const open = ref(props.visible && !!props.initiallyOpen)
 const photoSession = ref(0)
 const tab = ref<'person' | 'fiction'>('person')
 const expanded = ref(false)
@@ -370,8 +371,7 @@ const imageSource = computed(() => sourceUrl(props.photo?.image_url || props.src
 const batchPhotos = computed(() => (props.albumPhotos || [props.photo]).filter((photo) => !pageInfo(photo).minor))
 function toggle(next: boolean) {
   open.value = next
-  if (!next) { expanded.value = false; emit('reveal') }
-  try { localStorage.setItem('wp-persona-open', next ? '1' : '0') } catch { /* 略過 */ }
+  if (!next) { expanded.value = false; editing.value = false; relatedOpen.value = false }
 }
 const show = (key: string) => F(key).src === 'none' ? '—' : F(key).value
 const missingFacts = computed(() => publicFactKeys.some((key) => F(key).src === 'none'))
@@ -607,7 +607,8 @@ async function runCaption() {
   finally { clearInterval(tick); if (capCtl === ctl) { capBusy.value = false; capCtl = null } }
 }
 
-watch(() => props.photo, () => { photoSession.value++; editing.value = false; relatedOpen.value = false; shownQueries.value = [] }, { flush: 'sync' })
+watch(() => props.photo, () => { photoSession.value++; toggle(false); shownQueries.value = [] }, { flush: 'sync' })
+watch(() => props.visible, (visible) => { if (!visible) toggle(false) }, { flush: 'sync' })
 watch(() => [props.photo, props.src, open.value] as const, () => startAnalysis(), { immediate: true })
 watch(() => [props.photo, props.src, open.value, capState.model, capState.auto] as const, () => {
   stopCaption(); clearTimeout(capTimer)
@@ -731,6 +732,10 @@ watch(() => [props.photo, open.value, tagRevision.value, ocrName.value] as const
 
 <style scoped>
 .pp-tab { position: absolute; left: 12px; bottom: 96px; z-index: 6; padding: 6px 12px; border-radius: 999px; background: #100e0be8; border: 1px solid #b19147; color: #e9c46a; }
+.person-panel-enter-active, .person-panel-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
+.person-panel-enter-from, .person-panel-leave-to { transform: translateY(100%); opacity: 0; pointer-events: none; }
+.person-panel-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .person-panel-enter-active, .person-panel-leave-active { transition: none; } }
 .pp { --pp-max: calc(100dvh - 16px); position: absolute; z-index: 7; inset: auto 0 0; max-height: 35vh; max-height: 35dvh; display: flex; flex-direction: column; background: rgba(12, 11, 9, .96); border-top: 1px solid #8f753c; border-radius: 16px 16px 0 0; color: #eee; touch-action: pan-y; font-size: 13px; }
 .pp-resize { display: grid; place-items: center; min-height: 22px; flex: none; cursor: ns-resize; touch-action: none; }
 .pp-resize span { width: 44px; height: 3px; border-radius: 4px; background: #b19147; }

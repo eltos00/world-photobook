@@ -7,17 +7,17 @@
       <p class="muted">選擇主題和語言後，按下開始搜尋。進度和可保存的照片會出現在搜尋控制中心。</p>
       <div class="row"><router-link to="/discovery" class="btn primary"><Icon name="globe" :size="16" />開始全球探索</router-link></div>
     </div>
-    <router-link v-if="queued" to="/check" class="jobbar panel">
+    <router-link v-if="queued" to="/check" class="jobbar panel gallery-chrome">
       <span class="dot paused" />
       <span><b>{{ queued }} 張照片待確認</b><span class="muted"> · 查看來源、內容條件及背景處理狀態</span></span>
       <span class="spacer" /><span class="gold small">前往審核 ›</span>
     </router-link>
-    <router-link v-if="data && !empty" to="/discovery" class="explore-cta"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 可續搜及瀏覽歷史結果</span></router-link>
+    <router-link v-if="data && !empty" to="/discovery" class="explore-cta gallery-chrome"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 可續搜及瀏覽歷史結果</span></router-link>
     <section v-if="data?.photobooks?.length" class="shelf">
       <div class="head"><div><div class="eyebrow">VIRTUAL PHOTOBOOKS</div><h2 class="serif">系統虛擬寫真集</h2></div><router-link to="/photobooks" class="more gold">查看全部 ›</router-link></div>
       <div class="track"><PhotobookCard v-for="b in data.photobooks" :key="b.id" :b="b" /></div>
     </section>
-    <div class="cats chips">
+    <div class="cats chips gallery-chrome">
       <router-link v-for="c in mainCats" :key="c.key" :to="`/browse?category=${c.key}`" class="chip">{{ c.zh }}</router-link>
       <router-link to="/browse" class="chip">全部類型</router-link>
     </div>
