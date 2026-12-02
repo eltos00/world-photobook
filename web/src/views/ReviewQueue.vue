@@ -1,7 +1,7 @@
 <template>
   <div class="page rq">
     <h1 class="serif">待審核照片</h1>
-    <p class="muted small">系統不自行判定：不確定的照片都放在這裡，依原因分類。你判定時可勾選「以後同類自動套用」，之後同一活動、同一關鍵字或同類項目就會自動處理。</p>
+    <p class="muted small">這裡集中處理來源、授權或內容仍有疑義的照片。已通過展示條件的例行分類會自動完成。</p>
 
     <div class="tabs">
       <button v-for="r in REASONS" :key="r.key" class="tab" :class="{ on: reason === r.key }" @click="setReason(r.key)">

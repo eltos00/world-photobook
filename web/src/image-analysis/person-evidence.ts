@@ -48,6 +48,7 @@ export function namesFromPhoto(photo: PhotoEvidence) {
     ['相簿名稱', photo.album_title, 2], ['來源摘要', photo.desc || photo.description || photo.search_excerpt, 1],
     ['文章正文', photo.article_excerpt, 1], ['原始檔名', photo.file_name || photo.filename, 1],
   ] as const
+  if (photo.album_identity_status!=='mixed') add(text(photo.album_person_name), '相簿人物資料', 2)
   const structured = Array.isArray(photo.subject_names) ? photo.subject_names.map(text).filter(Boolean) : []
   for (const name of structured) add(name, 'JSON-LD 主角', 4)
   for (const [method, input, score] of sources) {

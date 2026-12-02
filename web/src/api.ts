@@ -196,19 +196,23 @@ on('PUT', '/dictionary', async (_m, _q, b) => {
 on('GET', '/albums/:id', async (m) => { const r = await rpc('wp_album_detail', { aid: Number(m[1]) }); if (!r) throw new ApiError(404, '找不到此寫真集'); return r })
 on('GET', '/albums/:id/related', async (m) => ({ items: await rpc('wp_related', { aid: Number(m[1]) }) }))
 on('GET', '/albums/:id/photos', async (m) => {
-  const a: any = unwrap(await sb.from('wp_albums').select('id,url,display_allowed,license,license_url,photo_count').eq('id', Number(m[1])).single())
+  const a: any = unwrap(await sb.from('wp_albums').select('id,url,display_allowed,license,license_url,photo_count,title,title_original,title_zh,person_id,person_name').eq('id', Number(m[1])).single())
   if (!a.display_allowed) return { display_allowed: false, photos: [], url: a.url, message: '此相簿沒有站內展示授權，請前往原始網站瀏覽。' }
   let photos = unwrap(await sb.from('wp_album_photos').select('*').eq('album_id', a.id).order('idx')) as any[]
   if (!photos.length || (photos.length < Math.min(a.photo_count || 0, 300) && photos.length < 50)) photos = (await engine('album_photos', { album_id: a.id })).photos
   if (photos.length) {
     try {
-      const rowSet = await sb.from('wp_photos').select('image_url,title,description,person_id,person_confirmed,identity_basis').eq('album_id', a.id)
-      if (rowSet.error) throw rowSet.error
+      const [rowSet, scope] = await Promise.all([
+        sb.from('wp_photos').select('canonical_key,image_url,title,description,person_id,person_confirmed,identity_basis').eq('album_id', a.id),
+        sb.from('wp_person_source_associations').select('person_id').eq('scope_key','album:'+a.id).maybeSingle(),
+      ])
+      if (rowSet.error) diagnostic('公開資料', '相簿照片索引暫不可用')
       const index = rowSet.data || []
-      const ids = [...new Set(index.flatMap(row => row.person_confirmed && row.person_id && /category/i.test(row.identity_basis || '') ? [row.person_id] : []))]
-      const people = ids.length ? await sb.from('wp_people').select('id,name_zh,name_original,name_en,aliases').in('id', ids) : null
+      const trustedPersonId = scope.data?.person_id || null
+      const ids = [...new Set([a.person_id,trustedPersonId,...index.map(row=>row.person_id)].filter((id):id is number=>typeof id==='number' && id>0))]
+      const people = ids.length ? await sb.from('wp_people').select('id,name_zh,name_original,name_en,aliases,merged_into').in('id', ids) : null
       if (people?.error) diagnostic('公開資料', '相簿人物別名暫不可用', { http: people.status || undefined })
-      photos = enrichAlbumPhotos(photos, index, people?.data || [])
+      photos = enrichAlbumPhotos(photos, index, people?.data || [], {...a,trustedPersonId})
     } catch {
       diagnostic('公開資料', '相簿照片索引暫不可用')
     }

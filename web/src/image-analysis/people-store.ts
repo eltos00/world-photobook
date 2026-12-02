@@ -83,11 +83,14 @@ export async function tagPhotos(photos: any[], personId: number | null,
 export async function taggedPerson(photo: any) {
   const key = taggedKey(photo)
   if (!key) return undefined
-  const row = data(await sb.from('wp_photo_person_tags').select('person_id').eq('photo_key', key).maybeSingle())
+  const imageOnly = taggedKey({image_url:photo?.image_url,thumb_url:photo?.thumb_url})
+  const keys = [...new Set([key,imageOnly].filter(Boolean))]
+  const rows = data(await sb.from('wp_photo_person_tags').select('photo_key,person_id').in('photo_key',keys)) || []
+  const row = rows.find(value=>value.photo_key===key) || rows[0]
   if (row) return row.person_id as number | null
   if (photo.person_confirmed && Number(photo.person_id) > 0) return Number(photo.person_id)
   const scope = albumScope(photo)
-  if (!scope) return undefined
+  if (!scope || photo.album_identity_status==='mixed') return undefined
   const learned = await sb.from('wp_person_source_associations').select('person_id').eq('scope_key', scope).maybeSingle()
   if (missingPersonaMigration(learned.error)) return undefined
   return data(learned)?.person_id as number | undefined

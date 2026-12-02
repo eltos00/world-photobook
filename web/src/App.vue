@@ -131,7 +131,7 @@ const keyFor = (r: RouteLocationNormalizedLoaded) => {
 // 每個分頁記住最後停留的網址（含搜尋字），切到別頁再按回來時回到原本的搜尋結果
 const lastPath = reactive<Record<string, string>>(JSON.parse(sessionStorage.getItem('wp-last-path') || '{}'))
 watch(() => route.fullPath, (p) => {
-  const t = tabs.find((x) => (x.to === '/' ? route.path === '/' : route.path.startsWith(x.to)))
+  const t = tabs.find((x) => (x.to === '/' ? route.path === '/' : (route.path === x.to || route.path.startsWith(x.to + '/'))))
   if (t && t.to !== '/') { lastPath[t.to] = p; sessionStorage.setItem('wp-last-path', JSON.stringify(lastPath)) }
 }, { immediate: true })
 

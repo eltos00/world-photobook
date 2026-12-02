@@ -7,11 +7,6 @@
       <p class="muted">選擇主題和語言後，按下開始搜尋。進度和可保存的照片會出現在搜尋控制中心。</p>
       <div class="row"><router-link to="/discovery" class="btn primary"><Icon name="globe" :size="16" />開始全球探索</router-link></div>
     </div>
-    <router-link v-if="queued" to="/check" class="jobbar panel gallery-chrome">
-      <span class="dot paused" />
-      <span><b>{{ queued }} 張照片待確認</b><span class="muted"> · 查看來源、內容條件及背景處理狀態</span></span>
-      <span class="spacer" /><span class="gold small">前往審核 ›</span>
-    </router-link>
     <router-link v-if="data && !empty" to="/discovery" class="explore-cta gallery-chrome"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 可續搜及瀏覽歷史結果</span></router-link>
     <section v-if="data?.photobooks?.length" class="shelf">
       <div class="head"><div><div class="eyebrow">VIRTUAL PHOTOBOOKS</div><h2 class="serif">系統虛擬寫真集</h2></div><router-link to="/photobooks" class="more gold">查看全部 ›</router-link></div>
@@ -53,11 +48,7 @@ async function load() {
   loading.value = true
   try { data.value = await get('/home'); lastLoad = Date.now() } finally { loading.value = false }
 }
-const queued=ref(0)
-onMounted(()=>{
-  void load()
-  get('/check/count').then((r:any)=>{queued.value=r.count||0}).catch(()=>undefined)
-})
+onMounted(()=>void load())
 onActivated(() => { if (Date.now() - lastLoad > 60000) load() })
 </script>
 <style scoped>
@@ -65,8 +56,6 @@ onActivated(() => { if (Date.now() - lastLoad > 60000) load() })
 .welcome h1 { margin: 0; font-weight: 500; }
 .welcome p { margin: 0; max-width: 680px; }
 .cats { margin-top: 22px; }
-.jobbar { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 16px; font-size: 14px; flex-wrap: wrap; }
-.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
 .explore-cta { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 12px 16px; border: 1px dashed var(--line-strong); border-radius: 14px; color: var(--gold); flex-wrap: wrap; }
 .shelf { margin: 30px 0 8px; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 14px; }

@@ -46,3 +46,21 @@ export async function clearSmolModelCache() {
     if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
   }
 }
+
+export async function smolCachedModel() {
+  try {
+    const root = await navigator.storage?.getDirectory()
+    if (root) {
+      try {
+        const folder = await root.getDirectoryHandle(smolCacheDirectory)
+        let size = 0
+        for await (const file of (folder as FileSystemDirectoryHandle & { values():AsyncIterable<FileSystemHandle> }).values())
+          if (file.kind==='file') size+=(await (file as FileSystemFileHandle).getFile()).size
+        if (size>=260_000_000) return true
+      } catch { /* 另查 Transformers 快取 */ }
+    }
+    const requests = await (await caches.open('transformers-cache')).keys()
+    const weights=requests.filter(request=>/SmolVLM2-500M-Video-Instruct.*\.onnx(?:\?|$)/i.test(request.url))
+    return ['embed_tokens','vision_encoder','decoder_model'].every(model=>weights.some(request=>request.url.includes(model)))
+  } catch { return false }
+}

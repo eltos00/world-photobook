@@ -1,0 +1,123 @@
+import { imageKey, safeUrl } from '../global-search/results'
+import { subjectPatterns, type Intent, type Provider } from './intent'
+
+export type Access = 'licensed' | 'thumbnail' | 'source'
+export type Result = {
+  key:string; kind:'image'|'source'; url:string; thumb_url:string; image_url:string; page_url:string; author:string; provider:Provider;
+  title:string; description:string; host:string; width:number; height:number; access:Access; display:boolean; analysis_allowed:boolean; license:string;
+  topics:string[]; country:string; locale:string; album_title:string; site_name:string; alt_text:string; article_title:string;
+  at:number; date:string; caption?:string; favorite?:boolean; albumId?:number; summary?:boolean;
+}
+export type Preferences = {
+  enabled:boolean; scores:Record<string,number>; favorites:Record<string,boolean>; blocked:string[]; excluded:Record<string,boolean>;
+}
+export type Sort = 'rank' | 'relevant' | 'quality' | 'new'
+export const emptyPreferences = ():Preferences => ({enabled:true,scores:{},favorites:{},blocked:[],excluded:{}})
+
+const text = (v:unknown,n=400) => typeof v==='string' ? v.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,n) : ''
+const normalize = (value:string) => value.normalize('NFKC').toLocaleLowerCase()
+const hostOf = (url:string) => new URL(url).hostname.toLowerCase().replace(/^www\./,'')
+const verifiedLicense = /^(?:CC0(?:\s|$)|CC[- ]BY(?:[- ]SA)?(?:\s+\d(?:\.\d)?(?:\s|$)|$)|Public domain$)/i
+const official = /(?:^|\.)(?:vogue\.[a-z.]+|elle\.[a-z.]+|gq\.[a-z.]+|commons\.wikimedia\.org|[^.]+\.jype\.com|chanel\.com|dior\.com|gucci\.com)$/iu
+const professional = /寫真|写真|攝影|摄影|形象照|肖像|封面|封底|專題|雜誌|人像|photoshoot|photography|portrait|editorial|cover|lookbook|studio|화보/iu
+const complete = /全套|完整|寫真集|写真集|圖輯|写真ギャラリー|photo(?:book| gallery| series)|portfolio|collection|lookbook/iu
+const offTopic: Array<[string,RegExp]> = [
+  ['crowd',/觀眾|观众|群眾|人群|粉絲湧入|crowd|spectators|audience|group of (?:people|fans)/iu],
+  ['street',/街景|觀光|景點|旅遊|街道|skyline|street scene|touris[mt]|landscape/iu],
+  ['archive',/歷史|歷史資料|歷史檔案|archive|historical|archival/iu],
+  ['news',/新聞|新闻|報導|即時|記者會|快訊|news report|press conference|news footage/iu],
+  ['video',/截圖|截图|預告片|視頻|重播|screenshot|screen capture|video (?:still|clip)/iu],
+  ['catalog',/商品|產品圖|拼貼|型錄|product (?:catalog|listing)|collage/iu],
+  ['event',/遠景|全場|典禮|會場|long shot|wide shot/iu],
+]
+const blurred = /模糊|畫質差|blurred|blurry|low quality|低解像/iu
+
+export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images', intent:Intent):Result|null {
+  const url = safeUrl(kind==='web' ? raw.url : raw.page_url)
+  if (!url || ['paid','social','repost'].includes(raw.type)) return null
+  const host = hostOf(url)
+  const thumb = safeUrl(raw.thumb_url || raw.thumb)
+  const image = safeUrl(raw.image_url)
+  const license = text(raw.license,120)
+  const licensed = provider==='commons' && raw.display_allowed !== false && host==='commons.wikimedia.org' &&
+    image && thumb && [image,thumb].every(src=>hostOf(src)==='upload.wikimedia.org') && verifiedLicense.test(license)
+  const proxy = thumb && thumb !== image && (provider==='serper' ? /^encrypted-tbn\d+\.gstatic\.com$/i.test(hostOf(thumb)) :
+    provider==='brave' ? /^(?:imgs|cdn)\.search\.brave\.com$/i.test(hostOf(thumb)) : false)
+  const thumbUrl = licensed || proxy ? thumb : ''
+  const access:Access = licensed ? 'licensed' : proxy ? 'thumbnail' : 'source'
+  const title = text(raw.title)
+  if (!title) return null
+  const description = text(raw.desc || raw.description,500)
+  const articleTitle = text(raw.article_title)
+  const alt = text(raw.alt_text)
+  const key = kind==='images' && image ? imageKey(image) : imageKey(url)
+  const topics = Object.entries(subjectPatterns).filter(([,pattern])=>pattern.test([title,alt,articleTitle,description].join(' '))).map(([name])=>name)
+  return {key,kind:kind==='images' && image ? 'image' : 'source',url,thumb_url:thumbUrl,image_url:licensed ? image : '',page_url:url,
+    provider,title,description,host,width:Math.max(0,Number(raw.width)||0),height:Math.max(0,Number(raw.height)||0),access,
+    display:access==='licensed',analysis_allowed:access==='licensed',author:text(raw.author,220),license:licensed ? license : '',topics,country:intent.country,locale:intent.language,
+    album_title:text(raw.album_title || articleTitle),site_name:text(raw.site_name)||host,
+    alt_text:alt,article_title:articleTitle,at:Date.now(),date:text(raw.date || raw.age || raw.published_at,48)}
+}
+
+export function preferenceKeys(item:Result) {
+  return [...item.topics.map(topic=>'topic:'+topic), ...(item.country ? ['region:'+item.country]:[]), 'host:'+item.host]
+}
+export const isBlocked = (host:string, pref:Preferences) => pref.blocked.some(domain=>host===domain || host.endsWith('.'+domain))
+export const resolution = (item:Result) => item.width && item.height ? Math.min(1,Math.log2(Math.max(256,item.width,item.height)/256)/4) : 0
+const clamp = (n:number) => Math.max(0,Math.min(1,n))
+const matchTarget = (s:string,name:string) => !!name && normalize(s).includes(normalize(name))
+function published(item:Result) {
+  const exact = item.date.match(/\b(19\d\d|20\d\d)(?:[-/.](\d{1,2})(?:[-/.](\d{1,2}))?)?\b/)
+  return exact ? Date.UTC(Number(exact[1]),Number(exact[2] || 1)-1,Number(exact[3] || 1)) : 0
+}
+
+export class ResultQualityRanker {
+  constructor(readonly intent:Intent, readonly preference:Preferences) {}
+  breakdown(item:Result, inSet:number) {
+    const text = [item.title,item.description,item.article_title,item.alt_text,item.host].join(' ')
+    const imageText = [item.title,item.alt_text,item.caption].join(' ')
+    const requested = this.intent.topics
+    const targets = [this.intent.person,this.intent.brand].filter(Boolean)
+    const observed = item.caption ? Object.entries(subjectPatterns)
+      .filter(([,pattern])=>pattern.test(item.caption || '')).map(([key])=>key) : []
+    const themes = new Set([...item.topics,...observed])
+    const overlap = requested.filter(topic=>themes.has(topic)).length
+    const terms = normalize(this.intent.query).match(/\p{Script=Han}{2,}|[a-z\d]{3,}/gu) || []
+    const matches = terms.filter(term=>normalize(text).includes(term)).length
+    const penalties = offTopic.filter(([key,pattern])=>!requested.includes(key) && pattern.test(imageText))
+    const profession = professional.test(imageText)
+    const groupPenalty = penalties.reduce((value,[key])=>value+(key==='crowd'||key==='video' ? .38 : .18),0)
+    const targetMatch = targets.filter(target=>matchTarget(text,target)).length
+    const exact = normalize(text).includes(normalize(this.intent.query))
+    const emphasis = requested.filter(topic=>['cheer','editorial','magazine','book','swim'].includes(topic))
+    const emphasisMiss = emphasis.length && !emphasis.some(topic=>themes.has(topic)) ? .25 : 0
+    const relevance = clamp((requested.length ? overlap / requested.length * .72 : targets.length ? 0 : .22) +
+      (targets.length ? targetMatch / targets.length * .68 : 0) + (terms.length ? matches / terms.length * .36 : 0) + (exact ? .20 : 0) - groupPenalty - emphasisMiss)
+    const weights = preferenceKeys(item).map(key=>this.preference.scores[key] || 0)
+    const preferred = this.preference.enabled ? clamp(.5 + weights.reduce((sum,weight)=>sum+weight,0)/36 + (this.preference.favorites[item.key] ? .28 : 0)) : .5
+    const composition = clamp((profession ? .74 : .38) + (item.caption && professional.test(item.caption) ? .12 : 0) -
+      (blurred.test(imageText) ? .42 : 0) - groupPenalty)
+    const completeness = clamp((complete.test(text) ? .65 : .12) + (Math.min(6,inSet)-1)/13)
+    const reliable = item.access==='licensed' || official.test(item.host) ? 1 : /\.gov\.|\.edu\./.test(item.host) ? .70 : .35
+    const age = published(item)
+    const recent = Date.now()-age < 365*86400000
+    const period = age && this.intent.period ? (recent === (this.intent.period==='new') ? .04 : -.04) : 0
+    return { relevance, preferred, composition, completeness, resolution:resolution(item), reliable,
+      score:.35*relevance + .25*preferred + .15*composition + .10*completeness + .10*resolution(item) + .05*reliable + period }
+  }
+  rank(items:Result[], sort:Sort = 'rank') {
+    const allowed = items.filter(item=>!isBlocked(item.host,this.preference) && !(this.preference.enabled && this.preference.excluded[item.key])
+      && !this.intent.excludes.some(word=>matchTarget([item.title,item.description].join(' '),word)))
+    const grouped = new Map<string,number>()
+    for (const item of allowed) grouped.set(item.page_url,(grouped.get(item.page_url)||0)+1)
+    return allowed.map(item=>({ item, ...this.breakdown(item,grouped.get(item.page_url) || 1) })).filter(row=>{
+      if (this.intent.minEdge && row.item.kind==='image' && row.item.width && row.item.height && Math.max(row.item.width,row.item.height)<this.intent.minEdge) return false
+      const matches = [this.intent.person,this.intent.brand].filter(Boolean).every(target=>matchTarget([row.item.title,row.item.description,row.item.article_title,row.item.alt_text,row.item.host].join(' '),target))
+      return matches && row.relevance >= (this.intent.topics.length || this.intent.person || this.intent.brand ? .19 : .13)
+    }).sort((a,b)=>{
+      const primary = sort==='new' ? published(b.item)-published(a.item) :
+        sort==='relevant' ? b.relevance-a.relevance : sort==='quality' ? b.resolution-a.resolution : b.score-a.score
+      return primary || b.score-a.score || a.item.key.localeCompare(b.item.key)
+    })
+  }
+}
