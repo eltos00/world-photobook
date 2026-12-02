@@ -61,13 +61,15 @@
         <details v-if="researchSubject" class="pp-more">
           <summary>逐欄位調查 · {{ completedResearch }} 欄完成 · {{ research.calls.value }} 次 API</summary>
           <div v-for="field in researchFields" :key="field" class="pp-detail">
-            <span>{{ researchLabels[field] }} · {{ taskLabels[research.states[field] || 'waiting'] }}<small v-if="researchRecords[field]?.reason" class="muted"> · {{ researchRecords[field]?.reason }}</small></span>
+            <span>{{ researchLabels[field] }} · {{ taskLabels[research.states[field] || 'waiting'] }}<small v-if="research.states[field] === 'missing' && researchRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ researchRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
             <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
-            <button class="chip" :disabled="research.running.value || research.states[field] === 'locked' || (['bust','under','waist','hip','cup'].includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
+            <button class="chip" :disabled="research.running.value || research.states[field] === 'locked' || (measurementFields.includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
           </div>
           <div v-for="(record, field) in researchRecords" :key="field" class="pp-source muted tiny">
             <span v-for="check in record?.checks || []" :key="check.query + check.at"><a v-if="publicQueryUrl(check.query,check.provider)" :href="publicQueryUrl(check.query,check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
-              <template v-else>{{ check.query }}</template> · {{ check.status }} · {{ check.apiCalls || 0 }} 次 API</span>
+              <template v-else>{{ check.query }}</template> · {{ check.status }} · {{ check.apiCalls || 0 }} 次 API
+              <template v-for="hit in check.sources || []" :key="hit.url"><br v-if="sourceUrl(hit.url)"><a v-if="sourceUrl(hit.url)" :href="sourceUrl(hit.url)" target="_blank" rel="noopener noreferrer">{{ hit.title }} ↗</a></template>
+            </span>
           </div>
         </details>
 
@@ -201,7 +203,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { PersonResearchQueue, researchFields, researchLabels, researchSettings, taskLabels, type ResearchField, type ResearchSubject, type ResearchRow } from '../image-analysis/person-research-queue'
+import { PersonResearchQueue, measurementFields, researchFields, researchLabels, researchSettings, taskLabels, type ResearchField, type ResearchTask, type ResearchSubject, type ResearchRow } from '../image-analysis/person-research-queue'
 import { browsePersona, publicFactKeys, sizeKeys } from '../image-analysis/browse-persona'
 import { sourceUrl } from '../image-analysis/sizes'
 import { forgetVision, getVision, pageInfo, type Field, type Vision } from '../persona'
@@ -322,7 +324,7 @@ const publicState = ref('')
 const research = new PersonResearchQueue()
 const userOpenedResearch = ref(false)
 const researchSubject = shallowRef<ResearchSubject | null>(null)
-const researchRecords = shallowRef<Partial<Record<ResearchField,ResearchRow['result']>>>({})
+const researchRecords = shallowRef<Partial<Record<ResearchTask,ResearchRow['result']>>>({})
 const extractedName = shallowRef<ReturnType<typeof namesFromPhoto> | null>(null)
 const seenObservations = shallowRef<Observation[]>([])
 const encyclopediaLink = computed(() => sourceUrl(String(seenObservations.value.find(item=>item.fields.encyclopediaUrl)?.fields.encyclopediaUrl || '')))
@@ -418,7 +420,8 @@ const braStandard = computed(() => {
   const value = F('cup')
   if (value.src === 'user') return '手動修正'
   if (value.note !== '原刊尺碼') return '日規'
-  const fact = sharedFacts.value.cup?.history?.find(hit=>hit.fields.braLabel===value.value)?.facts?.find(f=>f.key==='braLabel'&&f.value===value.value)
+  const fact = [...(researchedFacts.value.cup?.history || []),...(sharedFacts.value.cup?.history || [])]
+    .find(hit=>hit.fields.braLabel===value.value)?.facts?.find(f=>f.key==='braLabel'&&f.value===value.value)
   return standardLabel(fact?.standard)
 })
 const lookupAttempts = computed(() => profile.value?.lookupHistory || [])
@@ -426,7 +429,8 @@ const populated = computed(() => ['age','height','under','bust','waist','hip','c
 const reportedSizes = computed(() => {
   if (minor.value || !profile.value) return []
   const rows = profile.value.person.measurements?.reference_observations
-  return [...(Array.isArray(rows) ? rows : []), ...profile.value.observations].filter(row => row?.fields?.braLabel && sourceUrl(row.url))
+  return [...new Map([...seenObservations.value,...(Array.isArray(rows) ? rows : []),...profile.value.observations]
+    .filter(row => row?.fields?.braLabel && sourceUrl(row.url)).map(row=>[row.url,row])).values()]
 })
 const relatedOpen = ref(false)
 const relatedPhotos = ref<any[]>([])
@@ -688,15 +692,14 @@ const originCache = new Map<string, PhotoEvidence>()
 const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(research.states[field] || '')).map(field=>researchLabels[field]))
 const completedResearch = computed(() => researchFields.filter(field=>['cached','found','missing','locked'].includes(research.states[field] || '')).length)
 function personGoogleUrl(field?: ResearchField) {
-  const terms = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹',bust:'上胸圍',under:'下胸圍',waist:'腰圍',hip:'臀圍',cup:'公開內衣尺碼' }
+  const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹' }
   const name = researchSubject.value?.name || candidateName.value
-  return publicQueryUrl(field ? `${name} ${terms[field]}` : name,'serper')
+  return publicQueryUrl(field ? `${name} ${terms[field] || '三圍'}` : name,'serper')
 }
 function runResearch(fields: ResearchField[], refresh = false) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return
-  const sizeFields = ['bust','under','waist','hip','cup']
-  const required = fields.filter(field => !sizeFields.includes(field) || !!subject.personId)
+  const required = fields.filter(field => !measurementFields.includes(field) || !!subject.personId)
   void research.run(subject, required, {
     refresh,
     current(field) {
@@ -708,7 +711,7 @@ function runResearch(fields: ResearchField[], refresh = false) {
       return F(key).src !== 'none' && F(key).src !== 'ai' ? 'found' : undefined
     },
     apply(observations, field, result) {
-      if (result.result) researchRecords.value = { ...researchRecords.value, [field]: result.result }
+      if (result.result || result.reason) researchRecords.value = { ...researchRecords.value, [field]: result.result || { reason:result.reason } }
       if (!observations.length) return
       const byUrl = new Map(seenObservations.value.map(item=>[item.url,item]))
       for (const item of observations) {
