@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <form class="big-search gallery-chrome" @submit.prevent="submit">
+    <form class="big-search" data-photo-controls @submit.prevent="submit">
       <Icon name="search" :size="22" />
       <input v-model="q" type="search" placeholder="例如：日本成年女星最新比基尼寫真" enterkeyhint="search" />
       <button class="btn primary">搜尋</button>

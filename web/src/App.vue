@@ -1,9 +1,9 @@
 <template>
-  <div class="shell" :class="{ immersive: route.meta.immersive, 'gallery-mode': gallery.canHide.value, 'gallery-hidden': gallery.hidden.value }">
-    <div v-if="!route.meta.immersive && authState.isOwner" class="top-space" :style="{ '--top-height': gallery.topHeight.value + 'px' }">
+  <div class="shell" :style="{ '--top-height': gallery.topHeight.value + 'px' }" :class="{ immersive: route.meta.immersive, 'gallery-mode': gallery.canHide.value || gallery.hidden.value, 'gallery-hidden': gallery.hidden.value }">
+    <div v-if="!route.meta.immersive && authState.isOwner" class="top-space">
       <div ref="top" class="gallery-top" :inert="gallery.hidden.value || activePhotoViewers > 0"><TopNav /></div>
     </div>
-    <main v-if="authState.isOwner" ref="main" class="main" @click="gallery.wake">
+    <main v-if="authState.isOwner" ref="main" class="main" @click="gallery.wake" @touchstart.passive="gallery.begin" @touchmove.passive="gallery.move" @wheel.passive="gallery.wheel">
       <router-view v-slot="{ Component }">
         <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery', 'Person', 'History', 'Photobooks']" :max="16">
           <component :is="Component" :key="keyFor(route)" />

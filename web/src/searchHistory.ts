@@ -6,6 +6,8 @@ export interface HistoryEntry {
   label: string         // 關鍵字或主題
   mode: string          // 搜尋模式說明
   engines: string[]
+  criteria?: string     // 完整搜尋條件，可比對相同設定
+  savedCount?: number   // 可跨工作階段恢復的照片數
   count: number         // 照片數
   apiCalls: number      // 當時消耗的 API 次數
   cover: string         // 第一張縮圖網址
@@ -44,7 +46,7 @@ export async function saveSearch(e: Omit<HistoryEntry, 'id' | 'at' | 'count' | '
     delete res.groups
     delete res.observations
     delete res.results
-    const entry = { ...e, res, at: Date.now(), count: items.length, apiCalls: Number(e.res?.totals?.api_calls || 0), cover: licensed[0]?.thumb_url || '' }
+    const entry = { ...e, res, at: Date.now(), count: items.length, savedCount: licensed.length, apiCalls: Number(e.res?.totals?.api_calls || 0), cover: licensed[0]?.thumb_url || '' }
     const id = await req((await store('readwrite')).add(entry)) as number
     return id
   } catch { return null } // 空間不足或瀏覽器不支援時略過，不影響搜尋
@@ -53,7 +55,7 @@ export async function saveSearch(e: Omit<HistoryEntry, 'id' | 'at' | 'count' | '
 export async function listSearches(): Promise<HistoryMeta[]> {
   try {
     const all = await req((await store('readonly')).getAll()) as HistoryEntry[]
-    return all.map(({ res, ...m }) => m).sort((a, b) => b.at - a.at)
+    return all.map(({ res, ...m }) => ({ ...m, savedCount: m.savedCount ?? res?.items?.length ?? 0 })).sort((a, b) => b.at - a.at)
   } catch { return [] }
 }
 export async function getSearch(id: number): Promise<HistoryEntry | null> {

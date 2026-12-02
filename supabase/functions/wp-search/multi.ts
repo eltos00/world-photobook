@@ -105,12 +105,15 @@ function shuffle<T>(a: T[], r: () => number) { const x = [...a]; for (let i = x.
 const dateAgo = (years: number) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - years); return d.toISOString().slice(0, 10); };
 
 export async function multiSearch(p: { mode?: string; theme?: string; region?: string; q?: string; target?: number; max_calls?: number; min_edge?: number; engines?: string[];
-  save?: boolean; seed?: string; exclude_seen?: boolean }, deadline = Date.now() + 125000) {
+  save?: boolean; seed?: string; exclude_seen?: boolean; lang?: string; page?: number; orientation?: string; recent_years?: number }, deadline = Date.now() + 125000) {
   const t0 = Date.now();
   const mode = MODES[p.mode || "union"] ? p.mode || "union" : "union";
   const M = MODES[mode];
   const theme = p.theme || "swimwear";
   const region = REGIONS[p.region || "global"] ? p.region || "global" : "global";
+  const braveLanguage = ({ ja: 'jp', pt: 'pt-br' } as Record<string, string>)[p.lang || ''] || p.lang || '';
+  const lang = /^(en|jp|ko|zh-hant|zh-hans|th|fr|de|es|pt-br)$/.test(braveLanguage) ? braveLanguage : REGIONS[region].lang;
+  const firstPage = Math.floor(Math.min(9, Math.max(0, (Number(p.page) || 1) - 1)));
   const target = Math.min(1000, Math.max(10, Number(p.target) || 200));
   const maxCalls = Math.min(100, Math.max(1, Number(p.max_calls) || 20));
   const minEdge = Number(p.min_edge ?? M.minEdge) || 0;
@@ -122,7 +125,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   const custom = (p.q || "").trim();
   const qs = shuffle(queriesFor(custom ? "custom" : theme, region, "deep", dict, custom), rnd);
   const configs = await engineConfigs();
-  const maxYears = Number(configs[0]?.cfg?.recent_years ?? 5); // 0＝不限
+  const maxYears = [0, 1, 2, 3, 5, 10].includes(p.recent_years ?? -1) ? p.recent_years! : Number(configs[0]?.cfg?.recent_years ?? 5); // 0＝不限
   const allowed = new Set(p.engines?.length ? p.engines : [...M.engines, ...(M.brave === "never" ? [] : ["brave_images"])]);
   const free = configs.filter((e: any) => M.engines.includes(e.key) && allowed.has(e.key) && e.enabled && RUNNERS[e.key]);
   const useBrave = M.brave !== "never" && allowed.has("brave_images") && !!configs.find((e: any) => e.key === "brave_images" && e.enabled);
@@ -134,7 +137,8 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   let calls = 0;
   // 排除看過的照片時多找一些，避免扣掉後不足目標
   const want = target;
-  const pass = (x: Item) => !minEdge || edgeOf(x) >= minEdge;
+  const pass = (x: Item) => (!minEdge || edgeOf(x) >= minEdge) && (!x.width || !x.height ||
+    (p.orientation === "portrait" ? x.height >= x.width : p.orientation === "landscape" ? x.width >= x.height : true));
   const validCount = () => [...items.values()].filter(pass).length;
   const seenKeys = new Set<string>();
   if (excludeSeen) {
@@ -167,7 +171,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   async function runBrave() {
     const s = st("brave_images", "Brave 圖片搜尋 API");
     s.status = "used";
-    const bq = custom ? [{ q: custom, lang: REGIONS[region].lang }] : qs;
+    const bq = custom ? [{ q: custom, lang }] : qs;
     for (const { q, lang } of bq) {
       if (calls >= maxCalls || validCount() >= want || Date.now() > deadline - 12000) break;
       const t1 = Date.now();
@@ -204,7 +208,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
   const enqueue = (keys: string[], min: string, max?: string) => {
     const eng = active.filter((e: any) => keys.includes(e.key));
     const maxQ = Math.max(0, ...eng.map((e: any) => perEngineQs[e.key].length));
-    for (let i = 0; i < maxQ; i++) for (const e of eng) { const q = perEngineQs[e.key][i]; if (q) queue.push({ e, q, page: 0, min, max }); }
+    for (let i = 0; i < maxQ; i++) for (const e of eng) { const q = perEngineQs[e.key][i]; if (q) queue.push({ e, q, page: firstPage, min, max }); }
   };
   enqueue(active.map((e: any) => e.key), winMin);
   const freeBudget = M.brave === "only" ? 0 : M.brave === "supplement" && useBrave ? Math.max(1, maxCalls - Math.min(3, Math.ceil(maxCalls / 4))) : maxCalls;

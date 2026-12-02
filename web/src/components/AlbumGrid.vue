@@ -7,7 +7,7 @@
         <Icon :name="m.icon" :size="18" />
       </button>
     </div>
-    <div :class="['grid', app.viewMode]">
+    <div :class="['grid', app.viewMode]" data-photo-wall>
       <AlbumCard v-for="a in items" :key="a.id" :album="a" :mode="app.viewMode" />
       <template v-if="loading && !items.length">
         <div v-for="i in 8" :key="'s' + i" class="sk skeleton" />

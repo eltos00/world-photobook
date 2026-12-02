@@ -11,7 +11,7 @@
     </div>
     <div v-if="loading" class="muted">讀取中…</div>
     <div v-else-if="!items.length" class="panel muted">還沒有超高清照片。打開任一張照片，點一下畫面，再按右上角「AI 超高清」。</div>
-    <div class="grid">
+    <div class="grid" data-photo-wall>
       <div v-for="(it, i) in items" :key="it.key" class="cell">
         <button class="tile" @click="open(i)"><img :src="urls[i]" loading="lazy" decoding="async" :alt="it.title" /></button>
         <div class="meta">

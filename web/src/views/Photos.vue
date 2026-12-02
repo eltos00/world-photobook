@@ -61,7 +61,7 @@
       </div>
     </div>
 
-    <div v-if="view === 'feed' || group" class="masonry">
+    <div v-if="view === 'feed' || group" class="masonry" data-photo-wall>
       <button v-for="(p, i) in photos" :key="p.id" class="tile" @click="open(i)">
         <img :src="thumb(p)" loading="lazy" referrerpolicy="no-referrer" :alt="p.title" :style="{ aspectRatio: p.width && p.height ? `${p.width}/${p.height}` : '3/4' }" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
         <span class="badge gallery-chrome" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內' : '原站' }}</span>

@@ -15,7 +15,7 @@
     <router-link v-if="data && !empty" to="/discovery" class="explore-cta gallery-chrome"><Icon name="globe" :size="18" /> 開始全球探索 <span class="muted">· 可續搜及瀏覽歷史結果</span></router-link>
     <section v-if="data?.photobooks?.length" class="shelf">
       <div class="head"><div><div class="eyebrow">VIRTUAL PHOTOBOOKS</div><h2 class="serif">系統虛擬寫真集</h2></div><router-link to="/photobooks" class="more gold">查看全部 ›</router-link></div>
-      <div class="track"><PhotobookCard v-for="b in data.photobooks" :key="b.id" :b="b" /></div>
+      <div class="track" data-photo-wall><PhotobookCard v-for="b in data.photobooks" :key="b.id" :b="b" /></div>
     </section>
     <div class="cats chips gallery-chrome">
       <router-link v-for="c in mainCats" :key="c.key" :to="`/browse?category=${c.key}`" class="chip">{{ c.zh }}</router-link>

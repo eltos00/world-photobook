@@ -2,7 +2,7 @@
   <main class="page">
     <h1 class="page-title">{{ diagnostics ? '搜尋診斷' : '全球智慧搜尋' }}</h1>
     <div class="row opts gallery-chrome"><RouterLink to="/discovery" class="chip">搜尋控制</RouterLink><RouterLink to="/search-diagnostics" class="chip">搜尋診斷</RouterLink><RouterLink to="/search-gallery" class="chip">歷史圖庫</RouterLink></div>
-    <section v-if="!diagnostics" class="panel control gallery-chrome">
+    <section v-if="!diagnostics" class="panel control" data-photo-controls>
       <form class="control" @submit.prevent="startRound" @change="savePreferences">
         <label>搜尋方向或公開人物 <input v-model.trim="searchState.settings.q" class="input" placeholder="例如：時尚雜誌的自然光人像" maxlength="120" /></label>
         <div class="row opts">
@@ -74,7 +74,7 @@
         <button v-if="history" class="chip" :disabled="searchState.running" @click="remove(runs.map(r=>r.id))">清除搜尋紀錄</button>
       </div>
       <p v-if="round" class="muted small">本輪 {{ round.keys.length }} / {{ round.settings.target }} 張 · {{ statuses[round.status] }}。來源未授權索引的搜尋結果僅供當次瀏覽。</p>
-      <div class="grid photos">
+      <div class="grid photos" data-photo-wall>
         <article v-for="(item,i) in visible" :key="item.key">
           <button class="photo" @click="open(i)">
             <img :src="item.thumb_url" loading="lazy" referrerpolicy="no-referrer" :alt="item.title" @error="broken.add(item.key)" />
