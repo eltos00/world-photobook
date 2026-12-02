@@ -13,7 +13,9 @@ const headers = { 'User-Agent': 'WorldPhotobook/8.0 (+https://eltos00.github.io/
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 type Layer = 'structured' | 'meta' | 'table' | 'article'
 export type EvidenceLine = { text: string; layer: Layer }
-export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[]; profile?: { aliases?: string; nationality?: string; background?: string } }
+export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[];
+  eventProfile?: { year:number; facts:Omit<Fact,'raw'>[] };
+  profile?: { aliases?: string; nationality?: string; background?: string } }
 const gates = /cf-challenge|challenge-platform|captcha-container|線上驗證後繼續|登入後即可閱讀|請登入後繼續閱讀|subscribe to continue reading|sign in to (?:continue reading|read this article)|paywall-overlay/i
 const subTitle = /嫩版|越南版|台版|日版|韓版|神似|撞臉|翻版|小(?=(?:昆|周|桂))|lookalike|look-alike/i
 
@@ -39,6 +41,16 @@ function allowed(url: string) {
   return null
 }
 export const articleAllowed = (url: string) => !!allowed(url)
+
+export function eventProfileUrl(url: string) {
+  try {
+    const page = new URL(url)
+    const id = page.searchParams.get('no') || ''
+    if (!/^https?:$/.test(page.protocol) || page.hostname !== 'events.ettoday.net' || page.username || page.password ||
+        page.port || !/^\/star-award2015\/(?:m\/)?lady\.php$/.test(page.pathname) || !/^\d{1,6}$/.test(id)) return ''
+    return 'https://events.ettoday.net/star-award2015/lady.php?no=' + id
+  } catch { return '' }
+}
 
 class ReadError extends Error {}
 async function body(response: Response, limit: number) {
@@ -103,7 +115,8 @@ async function articleHtml(raw: string) {
       await response.body?.cancel()
       throw new ReadError(response.ok?'unsupported_content':'http_'+response.status)
     }
-    if (/noarchive|nosnippet/i.test(response.headers.get('x-robots-tag') || '')) {
+    const directives = response.headers.get('x-robots-tag') || ''
+    if (/nosnippet/i.test(directives) || (/noarchive/i.test(directives) && !eventProfileUrl(url.href))) {
       await response.body?.cancel(); throw new ReadError('publisher_restricted')
     }
     return { url:url.href, html:await body(response,1_200_000) }
@@ -140,7 +153,10 @@ const subjectRow = /^(?:本名|真名|姓名|中[文國国]名|英文名|Full na
 
 export function extractArticle(url: string, html: string, names: string[], official = false): ArticleEvidence {
   const root = parse(html)
-  if (gates.test(html.slice(0,400_000)) || root.querySelector('meta[name="robots"][content*="nosnippet"],meta[name="robots"][content*="noarchive"]')) throw new ReadError('publisher_restricted')
+  const eventUrl = eventProfileUrl(url)
+  const robots = root.querySelectorAll('meta[name]').filter(el=>/^(?:robots|googlebot|bingbot|bravebot)$/i.test(el.getAttribute('name') || ''))
+    .map(el=>el.getAttribute('content') || '').join(' ')
+  if (gates.test(html.slice(0,400_000)) || /nosnippet/i.test(robots) || (/noarchive/i.test(robots) && !eventUrl)) throw new ReadError('publisher_restricted')
   const getMeta = (name: string) => clean(root.querySelector(`meta[property="${name}"],meta[name="${name}"]`)?.getAttribute('content'))
   const title = clean(getMeta('og:title') || root.querySelector('h1')?.text || root.querySelector('title')?.text).slice(0,180)
   const nodes = linkedNodes(root)
@@ -150,6 +166,16 @@ export function extractArticle(url: string, html: string, names: string[], offic
   const person = people.find(node => relatedSubject(clean(node.name),names))
   const titleMatches = relatedSubject(title,names)
   if (!titleMatches && !person) throw new ReadError('identity_unconfirmed')
+  if (eventUrl) {
+    const subject = (value:string) => value.normalize('NFKC').trim().toLocaleLowerCase()
+    const profile = root.querySelectorAll('.box_1').filter(box=>names.some(name=>subject(name)===subject(box.querySelector('h3')?.text || '')))
+    if (!titleMatches || !title.includes('2015星光大賞') || profile.length !== 1) throw new ReadError('identity_unconfirmed')
+    // 只保存主辦方檔案中的結構化數字與原刊尺碼，不快取網頁或原文。
+    const facts = profile[0].structuredText.split('\n').filter(line=>/^(?:生日|身高|三圍)\s*[:：]/u.test(line.trim()))
+      .flatMap(line=>parseMeasurements(line.trim()).facts.map(({raw: _raw,...fact})=>fact))
+    if (facts.filter(fact=>fact.key==='birth').length!==1) throw new ReadError('identity_unconfirmed')
+    return { url:eventUrl,title,lines:[],eventProfile:{year:2015,facts} }
+  }
   const published = [getMeta('article:published_time'),getMeta('datePublished'),...nodes.map(node=>clean(node.datePublished))]
     .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$)/)?.slice(1).join('-') || '')
   const profile: NonNullable<ArticleEvidence['profile']> = {}
@@ -235,6 +261,7 @@ export async function readArticle(url: string, names: string[], official: boolea
   }
 }
 export function articleFacts(article: ArticleEvidence): (Fact & {layer:Layer})[] {
+  if (article.eventProfile) return article.eventProfile.facts.map(fact=>({...fact,layer:'table',raw:''}))
   return article.lines.flatMap(line=>parseMeasurements(line.text,false).facts.map(fact=>({...fact,layer:line.layer})))
     .filter((fact,i,items)=>items.findIndex(value=>value.key===fact.key && value.value===fact.value && value.standard===fact.standard)===i)
 }

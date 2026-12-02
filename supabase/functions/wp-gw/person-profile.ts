@@ -4,7 +4,7 @@ import { parseMeasurements, validDate, type Fact } from './measurement-parser.ts
 import { articleAllowed, articleFacts, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 
 type Hit = { url: string; title: string; desc: string; age?: string; snippets?: string[] }
-export type Search = (request: { q: string; kind: 'web'; prefer: 'brave' | 'serper'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string }) =>
+export type Search = (request: { q: string; kind: 'web'; prefer: 'brave' | 'serper'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string; country?:string }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
 type SourcedFact = Omit<Fact,'raw'> & { raw?: string; layer: string }
 export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string,string|number>; facts?: SourcedFact[] }
@@ -60,10 +60,17 @@ function adultAt(birth: string, when: string) {
 export function articleObservation(article: ArticleEvidence, canonicalOfficial: string, checkedAt: string, birth: string, confirmedAdult: boolean, diagnoses: Map<string,number>, officialSizesOnly = false) {
   const ranks: Record<string,number> = {structured:4,table:3,article:2,meta:1}
   const extracted = articleFacts(article).sort((a,b)=>ranks[b.layer]-ranks[a.layer])
-  const adult = article.published ? adultAt(birth,article.published) : confirmedAdult && canonical(article.url)===canonicalOfficial
-  const facts = extracted.filter(fact=>!protectedFields.has(fact.key)||(adult && (!officialSizesOnly || (!!canonicalOfficial && canonical(article.url)===canonicalOfficial))))
+  const official = !!canonicalOfficial && canonical(article.url)===canonicalOfficial
+  const event = article.eventProfile
+  const sameBirth = !!birth && extracted.some(fact=>fact.key==='birth' && fact.value===birth)
+  if (event && !sameBirth) {
+    diagnoses.set('identity_unconfirmed',(diagnoses.get('identity_unconfirmed')||0)+1)
+    return makeObservation(article.url,false,checkedAt,undefined,[])
+  }
+  const adult = event ? adultAt(birth,event.year+'-01-01') : article.published ? adultAt(birth,article.published) : confirmedAdult && official
+  const facts = extracted.filter(fact=>!protectedFields.has(fact.key)||(adult && (!officialSizesOnly || official || !!event)))
   if (facts.length < extracted.length) diagnoses.set('adult_at_source_unverified',(diagnoses.get('adult_at_source_unverified')||0)+1)
-  const observation = makeObservation(article.url,!!canonicalOfficial&&canonical(article.url)===canonicalOfficial,checkedAt,article.published,facts)
+  const observation = makeObservation(article.url,official,checkedAt,article.published,facts)
   for (const [key,value] of Object.entries(article.profile || {})) if (value) observation.fields[key] = value
   return observation
 }

@@ -6,13 +6,15 @@ import type { Observation } from './people-store'
 export const researchLabels = { birth:'出生日期／年齡', height:'身高', name:'公開別名', background:'公開背景', bust:'上胸圍', under:'下胸圍', waist:'腰圍', hip:'臀圍', cup:'內衣尺碼' }
 export type ResearchField = keyof typeof researchLabels
 export const researchFields = Object.keys(researchLabels) as ResearchField[]
+export const measurementFields: readonly ResearchField[] = ['bust','under','waist','hip','cup']
+export type ResearchTask = ResearchField | 'measurements'
 export type TaskState = 'waiting' | 'searching' | 'reading' | 'parsing' | 'found' | 'missing' | 'cached' | 'locked' | 'stopped'
 export const taskLabels: Record<TaskState,string> = { waiting:'等待搜尋', searching:'正在查詢', reading:'正在讀取來源', parsing:'正在整理資料', found:'已取得資料', missing:'未取得資料', cached:'使用歷史快取', locked:'使用者已鎖定', stopped:'已停止' }
 type TaskResult = { state: TaskState; apiCalls: number; observations?: Observation[]; result?: {
-  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string }[];
+  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string; sources?: {url:string;title:string}[] }[];
   referenceVersion?: number; reason?: string; reasons?: Record<string,number>
 }; reason?:string }
-export type ResearchRow = { field:ResearchField; state:TaskState; attempted:number; result:TaskResult['result'] }
+export type ResearchRow = { field:ResearchTask; state:TaskState; attempted:number; result:TaskResult['result'] }
 export type ResearchSubject = { personId?:number; name:string; source:string; language:string }
 
 const settingsKey = 'wp-person-research-settings'
@@ -74,7 +76,7 @@ export class PersonResearchQueue {
 
   async run(subject:ResearchSubject, fields:ResearchField[], options:{
     refresh?:boolean; current:(field:ResearchField)=>'found'|'locked'|undefined;
-    apply:(observations:Observation[],field:ResearchField,result:TaskResult)=>void
+    apply:(observations:Observation[],task:ResearchTask,result:TaskResult)=>void
   }) {
     this.stop()
     const generation = ++this.generation
@@ -95,7 +97,15 @@ export class PersonResearchQueue {
       const repairBirth = fields.includes('birth') && history.some(row=>row.field === 'birth' && row.state === 'missing' && !row.result?.referenceVersion)
       for (const row of history) {
         options.apply(row.result?.observations || [],row.field,{state:'cached',apiCalls:0,result:row.result})
-        if (!options.refresh && !(repairBirth && row.field === 'birth') && ['found','missing'].includes(row.state)) this.states[row.field] = row.state === 'found' && researchSettings.preferHistory ? 'cached' : row.state
+        if (!options.refresh && row.field !== 'measurements' && !measurementFields.includes(row.field) &&
+            !(repairBirth && row.field === 'birth') && ['found','missing'].includes(row.state))
+          this.states[row.field] = options.current(row.field) === 'locked' ? 'locked' : row.state === 'found' && researchSettings.preferHistory ? 'cached' : row.state
+      }
+      const measurementHistory = history.find(row=>row.field==='measurements')
+      for (const field of fields.filter(field=>measurementFields.includes(field))) {
+        const current = options.current(field)
+        if (current) this.states[field] = current === 'found' && researchSettings.preferHistory ? 'cached' : current
+        else if (!options.refresh && measurementHistory && ['found','missing'].includes(measurementHistory.state)) this.states[field] = 'missing'
       }
       const paused = this.paused()
       if (paused.includes(key)) {
@@ -107,33 +117,42 @@ export class PersonResearchQueue {
         }
       }
       let reserved = 0
-      async function attempt(this:PersonResearchQueue, field:ResearchField, pass:number) {
-        const current = options.current(field)
-        if (current === 'locked' || (current === 'found' && (!options.refresh || pass > 0))) {
-          this.states[field] = current
-          return
-        }
-        const referenceOnly = repairBirth && field === 'birth' && !options.refresh
+      async function attempt(this:PersonResearchQueue, task:ResearchTask, pass:number) {
+        const targets = (task === 'measurements' ? fields.filter(field=>measurementFields.includes(field)) : [task]).filter(field=>{
+          const current = options.current(field)
+          if (current === 'locked' || (current === 'found' && (!options.refresh || pass > 0))) {
+            this.states[field] = current
+            return false
+          }
+          return true
+        })
+        if (!targets.length) return
+        const set = (state:TaskState) => { for (const field of targets) this.states[field] = state }
+        const referenceOnly = repairBirth && task === 'birth' && !options.refresh
         const allowSearch = !referenceOnly && this.calls.value + reserved < limits.calls
-        if (!allowSearch && pass > 0) { this.states[field] = 'missing'; return }
+        if (!allowSearch && pass > 0) { set('missing'); return }
         if (allowSearch) reserved++
-        this.states[field] = allowSearch ? 'searching' : 'reading'
+        set(allowSearch ? 'searching' : 'reading')
         this.status.value = allowSearch ? '正在查詢缺少的公開資料並讀取來源' : '正在解析已取得及允許讀取的來源'
         try {
-          const result = await gwCall('person_research',{...subject,field,attempt:pass,refresh:options.refresh || pass>0,readArticles:limits.articles,provider:researchSettings.provider,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
+          const result = await gwCall('person_research',{...subject,field:task,attempt:pass,refresh:options.refresh || pass>0,readArticles:limits.articles,provider:researchSettings.provider,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
           if (!alive()) return
           this.calls.value += result.apiCalls || 0
-          this.states[field] = 'parsing'
-          options.apply(result.observations || result.result?.observations || [],field,result)
-          this.states[field] = result.state
+          set('parsing')
+          options.apply(result.observations || result.result?.observations || [],task,result)
+          for (const field of targets) this.states[field] = options.current(field) || (task === 'measurements' && result.state === 'found' ? 'missing' : result.state)
         } catch {
-          if (alive()) this.states[field] = 'missing'
+          if (alive()) set('missing')
         } finally { if (allowSearch) reserved-- }
       }
       const pending = fields.filter(field=>this.states[field] === 'waiting' || (options.refresh && this.states[field] !== 'locked'))
+      const tasks = [...new Set<ResearchTask>(pending.map(field=>measurementFields.includes(field) ? 'measurements' : field))]
+      // 身分資料先行，接著共用同一次三圍查詢，再調查其餘欄位。
+      const order: ResearchTask[] = ['birth','measurements','height','name','background']
+      tasks.sort((a,b)=>order.indexOf(a)-order.indexOf(b))
       for (let pass = 0; pass < limits.tries && alive(); pass++) {
         // 先單獨查一個欄位，讓同頁取得的其他資料取消尚未啟動的工作。
-        const work = pending.filter(field=>!pass || this.states[field]==='missing')
+        const work = tasks.filter(task=>!pass || (task!=='measurements' && this.states[task]==='missing'))
         for (let offset=0; offset<work.length && alive();) {
           const width = pass === 0 && offset === 0 ? 1 : limits.width
           await Promise.all(work.slice(offset,offset+width).map(field=>attempt.call(this,field,pass)))
