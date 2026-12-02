@@ -21,7 +21,7 @@ export const subjectPatterns = {
   cheer: /啦啦隊|啦啦队|cheerleaders?|cheer team|プロ野球チア|치어리더|passion sisters|rakuten girls|fubon angels|uni[- ]girls/iu,
   editorial: /時尚|时尚|高級訂製|fashion|editorial|モード|패션/iu,
   portrait: /寫真|写[真照]|人像|portrait|photoshoot|photo shoot|화보|グラビア/iu,
-  book: /寫真集|写真集|作品集|photobook|photo book|圖輯|作品輯/iu,
+  book: /寫真(?:集|套書)|写真集|作品集|photobook|photo book|圖輯|作品輯/iu,
   magazine: /雜誌|杂志|封面|magazine|vogue|harper.s bazaar|エディトリアル/iu,
   portfolio: /攝影師|摄影师|個人相簿|portfolio|photographer/iu,
   campaign: /品牌|代言|形象照|campaign|lookbook/iu,
