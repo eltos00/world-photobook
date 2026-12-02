@@ -1,18 +1,18 @@
 <template>
   <div class="page photos">
-    <div class="head">
+    <div class="head gallery-chrome">
       <h1 class="serif">攝影作品</h1>
       <div class="muted small">不需要知道模特兒姓名：依主題、攝影活動與來源自動整理。照片皆從原站即時載入，不下載保存。</div>
     </div>
 
-    <div class="bar">
+    <div class="bar gallery-chrome">
       <input v-model="q" class="input" placeholder="關鍵字（例如 fashion show、水着、品牌名稱）" @keydown.enter="reload" />
       <button class="btn primary small" @click="reload">篩選</button>
     </div>
-    <div class="chips">
+    <div class="chips gallery-chrome">
       <button v-for="t in THEMES" :key="t.key" class="chip" :class="{ on: theme === t.key }" @click="theme = t.key; reload()">{{ t.label }}</button>
     </div>
-    <div class="row filters">
+    <div class="row filters gallery-chrome">
       <select v-model="country" class="input small" @change="reload">
         <option value="">全部國家</option>
         <option v-for="c in COUNTRIES" :key="c[0]" :value="c[0]">{{ c[1] }}</option>
@@ -37,13 +37,13 @@
       </div>
     </div>
 
-    <div v-if="group" class="groupbar">
+    <div v-if="group" class="groupbar gallery-chrome">
       <span>寫真集：<b>{{ groupTitle || '主題精選' }}</b> · {{ total }} 張</span>
       <button class="btn small primary" :disabled="!photos.length" @click="open(0)">開始瀏覽</button>
       <button class="btn small" @click="group = ''; groupTitle = ''; reload()">返回全部</button>
     </div>
 
-    <div class="row status muted small">
+    <div class="row status muted small gallery-chrome">
       <span>{{ loading ? '載入中…' : view === 'feed' ? `共 ${total} 張` : `共 ${groups.length} 本自動寫真集` }}</span>
       <router-link v-if="pendingAge" to="/check" class="gold"> · 另有 {{ pendingAge }} 張待你審核（不確定的照片不會自動判定）</router-link>
       <span class="spacer" />
@@ -64,8 +64,8 @@
     <div v-if="view === 'feed' || group" class="masonry">
       <button v-for="(p, i) in photos" :key="p.id" class="tile" @click="open(i)">
         <img :src="thumb(p)" loading="lazy" referrerpolicy="no-referrer" :alt="p.title" :style="{ aspectRatio: p.width && p.height ? `${p.width}/${p.height}` : '3/4' }" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
-        <span class="badge" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內' : '原站' }}</span>
-        <span class="res">{{ resLabel(p) }}</span>
+        <span class="badge gallery-chrome" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內' : '原站' }}</span>
+        <span class="res gallery-chrome">{{ resLabel(p) }}</span>
       </button>
     </div>
     <div v-if="(view === 'feed' || group) && photos.length < total" class="more">
@@ -89,6 +89,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
@@ -163,7 +164,7 @@ function openGroup(g: any) { group.value = g.group_key; groupTitle.value = group
 const justFound = ref<any[]>([])
 const previewList = ref<any[]>([])
 const previewMode = ref(false)
-function open(i: number, preview = false) { previewMode.value = preview; viewerStart.value = i; viewerOpen.value = true }
+function open(i: number, preview = false) { requestPhotoFullscreen(); previewMode.value = preview; viewerStart.value = i; viewerOpen.value = true }
 async function onViewerIndex(i: number) { if (previewMode.value) return; if (i >= photos.value.length - 3 && photos.value.length < total.value && !loading.value) await loadMore() }
 async function searchMore() {
   searching.value = true; searchMsg.value = ''

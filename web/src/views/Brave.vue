@@ -4,7 +4,7 @@
     <h1 class="page-title">多引擎圖片搜尋</h1>
     <p class="muted small">整合 Unsplash、Pixabay、Openverse、Wikimedia Commons、Internet Archive 與 Brave 圖片搜尋：先用免費圖庫，數量不足再由 Brave 補充。不需要人物姓名、不做人臉辨識；國家只是搜尋地區偏好。授權照片可站內看大圖並標示攝影師，未授權結果原圖請到原站。圖片不會被下載保存。金鑰與額度在 <router-link to="/api-center" class="gold">API 設定中心</router-link>。</p>
 
-    <section class="panel">
+    <section class="panel gallery-chrome">
       <div class="seg modes">
         <button v-for="(l, k) in MODES" :key="k" :class="{ on: mode === k }" @click="setMode(String(k))">{{ l }}</button>
       </div>
@@ -65,7 +65,7 @@
       已有「{{ sameHit.label }}」的搜尋紀錄（{{ fmtTime(sameHit.at) }}・{{ sameHit.count }} 張），
       <button class="link gold" @click="openHistory(sameHit.id)">直接打開，不消耗額度</button>
     </div>
-    <details v-if="searchLog.length" class="panel hist" :open="histOpen" @toggle="histOpen = ($event.target as HTMLDetailsElement).open">
+    <details v-if="searchLog.length" class="panel hist gallery-chrome" :open="histOpen" @toggle="histOpen = ($event.target as HTMLDetailsElement).open">
       <summary class="serif">搜尋紀錄（{{ searchLog.length }}）<span class="muted tiny">　點一下直接看結果，不重新搜尋</span></summary>
       <div class="hist-list">
         <div v-for="h in searchLog" :key="h.id" class="hist-row" :class="{ on: h.id === historyId }">
@@ -81,7 +81,7 @@
 
     <div v-if="err" class="notice warn small">{{ err }}</div>
     <div v-if="historyId && res" class="notice small">這是 {{ fmtTime(historyAt) }} 的搜尋紀錄，沒有重新搜尋、未消耗任何 API 額度。<button class="link gold" @click="historyId = 0; search()">重新搜尋最新結果</button></div>
-    <div v-if="res" class="panel small stat">
+    <div v-if="res" class="panel small stat gallery-chrome">
       <div>搜尋碼 <b class="gold">{{ res.seed }}</b> <button class="link tiny" @click="seedInput = res.seed">重用</button> · 時間範圍：最近 {{ t.years_used || '不限' }}{{ t.years_used ? ' 年' : '' }}</div>
       <div>{{ res.mode_label }}：API 請求 <b>{{ t.api_calls }}</b>/{{ t.max_calls }} 次 · 候選 {{ t.candidates }} · 去重後 {{ t.deduped }} · 顯示 <b>{{ t.shown }}</b> 張 · 耗時 {{ (t.elapsed_ms / 1000).toFixed(1) }} 秒</div>
       <div class="muted">長邊 ≥1080：{{ t.hires_1080 }} · ≥2048：{{ t.hires_2048 }} · ≥3840：{{ t.hires_3840 }} · 解析度待確認 {{ t.size_unknown }} · 站內大圖 {{ t.inline }} · 僅原站 {{ t.link_only }}<span v-if="t.filtered_by_size"> · 因畫質篩選隱藏 {{ t.filtered_by_size }}</span><span v-if="t.hidden_old"> · 超出時間範圍 {{ t.hidden_old }}</span><span v-if="t.hidden_seen"> · 已看過 {{ t.hidden_seen }}</span><span v-if="t.hidden_art"> · 動漫／cosplay {{ t.hidden_art }}</span><span v-if="t.hidden_nsfw || t.hidden_minor_hint"> · 已排除：裸露 {{ t.hidden_nsfw }}、未成年線索 {{ t.hidden_minor_hint }}</span><span v-if="t.brave_cost_usd_est"> · Brave 估計 ${{ t.brave_cost_usd_est }}</span></div>
@@ -105,7 +105,7 @@
       </div>
     </section>
 
-    <div v-if="res?.items?.length" class="groups">
+    <div v-if="res?.items?.length" class="groups gallery-chrome">
       <div class="seg">
         <button v-for="g in GROUPS" :key="g.k" :class="{ on: groupBy === g.k }" @click="groupBy = g.k; group = ''">{{ g.n }}</button>
       </div>
@@ -119,19 +119,19 @@
     </div>
 
     <section v-if="rel || relBusy" class="panel relsec">
-      <div class="row relhead">
+      <div class="row relhead gallery-chrome">
         <b class="serif">相關圖片推薦</b>
         <span class="muted small">{{ relBusy ? `搜尋「${relQ}」中…` : `與「${relQ}」相關・${rel?.items?.length || 0} 張` }}</span>
         <span class="spacer" />
         <button class="btn small" @click="rel = null">收起</button>
       </div>
       <div v-if="relErr" class="warn small">{{ relErr }}</div>
-      <form class="row relform" @submit.prevent="relatedSearch(relEdit)">
+      <form class="row relform gallery-chrome" @submit.prevent="relatedSearch(relEdit)">
         <input ref="relInput" v-model="relEdit" class="input" enterkeyhint="search" placeholder="修改相關圖片的關鍵字後按搜尋" />
         <button v-if="relEdit" type="button" class="btn small" @click="relEdit = ''; relInput?.focus()">清除</button>
         <button class="btn small primary" :disabled="relBusy || !relEdit.trim()">搜尋</button>
       </form>
-      <div v-if="relKeys.length" class="chips">
+      <div v-if="relKeys.length" class="chips gallery-chrome">
         <button v-for="k in relKeys" :key="k" class="chip" :class="{ on: relEdit === k }" :disabled="relBusy" @click="pickRelKey(k)">{{ k }}</button>
       </div>
       <div class="muted tiny">點提示詞會放進上方輸入框，可直接增刪文字後再搜尋。</div>
@@ -213,6 +213,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
@@ -458,7 +459,7 @@ async function openCollection(c: any) {
 const viewerList = ref<any[]>([])
 const viewerTitle = ref('')
 function open(i: number) { openList(shown.value, i, group.value ? groupTitle.value : res.value?.mode_label || '') }
-function openList(list: any[], i: number, title: string) { viewerList.value = list; viewerTitle.value = title; viewerStart.value = i; viewerOpen.value = true }
+function openList(list: any[], i: number, title: string) { requestPhotoFullscreen(); viewerList.value = list; viewerTitle.value = title; viewerStart.value = i; viewerOpen.value = true }
 
 // 相關圖片：以這張照片的標題（去掉網站名稱）再做 1 次 Brave 圖片搜尋，不額外抓取原站
 const rel = ref<any>(null)

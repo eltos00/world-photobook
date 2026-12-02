@@ -2,14 +2,14 @@
   <div class="page">
     <div class="eyebrow">COLLECTION</div>
     <h1 class="page-title">我的收藏</h1>
-    <div class="tabs">
+    <div class="tabs gallery-chrome">
       <button v-for="t in types" :key="t.key" :class="{ on: type === t.key }" @click="type = t.key; load()">{{ t.label }}</button>
       <router-link to="/history" class="tablink">最近瀏覽</router-link>
       <router-link to="/ai-album" class="tablink">AI 超高清相簿<template v-if="srIndex.count"> {{ srIndex.count }}</template></router-link>
     </div>
 
     <div class="layout" :class="{ albums: type === 'album' }">
-      <aside v-if="type === 'album'" class="folders">
+      <aside v-if="type === 'album'" class="folders gallery-chrome">
         <button class="folder" :class="{ on: folder === null }" @click="folder = null; load()"><Icon name="heart" :size="16" />全部收藏</button>
         <button class="folder" :class="{ on: folder === 0 }" @click="folder = 0; load()"><Icon name="star" :size="16" />未分類 <small>{{ unfiled }}</small></button>
         <div v-for="(f, i) in folders" :key="f.id" class="folder-row" :class="{ on: folder === f.id }">
@@ -27,7 +27,7 @@
       </aside>
 
       <section>
-        <div class="row bar">
+        <div class="row bar gallery-chrome">
           <input v-model="q" class="input" style="max-width:260px" placeholder="搜尋收藏" @keyup.enter="load" />
           <div class="chips">
             <button v-if="tags.length" class="chip" :class="{ on: !tag }" @click="tag = ''; load()">全部標籤</button>
@@ -41,7 +41,7 @@
           <label class="btn small"><Icon name="upload" :size="14" />匯入<input type="file" accept="application/json" hidden @change="importFavs" /></label>
         </div>
 
-        <div v-if="selecting" class="panel batch row">
+        <div v-if="selecting" class="panel batch row gallery-chrome">
           <span>已選 {{ picked.length }} 項</span>
           <select v-model="moveTo" class="select" style="max-width:200px"><option :value="null">移到：未分類</option><option v-for="f in folders" :key="f.id" :value="f.id">移到：{{ f.name }}</option></select>
           <button class="btn small primary" :disabled="!picked.length" @click="batchMove">移動</button>
@@ -80,7 +80,7 @@
 </template>
 <script setup lang="ts">
 import { srIndex } from '../srstore'
-import { onActivated, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import AlbumGrid from '../components/AlbumGrid.vue'
 import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
@@ -127,7 +127,6 @@ async function importFavs(e: Event) {
 }
 async function unfavSource(id: number) { await del(`/favorites/source/${id}`); load() }
 onMounted(load)
-onActivated(load)
 </script>
 <style scoped>
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 8px 0 18px; overflow-x: auto; }

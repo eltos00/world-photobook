@@ -26,6 +26,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { clearSr, deleteSr, listSr, usageMB, type SrItem } from '../srstore'
@@ -50,7 +51,7 @@ async function load() {
   usage.value = await usageMB()
   loading.value = false
 }
-function open(i: number) { start.value = i; viewerOpen.value = true }
+function open(i: number) { requestPhotoFullscreen(); start.value = i; viewerOpen.value = true }
 async function remove(it: SrItem) { if (!confirm('刪除這張超高清照片？')) return; await deleteSr(it.key); await load() }
 async function clearAll() { if (!confirm(`刪除全部 ${items.value.length} 張超高清照片？`)) return; await clearSr(); await load(); app.toast('已全部刪除') }
 onMounted(load)

@@ -3,7 +3,7 @@
     <div class="eyebrow">BROWSE</div>
     <h1 class="page-title">{{ heading }}</h1>
     <p class="page-sub">共 {{ total ?? '…' }} 套寫真 · 預設優先顯示完整免費且不需要註冊的相簿</p>
-    <div class="filters">
+    <div class="filters gallery-chrome">
       <div class="chips">
         <button class="chip" :class="{ on: !f.category.length }" @click="setCat('')">全部類型</button>
         <button v-for="c in app.meta?.categories || []" :key="c.key" class="chip" :class="{ on: f.category.includes(c.key) }" @click="setCat(c.key)">{{ c.zh }}</button>

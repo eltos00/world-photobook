@@ -1,23 +1,25 @@
 <template>
-  <div class="shell" :class="{ immersive: route.meta.immersive }">
-    <TopNav v-if="!route.meta.immersive && authState.isOwner" />
-    <main v-if="authState.isOwner" class="main">
+  <div class="shell" :class="{ immersive: route.meta.immersive, 'gallery-mode': gallery.canHide.value, 'gallery-hidden': gallery.hidden.value }">
+    <div v-if="!route.meta.immersive && authState.isOwner" class="top-space" :style="{ '--top-height': gallery.topHeight.value + 'px' }">
+      <div ref="top" class="gallery-top" :inert="gallery.hidden.value || activePhotoViewers > 0"><TopNav /></div>
+    </div>
+    <main v-if="authState.isOwner" ref="main" class="main" @click="gallery.wake">
       <router-view v-slot="{ Component }">
-        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery']" :max="12">
+        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery', 'Person', 'History', 'Photobooks']" :max="16">
           <component :is="Component" :key="keyFor(route)" />
         </keep-alive>
       </router-view>
     </main>
-    <nav v-if="!route.meta.immersive && authState.isOwner" class="bottom only-mobile">
+    <nav v-if="!route.meta.immersive && authState.isOwner" class="bottom site-bottom only-mobile" :inert="gallery.hidden.value || activePhotoViewers > 0">
       <router-link v-for="t in tabs" :key="t.to" :to="lastPath[t.to] || t.to" class="tab" :class="{ on: isOn(t.to) }">
         <Icon :name="t.icon" :size="22" :filled="t.icon === 'heart' && isOn(t.to)" />
         <span>{{ t.label }}</span>
       </router-link>
     </nav>
-    <InstallPrompt />
-    <GlobalSearchStatus />
-    <div v-if="pwaState.needRefresh" class="update-bar"><span>有新版本可用</span><button class="btn primary small" @click="applyUpdate">更新</button><button class="btn ghost small" @click="pwaState.needRefresh = false">稍後</button></div>
-    <transition-group name="fade" tag="div" class="toasts">
+    <button v-if="gallery.hidden.value && !activePhotoViewers" class="gallery-wake" aria-label="顯示照片集操作介面" @click="gallery.show"><span /></button>
+    <div v-show="!gallery.hidden.value && !activePhotoViewers && !route.meta.immersive"><InstallPrompt /><GlobalSearchStatus /></div>
+    <div v-if="pwaState.needRefresh && !gallery.hidden.value && !activePhotoViewers && !route.meta.immersive" class="update-bar"><span>有新版本可用</span><button class="btn primary small" @click="applyUpdate">更新</button><button class="btn ghost small" @click="pwaState.needRefresh = false">稍後</button></div>
+    <transition-group v-show="!gallery.hidden.value && !activePhotoViewers && !route.meta.immersive" name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </transition-group>
     <div v-if="(authState.needLogin && authState.ready) || recovering" class="login">
@@ -102,9 +104,14 @@ import { useApp } from './stores/app'
 import { authState, get, refreshAuth } from './api'
 import { sb } from './sb'
 import { authHash } from './authhash'
+import { activePhotoViewers } from './photo-browsing/fullscreen'
+import { useGalleryChrome } from './photo-browsing/gallery'
 
 const app = useApp()
 const route = useRoute()
+const main = ref<HTMLElement>()
+const top = ref<HTMLElement>()
+const gallery = useGalleryChrome(route, main, top)
 const tabs = [
   { to: '/', icon: 'home', label: '首頁' },
   { to: '/photos', icon: 'masonry', label: '照片' },
@@ -245,13 +252,29 @@ onMounted(async () => {
 <style scoped>
 .shell { min-height: 100vh; min-height: 100dvh; }
 .main { padding-top: 0; }
+.top-space { position: sticky; top: 0; z-index: 30; }
 .bottom {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(5, 1fr);
-  padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); background: var(--glass-strong); backdrop-filter: blur(20px);
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left)); background: var(--glass-strong); backdrop-filter: blur(20px);
   border-top: 1px solid var(--line);
 }
-.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; color: var(--muted); font-size: 11px; min-height: 52px; }
+.tab { display: grid; justify-items: center; align-content: center; gap: 2px; white-space: nowrap; min-width: 0; padding: 4px 0; color: var(--muted); font-size: clamp(9px, 2.8vw, 11px); min-height: 44px; }
 .tab.on { color: var(--gold); }
+.gallery-wake { display: none; }
+@media (max-width: 760px) {
+  .gallery-mode .top-space { height: var(--top-height); }
+  .gallery-mode .gallery-top { position: fixed; inset: 0 0 auto; }
+  .gallery-top, .site-bottom { transition: transform 180ms ease, opacity 180ms ease, visibility 0s; }
+  .gallery-hidden .top-space { height: 0; }
+  .gallery-hidden .gallery-top, .gallery-hidden .site-bottom { opacity: 0; pointer-events: none; visibility: hidden; transition-delay: 0s, 0s, 180ms; }
+  .gallery-hidden .gallery-top { transform: translateY(-100%); }
+  .gallery-hidden .site-bottom { transform: translateY(100%); }
+  .gallery-hidden .main :deep(.gallery-chrome) { display: none !important; }
+  .gallery-hidden .main :deep(.page) { padding-bottom: env(safe-area-inset-bottom); }
+  .gallery-wake { display: grid; place-items: center; position: fixed; bottom: env(safe-area-inset-bottom); right: max(5px, env(safe-area-inset-right)); width: 44px; height: 30px; padding: 0; border: 0; background: transparent; z-index: 41; }
+  .gallery-wake span { width: 22px; height: 3px; border-radius: 4px; background: var(--gold); box-shadow: 0 1px 4px #000; opacity: .75; }
+}
+@media (prefers-reduced-motion: reduce) { .gallery-top, .site-bottom { transition: none !important; } }
 .toasts { position: fixed; z-index: 100; left: 50%; transform: translateX(-50%); bottom: calc(90px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
 .toast { background: var(--glass-strong); border: 1px solid var(--line-strong); padding: 10px 18px; border-radius: 999px; backdrop-filter: blur(14px);
   box-shadow: var(--shadow); font-size: 14px; white-space: nowrap; }

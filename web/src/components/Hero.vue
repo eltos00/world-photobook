@@ -3,7 +3,7 @@
            @touchstart.passive="ts" @touchend.passive="te">
     <transition name="hero" mode="out-in">
       <router-link :key="cur.id" :to="`/album/${cur.id}`" class="slide">
-        <div class="bgimg"><Cover :album="cur" ratio="auto" :width="1400" /></div>
+        <div class="bgimg" @click="openAlbumCover($event, router, cur)"><Cover :album="cur" ratio="auto" :width="1400" /></div>
         <div class="shade" />
         <div class="txt">
           <div class="eyebrow">{{ cur.fav ? '我的收藏精選' : '近期新增' }}</div>
@@ -18,19 +18,22 @@
         </div>
       </router-link>
     </transition>
-    <button class="nav l icon-btn" aria-label="上一個" @click="step(-1)"><Icon name="chevronLeft" /></button>
-    <button class="nav r icon-btn" aria-label="下一個" @click="step(1)"><Icon name="chevronRight" /></button>
-    <div class="dots"><button v-for="(a, i) in items" :key="a.id" :class="{ on: i === idx }" :aria-label="`第 ${i + 1} 個`" @click="idx = i" /></div>
+    <button class="nav l icon-btn gallery-chrome" aria-label="上一個" @click="step(-1)"><Icon name="chevronLeft" /></button>
+    <button class="nav r icon-btn gallery-chrome" aria-label="下一個" @click="step(1)"><Icon name="chevronRight" /></button>
+    <div class="dots gallery-chrome"><button v-for="(a, i) in items" :key="a.id" :class="{ on: i === idx }" :aria-label="`第 ${i + 1} 個`" @click="idx = i" /></div>
   </section>
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { openAlbumCover } from '../photo-browsing/fullscreen'
 import Cover from './Cover.vue'
 import FreeBadge from './FreeBadge.vue'
 import Icon from './Icon.vue'
 import { useApp } from '../stores/app'
 const props = defineProps<{ items: any[] }>()
 const app = useApp()
+const router = useRouter()
 const idx = ref(0)
 const pause = ref(false)
 const cur = computed(() => props.items[idx.value % Math.max(1, props.items.length)])
@@ -48,7 +51,7 @@ const te = (e: TouchEvent) => { const dx = e.changedTouches[0].clientX - x0; if 
 .bgimg { position: absolute; inset: 0; }
 .bgimg :deep(.cover) { height: 100%; }
 .bgimg :deep(img) { object-position: center 25%; }
-.shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,8,10,.92) 0%, rgba(8,8,10,.55) 42%, transparent 75%),
+.shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(8,8,10,.92) 0%, rgba(8,8,10,.55) 42%, transparent 75%),
   linear-gradient(0deg, rgba(8,8,10,.7), transparent 40%); }
 .txt { position: absolute; left: clamp(20px, 5vw, 64px); bottom: clamp(26px, 6vh, 60px); max-width: min(560px, 80%); display: grid; gap: 14px; color: #efe6d2; }
 h1 { margin: 0; font-size: clamp(24px, 3.6vw, 44px); line-height: 1.2; font-weight: 500; letter-spacing: .03em;

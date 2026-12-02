@@ -1,11 +1,11 @@
 <template>
   <div class="page">
-    <form class="big-search" @submit.prevent="submit">
+    <form class="big-search gallery-chrome" @submit.prevent="submit">
       <Icon name="search" :size="22" />
       <input v-model="q" type="search" placeholder="例如：日本成年女星最新比基尼寫真" enterkeyhint="search" />
       <button class="btn primary">搜尋</button>
     </form>
-    <div v-if="!active" class="examples">
+    <div v-if="!active" class="examples gallery-chrome">
       <div class="eyebrow">試試自然語言搜尋</div>
       <div class="chips wrap">
         <button v-for="e in examples" :key="e" class="chip" @click="q = e; submit()">{{ e }}</button>
@@ -13,7 +13,7 @@
     </div>
 
     <template v-if="active">
-      <div class="parsed row">
+      <div class="parsed row gallery-chrome">
         <span class="muted">解析：</span>
         <span v-for="c in parsed?.categories || []" :key="'c' + c" class="badge free">{{ app.catName(c) }}</span>
         <span v-for="c in parsed?.countries || []" :key="'n' + c" class="badge">{{ app.countryName(c) }}</span>
@@ -25,7 +25,7 @@
         <router-link class="btn small primary" :to="{ path: '/brave', query: { q: String(route.query.q || '') } }">用 Brave 搜尋全網圖片</router-link>
         <button v-if="!lastRes?.name" class="btn small" :disabled="aiBusy" @click="aiSearch"><Icon name="sparkle" :size="15" />{{ aiBusy ? '本機 AI 翻譯中…' : '本機 AI 翻成日／韓／英搜尋' }}</button>
       </div>
-      <div v-if="lastRes?.name" class="panel namehit">
+      <div v-if="lastRes?.name" class="panel namehit gallery-chrome">
         <div class="row">
           <Icon name="globe" :size="16" />
           <span>已自動轉換語言：<b>{{ lastRes.name.label }}</b></span>
@@ -41,12 +41,12 @@
         </div>
         <router-link v-else-if="lastRes.name.local_id" class="btn small primary" :to="`/person/${lastRes.name.local_id}`">查看她的照片與寫真集</router-link>
       </div>
-      <div v-if="showExpand && expansion" class="panel expand">
+      <div v-if="showExpand && expansion" class="panel expand gallery-chrome">
         <div class="muted" style="font-size:13px">送往外部來源的搜尋詞：</div>
         <div class="chips wrap"><span v-for="x in expansion.queries" :key="x" class="chip">{{ x }}</span></div>
       </div>
 
-      <div class="tabs">
+      <div class="tabs gallery-chrome">
         <button :class="{ on: tab === 'local' }" @click="tab = 'local'">本機資料庫 <small>{{ total ?? '' }}</small></button>
         <button :class="{ on: tab === 'live' }" @click="tab = 'live'">已知來源搜尋</button>
         <button :class="{ on: tab === 'global' }" @click="tab = 'global'; if (!disc) discover()">全球新來源探索</button>
@@ -137,6 +137,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
@@ -202,7 +203,9 @@ function submit() { router.replace({ query: q.value.trim() ? { q: q.value.trim()
 const pics = ref<Record<string, { url: string; w: number | null }[]>>({})
 watch(() => route.query.q, v => {
   if (route.name !== 'search') return
-  q.value = String(v || '')
+  const term = String(v || '')
+  if (term === active.value) return
+  q.value = term
   active.value = q.value
   liveRes.value = null; disc.value = null; tab.value = 'local'
   // 同一個搜尋字：還原上次的分頁與結果（網站重新整理後也保留），不用重新搜尋
@@ -254,6 +257,7 @@ async function loadPics() {
 function dropPic(page: string, url: string) { pics.value = { ...pics.value, [page]: (pics.value[page] || []).filter((x) => x.url !== url) } }
 const viewer = ref<{ photos: any[]; start: number; title: string } | null>(null)
 function openPics(r: any, i: number) {
+  requestPhotoFullscreen()
   viewer.value = { start: i, title: clean(r.title), photos: pics.value[r.url].map((x) => ({ image_url: x.url, thumb_url: x.url, page_url: r.url, title: clean(r.title), width: x.w, height: null, display: true })) }
 }
 function saveSearchState() {

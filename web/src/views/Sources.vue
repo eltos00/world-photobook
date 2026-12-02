@@ -160,7 +160,7 @@
       <div v-if="braveRes" class="small">{{ braveRes.message }}<span v-if="braveRes.hidden_nsfw || braveRes.hidden_minor_hint" class="muted"> · 已排除：裸露 {{ braveRes.hidden_nsfw }}、未成年線索 {{ braveRes.hidden_minor_hint }}</span></div>
       <div v-if="braveRes" class="muted small">關鍵字：{{ braveRes.queries?.join('、') }}</div>
       <div class="bmasonry">
-        <button v-for="(p, i) in braveRes?.items || []" :key="p.id" class="btile" @click="vStart = i; vOpen = true">
+        <button v-for="(p, i) in braveRes?.items || []" :key="p.id" class="btile" @click="requestPhotoFullscreen(); vStart = i; vOpen = true">
           <img :src="p.thumb_url" loading="lazy" referrerpolicy="no-referrer" alt="" />
         </button>
       </div>
@@ -195,6 +195,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import FavButton from '../components/FavButton.vue'

@@ -78,6 +78,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Cover from '../components/Cover.vue'
@@ -113,7 +114,7 @@ async function load() {
 }
 watch(() => props.id, load, { immediate: true })
 get('/ai').then(r => (aiOn.value = !!r.enabled)).catch(() => {})
-function view(i: number) { router.push({ name: 'viewer', params: { id: props.id }, query: { i: String(i) } }) }
+function view(i: number) { requestPhotoFullscreen(); router.push({ name: 'viewer', params: { id: props.id }, query: { i: String(i) } }) }
 function markOpen() { post(`/albums/${props.id}/history`, { index: 0, open: true }).catch(() => {}) }
 async function checkLink() {
   checking.value = true

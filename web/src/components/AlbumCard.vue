@@ -1,8 +1,8 @@
 <template>
   <router-link :to="`/album/${album.id}`" class="card" :class="[mode]">
-    <div class="media">
+    <div class="media" @click="openAlbumCover($event, router, album)">
       <Cover :album="album" :ratio="ratio" :width="mode === 'large' ? 900 : 480" />
-      <div class="over">
+      <div class="over gallery-chrome">
         <div class="tl">
           <FreeBadge :status="album.free_status" />
           <span v-if="album.display_allowed" class="badge ok" title="具站內展示授權">站內</span>
@@ -28,14 +28,17 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import Cover from './Cover.vue'
 import FreeBadge from './FreeBadge.vue'
 import FavButton from './FavButton.vue'
 import Icon from './Icon.vue'
 import { useApp } from '../stores/app'
 import type { AlbumCard } from '../api'
+import { openAlbumCover } from '../photo-browsing/fullscreen'
 const props = withDefaults(defineProps<{ album: AlbumCard; mode?: string }>(), { mode: 'grid' })
 const app = useApp()
+const router = useRouter()
 // 瀑布流：依 id 產生穩定的不同高度
 const ratio = computed(() => props.mode === 'large' ? '16 / 10' : props.mode === 'masonry' ? ['3 / 4', '2 / 3', '4 / 5', '3 / 4.4'][props.album.id % 4] : '3 / 4')
 </script>
