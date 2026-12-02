@@ -1,0 +1,16 @@
+import { ref } from 'vue'
+
+export type PageMode = 'SEARCH_FORM' | 'SEARCH_RUNNING' | 'SEARCH_RESULTS' | 'GALLERY' | 'PHOTO_VIEWER' | 'SETTINGS' | 'EDITOR'
+
+export const imageSearchMode = ref<PageMode>('SEARCH_FORM')
+
+const galleries = new Set(['home', 'photos', 'browse', 'search', 'discovery', 'favorites', 'history', 'person', 'photobooks', 'album', 'ai-album'])
+const editors = new Set(['agent', 'check', 'review', 'photo-review', 'sources'])
+
+export function pageMode(name: string, view: unknown, viewerOpen: boolean): PageMode {
+  if (viewerOpen || name === 'viewer' || name === 'photobook') return 'PHOTO_VIEWER'
+  if (name === 'brave') return imageSearchMode.value
+  if (view === 'diagnostics') return 'SETTINGS'
+  if (galleries.has(name)) return 'GALLERY'
+  return editors.has(name) ? 'EDITOR' : 'SETTINGS'
+}

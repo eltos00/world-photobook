@@ -240,11 +240,11 @@ async function callFn(fn: string, body: any) {
   return j;
 }
 const freeEngineSearch = (engines: string[], p: any) => callFn("wp-search", { action: "multi_search", mode: "free", engines, theme: p.theme || "custom", q: p.q || "", region: p.region || "global",
-  target: p.target || 100, min_edge: p.min_edge || 0, exclude_seen: false, seed: p.seed || "" });
+  target: p.target || 100, min_edge: p.min_edge || 0, exclude_seen: false, seed: p.seed || "", page: p.page, recent_years: p.recent_years });
 const braveImages = (p: any) => callFn("wp-search", { action: "multi_search", mode: "brave", engines: ["brave_images"], theme: p.theme || "custom", q: p.q || "", region: p.region || "global",
-  target: p.target || 100, max_calls: Math.min(5, p.max_calls || 1), min_edge: p.min_edge || 0, exclude_seen: p.exclude_seen !== false, seed: p.seed || "" });
+  target: p.target || 100, max_calls: Math.min(5, p.max_calls || 1), min_edge: p.min_edge || 0, exclude_seen: p.exclude_seen !== false, seed: p.seed || "", lang: p.lang, orientation: p.orientation });
 // Google 圖片：經由 wp-gw 搜尋閘道（Serper → SerpApi，原子化額度預留；Brave 由下方補充流程另行處理）
-const GL: Record<string, string> = { tw: "tw", jp: "jp", kr: "kr", cn: "tw", th: "th", vn: "vn", us: "us", gb: "gb", fr: "fr", de: "de", it: "it", es: "es", br: "br", global: "" };
+const GL: Record<string, string> = { hk: "hk", mx: "mx", au: "au", tw: "tw", jp: "jp", kr: "kr", cn: "tw", th: "th", vn: "vn", us: "us", gb: "gb", fr: "fr", de: "de", it: "it", es: "es", br: "br", global: "" };
 async function googleImages(p: { q: string; lang: string; region: string; page?: number }) {
   const d = await callFn("wp-gw", { action: "search", kind: "images", q: p.q, lang: p.lang, country: GL[p.region] || "", page: p.page || 1, exclude: ["brave", "gemini"] });
   if (!d.ok) {
@@ -277,7 +277,10 @@ async function union(p: any) {
   const target = Math.min(500, Math.max(10, Number(p.target) || 200));
   const minEdge = Number(p.min_edge || 0);
   const orient = p.orientation === "portrait" || p.orientation === "landscape" ? p.orientation : "";
-  const lang = REGION_LANG[p.region] || "en";
+  const requested = String(p.lang || "");
+  const lang = /^(zh-hant|zh-hans|en|ja|ko|th|fr|de|es|pt)$/.test(requested) ? requested : REGION_LANG[p.region] || "en";
+  const stockLang = lang.startsWith("zh-") ? "zh" : lang;
+  const firstPage = Math.floor(Math.min(10, Math.max(1, Number(p.page) || 1)));
   const picked: string[] = Array.isArray(p.engines) && p.engines.length ? p.engines : ["unsplash", "pixabay", "openverse", "commons", "internet_archive", "google_images", "brave_images"];
   const braveCalls = p.mode === "free" ? 0 : Math.min(5, Math.max(0, Number(p.brave_calls ?? 1)));
   const { data: rows } = await db().from("wp_engines").select("key,name,enabled").in("key", ["unsplash", "pixabay", "openverse", "commons", "internet_archive", "brave_images"]);
@@ -298,19 +301,19 @@ async function union(p: any) {
   const uOrient = orient === "portrait" ? "portrait" : orient === "landscape" ? "landscape" : "";
   const pOrient = orient === "portrait" ? "vertical" : orient === "landscape" ? "horizontal" : "";
   if (picked.includes("unsplash") && enabled.has("unsplash")) {
-    run("unsplash", () => unsplashPhotos({ q: queryFor(theme, q, "en"), orientation: uOrient, page: 1 }), (d) => d.items);
+    run("unsplash", () => unsplashPhotos({ q: queryFor(theme, q, "en"), orientation: uOrient, page: firstPage, lang: p.lang ? stockLang : undefined }), (d) => d.items);
   } else stat("unsplash").status = picked.includes("unsplash") ? "disabled" : "off_by_user";
   if (picked.includes("pixabay") && enabled.has("pixabay")) {
-    run("pixabay", () => pixabay({ q: queryFor(theme, q, lang), lang, orientation: pOrient, min_width: minEdge ? Math.min(minEdge, 1280) : 0, category: theme === "custom" ? "" : "fashion", per_page: 100 }), (d) => d.items);
+    run("pixabay", () => pixabay({ q: queryFor(theme, q, stockLang), lang: stockLang, page: firstPage, orientation: pOrient, min_width: minEdge ? Math.min(minEdge, 1280) : 0, category: theme === "custom" ? "" : "fashion", per_page: 100 }), (d) => d.items);
   } else stat("pixabay").status = picked.includes("pixabay") ? "disabled" : "off_by_user";
   if (picked.includes("google_images")) {
-    run("google_images", async () => { const d = await googleImages({ q: queryFor(theme, q, lang), lang, region: p.region || "global" }); stat("google_images").name = `Google 圖片（${d.provider}）`; return d; }, (d) => d.items);
+    run("google_images", async () => { const d = await googleImages({ q: queryFor(theme, q, stockLang), lang, region: p.region || "global", page: firstPage }); stat("google_images").name = `Google 圖片（${d.provider}）`; return d; }, (d) => d.items);
   }
   const old = ["openverse", "commons", "internet_archive"].filter((k) => picked.includes(k) && enabled.has(k));
   if (old.length) jobs.push((async () => {
     const t1 = Date.now();
     try {
-      const d = await freeEngineSearch(old, { theme: theme === "custom" ? "custom" : theme, q: q || queryFor(theme, "", "en"), region: p.region, target, min_edge: minEdge, seed: p.seed });
+      const d = await freeEngineSearch(old, { theme: theme === "custom" ? "custom" : theme, q: q || queryFor(theme, "", "en"), region: p.region, target, min_edge: minEdge, seed: p.seed, page: firstPage, recent_years: p.recent_years });
       for (const [k, v] of Object.entries(d.per_engine || {})) if (old.includes(k)) per[k] = v;
       all.push(...(d.items || []));
       hidden.art = (hidden.art || 0) + (d.totals?.hidden_art || 0); hidden.nsfw = (hidden.nsfw || 0) + (d.totals?.hidden_nsfw || 0); hidden.minor = (hidden.minor || 0) + (d.totals?.hidden_minor_hint || 0);
@@ -320,11 +323,12 @@ async function union(p: any) {
   // Google 圖片續頁：其他來源合計太少（例如 Brave 安全搜尋把內衣類關鍵字整批過濾）時，再多取最多 2 頁（每頁 10 張＝1 點）
   const gs = per.google_images;
   if (gs && gs.ok && !gs.errors && picked.includes("google_images")) {
+    gs.pages = firstPage;
     const enough = Math.min(40, target);
-    for (let page = 2; page <= 3 && all.length < enough; page++) {
+    for (let page = firstPage + 1; page <= Math.min(5, firstPage + 2) && all.length < enough; page++) {
       const t1 = Date.now();
       try {
-        const d = await googleImages({ q: queryFor(theme, q, lang), lang, region: p.region || "global", page });
+        const d = await googleImages({ q: queryFor(theme, q, stockLang), lang, region: p.region || "global", page });
         gs.calls += d.api_calls ?? 1; gs.ok++; gs.raw += d.items.length; all.push(...d.items); addHidden(d.hidden);
         gs.pages = page; gs.ms += Date.now() - t1;
         if (d.items.length < 8) break; // 已到最後一頁
@@ -356,7 +360,7 @@ async function union(p: any) {
   if (uniq.length < target && braveCalls > 0 && picked.includes("brave_images") && enabled.has("brave_images")) {
     const t1 = Date.now();
     try {
-      const d = await braveImages({ theme: theme === "custom" ? "custom" : theme, q, region: p.region, target: target - uniq.length, max_calls: braveCalls, min_edge: minEdge, seed: p.seed, exclude_seen: p.exclude_seen });
+      const d = await braveImages({ theme: theme === "custom" ? "custom" : theme, q, region: p.region, target: target - uniq.length, max_calls: braveCalls, min_edge: minEdge, seed: p.seed, exclude_seen: p.exclude_seen, lang: p.lang, orientation: orient });
       per.brave_images = { ...(d.per_engine?.brave_images || {}), name: name.brave_images || "Brave", note: "免費圖庫數量不足，由 Brave 補充" };
       // Brave 圖片 API 的安全搜尋只有 off／strict；本站固定 strict，內衣類關鍵字常被整批過濾（回應成功但 0 張）
       if (per.brave_images.ok && !per.brave_images.raw && SAFE_STRICT_HIT.test(q || queryFor(theme, "", lang)))

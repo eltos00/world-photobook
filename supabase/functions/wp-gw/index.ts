@@ -104,7 +104,7 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
 }
 
 // ── 各來源的實際呼叫（只取官方 API 回傳的公開資料）──
-const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
+const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", "zh-hans": "zh-cn", de: "de", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
 const glOf = (country: string) => (country && country !== "ALL" ? country.toLowerCase() : "");
 interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string; snippets?: string[] }
 interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; article_title?: string; site_name?: string; width: number | null; height: number | null }

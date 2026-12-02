@@ -128,7 +128,7 @@
           <button class="chip" :class="{ on: !theme }" @click="theme = ''; setTab(tab)">全部</button>
           <button v-for="t in themeChips" :key="t.k" class="chip" :class="{ on: theme === t.k }" @click="theme = t.k; setTab(tab)">{{ app.catName(t.k) }} {{ t.n }}</button>
         </div>
-        <div class="pgrid">
+        <div class="pgrid" data-photo-wall>
           <button v-for="(ph, i) in photos" :key="ph.id" type="button" class="pcell" @click="openPhoto(i)" :aria-label="`開啟第 ${i + 1} 張照片`">
             <img :src="(ph.thumb_url || ph.image_url).replace(/\/\d+px-/, '/400px-')" loading="lazy" referrerpolicy="no-referrer" :alt="ph.title || ''" />
           </button>

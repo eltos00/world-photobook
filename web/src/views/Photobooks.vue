@@ -7,7 +7,7 @@
       <button class="btn primary" @click="open = true"><Icon name="plus" :size="16" />建立寫真集</button>
       <router-link to="/photo-review" class="btn small">待確認照片</router-link>
     </div>
-    <div class="grid">
+    <div class="grid" data-photo-wall>
       <PhotobookCard v-for="b in items" :key="b.id" :b="b" />
     </div>
     <div v-if="!items.length && !loading" class="empty"><div class="serif">尚無虛擬寫真集</div>當人物累積 10 張以上合格照片時，系統會自動建立動態寫真集；你也可以手動建立。</div>

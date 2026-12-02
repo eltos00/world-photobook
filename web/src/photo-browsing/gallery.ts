@@ -2,15 +2,21 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, t
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import { activePhotoViewers } from './fullscreen'
 import { photoSettings } from './preferences'
+import { pageMode } from './modes'
 
-const galleries = new Set(['home', 'photos', 'browse', 'search', 'brave', 'discovery', 'favorites', 'history', 'person', 'photobooks', 'album', 'ai-album'])
 const interactive = 'button, a, img, input, textarea, select, label, summary, [contenteditable], [role="dialog"], [role="button"]'
 
 export function useGalleryChrome(route: RouteLocationNormalizedLoaded, main: Ref<HTMLElement | undefined>, top: Ref<HTMLElement | undefined>) {
   const mobile = ref(false)
   const modes = reactive(new Map<string, boolean>())
-  const canHide = computed(() => mobile.value && galleries.has(String(route.name)) && route.query.view !== 'diagnostics' && photoSettings.gallery)
-  const hidden = computed(() => canHide.value && modes.get(route.fullPath) === true)
+  const mode = computed(() => pageMode(String(route.name), route.query.view, activePhotoViewers.value > 0))
+  const browsable = computed(() => mode.value === 'GALLERY' || mode.value === 'SEARCH_RESULTS')
+  const canHide = computed(() => mobile.value && browsable.value && photoSettings.gallery)
+  watch([mode, () => route.fullPath], ([next, path]) => {
+    gesture = undefined
+    if (next !== 'GALLERY' && next !== 'SEARCH_RESULTS' && next !== 'PHOTO_VIEWER') modes.delete(path)
+  })
+  const hidden = computed(() => mobile.value && photoSettings.gallery && (browsable.value || activePhotoViewers.value > 0) && modes.get(route.fullPath) === true)
   const topHeight = ref(0)
   let sizeObserver: ResizeObserver | undefined
   watch(top, (element) => {
@@ -32,7 +38,7 @@ export function useGalleryChrome(route: RouteLocationNormalizedLoaded, main: Ref
     const path = route.fullPath
     const anchor = innerHeight / 2
     // 以畫面附近的照片保留捲動位置，讓工具列騰出高度時照片不跳動。
-    const images = main.value?.querySelectorAll('img')
+    const images = main.value?.querySelectorAll<HTMLImageElement>('[data-photo-wall] img')
     let image: HTMLImageElement | undefined
     let nearest = Infinity
     if (images) for (const candidate of images) {
@@ -53,21 +59,24 @@ export function useGalleryChrome(route: RouteLocationNormalizedLoaded, main: Ref
 
   function begin(e: TouchEvent) {
     const touch = e.touches[0]
-    gesture = e.touches.length === 1 && touch && available() && !blocked(e.target) ? { x: touch.clientX, y: touch.clientY } : undefined
+    if (hidden.value && e.target instanceof Element && e.target.closest('[data-photo-controls], form')) void change(false)
+    gesture = e.touches.length === 1 && touch && available() && onPhotoWall(e.target) ? { x: touch.clientX, y: touch.clientY } : undefined
   }
-  function blocked(target: EventTarget | null) {
-    return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable], .gallery-top, .site-bottom, .gallery-wake, [role="dialog"]')
+  function onPhotoWall(target: EventTarget | null) {
+    if (!(target instanceof Element) || target.closest('form, input, textarea, select, [contenteditable], [data-photo-controls], .gallery-chrome, [role="dialog"]')) return false
+    return !!target.closest('[data-photo-wall]')?.querySelector('img')
   }
   function move(e: TouchEvent) {
     const t = e.touches[0]
-    if (!gesture || e.touches.length !== 1 || !t || hidden.value) return
+    if (!gesture || !available() || e.touches.length !== 1 || !t || hidden.value) return
     if (Math.abs(t.clientY - gesture.y) > Math.max(22, Math.abs(t.clientX - gesture.x) * 1.25)) {
       gesture = undefined
       if (document.documentElement.scrollHeight > innerHeight + 16) void change(true)
     }
   }
   function wheel(e: WheelEvent) {
-    if (!blocked(e.target) && Math.abs(e.deltaY) > 8 && Math.abs(e.deltaY) > Math.abs(e.deltaX) &&
+    if (hidden.value && e.target instanceof Element && e.target.closest('[data-photo-controls], form')) void change(false)
+    if (onPhotoWall(e.target) && Math.abs(e.deltaY) > 8 && Math.abs(e.deltaY) > Math.abs(e.deltaX) &&
         document.documentElement.scrollHeight > innerHeight + 16) void change(true)
   }
   function wake(e: MouseEvent) {
@@ -78,16 +87,10 @@ export function useGalleryChrome(route: RouteLocationNormalizedLoaded, main: Ref
   onMounted(() => {
     resize()
     media.addEventListener('change', resize)
-    window.addEventListener('touchstart', begin, { passive: true })
-    window.addEventListener('touchmove', move, { passive: true })
-    window.addEventListener('wheel', wheel, { passive: true })
   })
   onBeforeUnmount(() => {
     sizeObserver?.disconnect()
     media.removeEventListener('change', resize)
-    window.removeEventListener('touchstart', begin)
-    window.removeEventListener('touchmove', move)
-    window.removeEventListener('wheel', wheel)
   })
-  return { canHide, hidden, topHeight, wake, show: () => change(false) }
+  return { canHide, hidden, topHeight, begin, move, wheel, wake, show: () => change(false) }
 }

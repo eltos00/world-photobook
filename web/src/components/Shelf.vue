@@ -7,7 +7,7 @@
       </div>
       <router-link v-if="to" :to="to" class="more">查看全部 <Icon name="chevronRight" :size="16" /></router-link>
     </div>
-    <div v-if="items.length" class="track" ref="track">
+    <div v-if="items.length" class="track" data-photo-wall ref="track">
       <div v-for="a in items" :key="a.id" class="cell"><AlbumCard :album="a" mode="grid" /></div>
     </div>
     <div v-else class="muted none">{{ emptyText }}</div>
