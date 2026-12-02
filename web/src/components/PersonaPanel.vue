@@ -215,7 +215,7 @@ import { browsePersona, publicFactKeys, sizeKeys } from '../image-analysis/brows
 import { sourceUrl } from '../image-analysis/sizes'
 import { forgetVision, getVision, pageInfo, type Field, type Vision } from '../persona'
 import { analyze } from '../vision'
-import { evidenceText, mergePhotoEvidence, namesFromPhoto, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
+import { evidenceText, mergePhotoEvidence, namesFromPhoto, normalizedPersonName, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
 import { photoSearchContext, searchResearch, type PersonSearchContext } from '../image-analysis/person-search-context'
 import { findPeople, personName, readProfile, lookupPublicProfile, taggedKey, taggedPerson, type LookupAttempt, type Observation, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, fieldValue, profileFacts } from '../image-analysis/profile-fields'
@@ -342,7 +342,8 @@ const liveResearch = computed(() => {
   if (!context || !subject) return undefined
   const run = searchResearch(context.searchSessionId)
   return run && (subject.personId ? run.subject.personId===subject.personId :
-    !run.subject.personId && run.subject.source===subject.source) ? run : undefined
+    !run.subject.personId && run.subject.source===subject.source &&
+      normalizedPersonName(run.subject.name)===normalizedPersonName(subject.name)) ? run : undefined
 })
 const presentedResearch = computed(() => useSessionResearch.value && liveResearch.value ? liveResearch.value.queue : research)
 const displayedRecords = computed(() => ({...liveResearch.value?.records,...researchRecords.value}))
@@ -749,7 +750,7 @@ function runResearch(fields: ResearchField[], refresh = false) {
     },
   })
 }
-watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const, async ([photo, panelOpen, visible], _, cleanup) => {
+watch(() => [props.photo, open.value, props.visible, tagRevision.value, corrections.value.name] as const, async ([photo, panelOpen, visible, savedName], _, cleanup) => {
   const ctl = new AbortController()
   cleanup(() => { ctl.abort(); research.stop() })
   profile.value = null
@@ -773,7 +774,9 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const
   if (!panelOpen || !visible) return
   function updateNames(item:PhotoEvidence) {
     const context = searchPerson.value
-    const names = namesFromPhoto(item,context?.targetPersonName ? [context.targetPersonName,...context.personAliases] : [])
+    const extracted = namesFromPhoto(item,context?.targetPersonName ? [context.targetPersonName,...context.personAliases] : [])
+    const names = savedName ? {name:savedName,reliable:true,method:'已保存的手動修正',reason:'',
+      candidates:[...new Set([savedName,...extracted.candidates])]} : extracted
     extractedName.value = names
     explicitName.value = names.name
     candidates.value = names.candidates
@@ -826,7 +829,7 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const
       if (linked) profile.value = linked
     }
     const context = searchPerson.value && photoSearchContext(mergePhotoEvidence(photo,evidence.value || {}),searchPerson.value)
-    if (!profile.value && context?.personAssociationStatus==='source-candidate' && context.targetPersonId) {
+    if (!profile.value && !savedName && context?.personAssociationStatus==='source-candidate' && context.targetPersonId) {
       targetProfile.value = await readProfile(context.targetPersonId).catch(()=>null)
       if (ctl.signal.aborted) return
     }
