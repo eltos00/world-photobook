@@ -148,7 +148,7 @@ async function serperImages(key: string, a: any): Promise<ImgHit[]> {
   if (glOf(a.country)) body.gl = glOf(a.country);
   if (LANG_HL[a.lang]) body.hl = LANG_HL[a.lang];
   const j = await fetchJson("https://google.serper.dev/images", { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, "Serper");
-  return (j.images || []).map((x: any) => ({ page_url: x.link, image_url: x.imageUrl, thumb: x.thumbnailUrl || x.imageUrl, title: x.title || "", width: x.imageWidth || null, height: x.imageHeight || null }));
+  return (j.images || []).map((x: any) => ({ page_url: x.link, image_url: x.imageUrl, thumb: x.thumbnailUrl || x.imageUrl, title: x.title || "", site_name: String(x.source || "").slice(0,160), article_title: String(x.title || "").slice(0,400), width: x.imageWidth || null, height: x.imageHeight || null }));
 }
 async function serpapiWeb(key: string, a: any): Promise<WebHit[]> {
   const p = new URLSearchParams({ engine: "google", q: a.q, api_key: key, num: "10", safe: "active" });
@@ -276,6 +276,11 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
       case "search": return json(await search(b));
+      case "explore_search": {
+        if (!["serper","brave"].includes(b.provider) || !["web","images"].includes(b.kind)) return json({error:"搜尋引擎或類型無效"},400);
+        return json(await search({ ...b, prefer:b.provider, exclude:ORDER[b.kind as "web"|"images"].filter(provider=>provider!==b.provider), maxCalls:1,
+          count:b.kind==="images" ? 70 : 10 }));
+      }
       case "commons_search": return json(await commonsSearch(b));
       case "person_research": return json(await researchPerson(b, search));
       case "person_profile": return json(await lookupPerson(b, ["gemini"], search)); // 與線上版一致：Brave 停用或用完時改用 Serper／SerpApi（只用免費額度）

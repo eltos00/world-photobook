@@ -68,16 +68,19 @@ export function useGalleryChrome(route: RouteLocationNormalizedLoaded, main: Ref
   }
   function move(e: TouchEvent) {
     const t = e.touches[0]
-    if (!gesture || !available() || e.touches.length !== 1 || !t || hidden.value) return
+    if (!gesture || !available() || e.touches.length !== 1 || !t) return
+    if (hidden.value && route.name !== 'agent') return
     if (Math.abs(t.clientY - gesture.y) > Math.max(22, Math.abs(t.clientX - gesture.x) * 1.25)) {
+      const scrollDown = t.clientY < gesture.y
       gesture = undefined
-      if (document.documentElement.scrollHeight > innerHeight + 16) void change(true)
+      if (route.name === 'agent' && scrollDown === hidden.value) return
+      if (document.documentElement.scrollHeight > innerHeight + 16) void change(route.name !== 'agent' || scrollDown)
     }
   }
   function wheel(e: WheelEvent) {
     if (hidden.value && e.target instanceof Element && e.target.closest('[data-photo-controls], form')) void change(false)
     if (onPhotoWall(e.target) && Math.abs(e.deltaY) > 8 && Math.abs(e.deltaY) > Math.abs(e.deltaX) &&
-        document.documentElement.scrollHeight > innerHeight + 16) void change(true)
+        document.documentElement.scrollHeight > innerHeight + 16) void change(route.name !== 'agent' || e.deltaY > 0)
   }
   function wake(e: MouseEvent) {
     if (hidden.value && e.target instanceof Element && !e.target.closest(interactive)) void change(false)

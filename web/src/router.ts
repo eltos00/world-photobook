@@ -26,6 +26,7 @@ export const router = createRouter({
     { path: '/api-center', name: 'api-center', component: () => import('./views/ApiCenter.vue') },
     { path: '/ai-album', name: 'ai-album', component: () => import('./views/SrAlbum.vue') },
     { path: '/agent', name: 'agent', component: () => import('./views/Agent.vue') },
+    { path: '/agent-tools', name: 'agent-tools', component: () => import('./views/AgentTools.vue') },
     { path: '/search-diagnostics', redirect: { name:'discovery', query:{ view:'diagnostics' } } },
     { path: '/search-gallery', redirect: { name:'discovery', query:{ view:'history' } } },
     { path: '/discovery', name: 'discovery', component: () => import('./views/Discovery.vue') },

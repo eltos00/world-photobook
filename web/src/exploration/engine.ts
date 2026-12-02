@@ -1,0 +1,379 @@
+import { reactive } from 'vue'
+import { get, gwCall } from '../api'
+import { findPeople } from '../image-analysis/people-store'
+import { sb } from '../sb'
+import { readSearchMemory, syncSearchMemory, writeSearchMemory } from '../global-search/memory'
+import { capState, describe, getCaption } from '../caption'
+import { smolCachedModel } from '../image-analysis/model-cache'
+import { resolveImageInput } from '../image-analysis/image-input'
+import { limitFor, possiblePersonMention, queryFor, type Depth, type Engine, type Intent, type Job, type Kind, type Provider } from './intent'
+import { emptyPreferences, isBlocked, normalizeResult, preferenceKeys, ResultQualityRanker, type Preferences, type Result, type Sort } from './quality'
+
+type Phase = 'idle'|'sources'|'images'|'refine'|'vision'|'done'|'stopped'|'error'
+type Log = Job & { calls:number; received:number; accepted:number; error:string }
+type Run = {
+  id:string; key:string; intent:Intent; engine:Engine; depth:Depth; limit:number; target:number; at:number; sort:Sort; group?:string;
+  phase:Phase; calls:number; examined:number; results:Result[]; log:Log[]; message:string; omitted:number; vision:number;
+}
+type Options = {engine:Engine;depth:Depth;custom:number;visual:boolean}
+type Form = {q:string;engine:Engine;depth:Depth;custom:number;visual:boolean;aim:'mixed'|'web'|'images';person:string;brand:string;country:string;language:string}
+const blankForm = ():Form => ({q:'',engine:'smart',depth:'quick',custom:5,visual:true,aim:'mixed',person:'',brand:'',country:'',language:''})
+export const exploration = reactive({ owner:'',ready:false,running:false,active:'', runs:{} as Record<string,Run>,
+  form:blankForm(), pref:emptyPreferences(), albums:[] as any[], status:'', usage:[] as any[] })
+const runKey = (id:string) => 'explore:run:'+id
+const settingsKey = 'explore:settings'
+const preferenceKey = 'explore:preferences'
+let request:AbortController|undefined
+let generation = 0
+let syncTimer = 0
+let formTimer = 0
+let initialized:Promise<void>|undefined
+
+function mergeMemory(records:Awaited<ReturnType<typeof readSearchMemory>>, replace:boolean) {
+  const saved = records[settingsKey]?.payload as {form?:Form;active?:string}|undefined
+  if (replace && saved?.form) exploration.form = { ...blankForm(), ...saved.form }
+  const preferences = records[preferenceKey]?.payload as Preferences|undefined
+  if (replace && preferences) exploration.pref = {...emptyPreferences(),...preferences}
+  for (const [key,row] of Object.entries(records)) {
+    if (!key.startsWith('explore:run:')) continue
+    const id = key.slice('explore:run:'.length)
+    if (!row.payload) { if (replace) delete exploration.runs[id]; continue }
+    if (!exploration.runs[id]) {
+      const run = row.payload as Run
+      exploration.runs[id] = ['idle','done','stopped','error'].includes(run.phase) ? run : {...run,phase:'stopped'}
+    }
+  }
+  if (!exploration.runs[exploration.active]) exploration.active = saved?.active && exploration.runs[saved.active] ? saved.active :
+    Object.values(exploration.runs).sort((a,b)=>b.at-a.at)[0]?.id || ''
+}
+
+function scheduleSync(owner:string) {
+  clearTimeout(syncTimer)
+  syncTimer = window.setTimeout(async()=>{
+    try {
+      const bag = await syncSearchMemory(owner)
+      if (owner===exploration.owner && !exploration.running) mergeMemory(bag,false)
+    } catch { /* 本機資料仍可使用 */ }
+  },750)
+}
+
+async function persist(values:Record<string,unknown>, owner=exploration.owner) {
+  if (!owner || owner!==exploration.owner) return
+  try { await writeSearchMemory(owner,values); scheduleSync(owner) }
+  catch { if (owner===exploration.owner) exploration.status='本機儲存暫不可用。' }
+}
+function savedRun(run:Run) {
+  // Brave 搜尋結果與短期外部縮圖不進入永久儲存。Commons 只保存經 API 核對可索引的照片資訊。
+  const results = run.results.filter(item=>item.albumId || (item.access==='licensed' && item.provider==='commons'))
+  return {...run,results,group:results.some(item=>item.page_url===run.group)?run.group:'',omitted: run.omitted + run.results.length-results.length}
+}
+const formRecord = () => ({form:exploration.form,active:exploration.active})
+export function saveExploreForm(immediate = false) {
+  clearTimeout(formTimer)
+  const owner = exploration.owner
+  if (immediate) return persist({[settingsKey]:formRecord()},owner)
+  formTimer = window.setTimeout(()=>void persist({[settingsKey]:formRecord()},owner),200)
+}
+const checkpoint = (run:Run,owner:string) => persist({[runKey(run.id)]:savedRun(run),[settingsKey]:formRecord()},owner)
+const onAuth = () => sb.auth.onAuthStateChange((_event,session) => {
+  if (!exploration.owner || session?.user.id===exploration.owner) return
+  request?.abort()
+  sessionExcluded.clear()
+  sessionFavorites.clear()
+  generation++
+  clearTimeout(formTimer)
+  clearTimeout(syncTimer)
+  initialized = undefined
+  Object.assign(exploration,{owner:'',ready:false,running:false,active:'',runs:{},form:blankForm(),pref:emptyPreferences(),albums:[],status:'',usage:[]})
+})
+
+export function openExploration() {
+  if (initialized) return initialized
+  const token = generation
+  initialized = (async()=>{
+    const { data } = await sb.auth.getSession()
+    if (token!==generation) return
+    const owner = data.session?.user.id
+    if (!owner) { initialized=undefined; return }
+    exploration.owner=owner
+    const safe = ()=>owner===exploration.owner && generation===token
+    try { const bag=await readSearchMemory(owner); if (safe()) mergeMemory(bag,true) }
+    catch { if (safe()) exploration.status='瀏覽器紀錄暫不可用。' }
+    if (!safe()) return
+    exploration.ready=true
+    const draft = JSON.stringify(exploration.form)
+    void syncSearchMemory(owner).then(bag=>{
+      if (safe() && !exploration.running) mergeMemory(bag,JSON.stringify(exploration.form)===draft)
+    }).catch(()=>{})
+    void Promise.allSettled([get('/favorites',{type:'album'}),get('/home')]).then(([favorites,home])=>{
+      if (!safe()) return
+      const mine=favorites.status==='fulfilled' ? (favorites.value.items || []).flatMap((item:any)=>item.album?[{...item.album,ownFavorite:true}]:[]) : []
+      const shelf=home.status==='fulfilled' ? (home.value.sections || []).flatMap((section:any)=>section.items || []) : []
+      exploration.albums=[...new Map<number,any>([...shelf,...mine].map(item=>[Number(item.id),item])).values()]
+    })
+    void refreshExploreQuota()
+  })().catch(()=>{ if (token===generation) { exploration.status='登入狀態暫不可用。'; initialized=undefined } })
+  return initialized
+}
+onAuth()
+
+export async function refreshExploreQuota() {
+  const owner=exploration.owner
+  try {
+    const result=await gwCall('status')
+    if (owner===exploration.owner) exploration.usage=(result?.providers || []).filter((item:any)=>['serper','brave'].includes(item.key))
+  } catch { /* 既有查詢操作仍可使用 */ }
+}
+
+const configKey = (intent:Intent,options:Options) => JSON.stringify([intent.query,intent.person,intent.brand,intent.language,intent.country,intent.aim,options.engine,options.depth,limitFor(options.depth,options.custom)])
+export const explorationRanker = (run:Run) => new ResultQualityRanker(run.intent,exploration.pref)
+function initialProviders(mode:Engine): ('serper'|'brave')[] {
+  return mode==='google' ? ['serper'] : mode==='brave' ? ['brave'] : ['serper','brave']
+}
+const jobKey = (job:Job) => JSON.stringify([job.provider,job.kind,job.query,job.page || 1])
+const kindOrder = (intent:Intent):Kind[] => intent.aim==='web' ? ['web'] : intent.aim==='images' ? ['images'] : ['web','images']
+
+function chooseJob(run:Run, ready:Provider[], failed:Set<Provider>):Job|undefined {
+  const used = new Set(run.log.map(jobKey))
+  const order = kindOrder(run.intent)
+  const available = ready.filter(provider=>!failed.has(provider))
+  const primary = available[0]
+  const candidates:Job[] = []
+  function add(provider:Provider|undefined,kind:Kind,phase=0,page=1) {
+    if (!provider) return
+    candidates.push({provider,kind,query:queryFor(run.intent,kind,phase),...(page>1?{page}:{})})
+  }
+  for (const kind of order) add(primary,kind)
+  if (run.engine==='dual') for (const provider of available.slice(1)) add(provider,order.length===2 ? 'images' : order[0])
+  const rank = explorationRanker(run).rank(run.results)
+  const need:Kind = order.length===1 ? order[0] : rank.filter(row=>row.item.kind==='image' && row.relevance>=.52).length < run.target ? 'images' : 'web'
+  for (const provider of available) {
+    for (const kind of [need,...order.filter(item=>item!==need)]) add(provider,kind,1)
+    if (order.includes('images') && provider==='serper') for (let page=2;page<=5;page++) add(provider,'images',0,page)
+    if (order.includes('web')) for (const phase of [2,3]) add(provider,'web',phase)
+  }
+  return candidates.find(job=>!used.has(jobKey(job)))
+}
+
+function enough(run:Run, providers:Provider[]) {
+  const candidates=explorationRanker(run).rank(run.results).filter(row=>row.relevance>=.55)
+  const images=candidates.filter(row=>row.item.kind==='image' && row.item.access!=='source').length
+  const sources=candidates.filter(row=>row.item.kind==='source').length
+  const tried = new Set(run.log.filter(log=>log.calls).map(log=>log.provider))
+  if (run.engine==='dual' && providers.some(provider=>!tried.has(provider))) return false
+  return run.intent.aim==='web' ? sources>=Math.min(5,run.target) :
+    images>=run.target && (run.intent.aim!=='mixed' || sources>=1)
+}
+function ageSort(current:Run,newer:Run) { return newer.at-current.at }
+export function selectExploration(id:string) {
+  if (!exploration.runs[id]) return
+  exploration.active=id
+  void saveExploreForm(true)
+}
+export async function removeExploration(id:string) {
+  if (exploration.running) return
+  delete exploration.runs[id]
+  if (exploration.active===id) exploration.active=Object.values(exploration.runs).sort(ageSort)[0]?.id || ''
+  await persist({[runKey(id)]:null,[settingsKey]:formRecord()})
+}
+export async function sortExploration(run:Run,sort:Sort) {
+  run.sort=sort
+  await checkpoint(run,exploration.owner)
+}
+export async function groupExploration(run:Run,group:string) {
+  run.group=group
+  await checkpoint(run,exploration.owner)
+}
+export function stopExploration() { request?.abort() }
+
+function learn(keys:string[],weight:number) {
+  if (!exploration.pref.enabled) return
+  for (const key of keys) exploration.pref.scores[key]=Math.max(-20,Math.min(20,(exploration.pref.scores[key] || 0)+weight))
+}
+export function exploreFeedback(item:Result,action:'like'|'less'|'ignore'|'view') {
+  if (sessionStorage.getItem('wp-private')==='1' || !exploration.pref.enabled) return
+  const pref = exploration.pref
+  const liked = pref.favorites[item.key] || sessionFavorites.has(item.key)
+  if (action==='like') {
+    if (liked) { delete pref.favorites[item.key];sessionFavorites.delete(item.key) }
+    else if (item.access==='licensed') pref.favorites[item.key]=true
+    else sessionFavorites.add(item.key)
+  }
+  if (action==='ignore' && item.access==='licensed') pref.excluded[item.key]=true
+  if (action==='ignore' && item.access!=='licensed') {
+    // 受保存限制的 API 回應只在本工作階段排除，不送到雲端。
+    if (!sessionExcluded.has(item.key)) sessionExcluded.add(item.key)
+  }
+  learn(preferenceKeys(item),action==='like' ? (liked?-4:4) : action==='less' ? -3 : action==='ignore' ? -6 : 1)
+  void persist({[preferenceKey]:pref})
+}
+export const sessionExcluded=reactive(new Set<string>())
+export const sessionFavorites=reactive(new Set<string>())
+export function learnExploreAlbum(album:any) {
+  if (!exploration.pref.enabled || sessionStorage.getItem('wp-private')==='1') return
+  const host=String(album.source_host || '').trim()
+  const country=String(album.country || '').toUpperCase()
+  const tags=(Array.isArray(album.categories) ? album.categories : []).map((category:string)=>
+    'topic:'+({fashion:'editorial',cheerleader:'cheer',gravure:'portrait',swimsuit:'swim',bikini:'swim'} as Record<string,string>)[category]).filter((key:string)=>!key.endsWith('undefined'))
+  learn([...tags,...(country?['region:'+country]:[]),...(host?['host:'+host]:[])],album.ownFavorite?3:1)
+  void persist({[preferenceKey]:exploration.pref})
+}
+export function blockExploreHost(value:string) {
+  const host = value.trim().toLowerCase().replace(/^www\./,'')
+  if (!/^(?:[a-z\d-]+\.)+[a-z]{2,63}$/i.test(host) || exploration.pref.blocked.includes(host)) return false
+  exploration.pref.blocked.push(host)
+  void persist({[preferenceKey]:exploration.pref})
+  return true
+}
+export function removeExploreHost(host:string) {
+  exploration.pref.blocked=exploration.pref.blocked.filter(value=>value!==host)
+  void persist({[preferenceKey]:exploration.pref})
+}
+export function changePersonalization(on:boolean) {
+  exploration.pref.enabled=on
+  void persist({[preferenceKey]:exploration.pref})
+}
+export function resetExplorePreferences() {
+  const enabled=exploration.pref.enabled
+  exploration.pref={...emptyPreferences(),enabled}
+  sessionExcluded.clear()
+  sessionFavorites.clear()
+  void persist({[preferenceKey]:exploration.pref})
+}
+
+async function visionPass(run:Run, signal:AbortSignal) {
+  if (capState.model!=='smolvlm2-500m') { run.message='已用來源文字排序。可先在模型中心選用 SmolVLM2，再重新分析。';return }
+  if (capState.status!=='ready' && !(await smolCachedModel())) { run.message='裝置尚無完整的 SmolVLM2 快取，已使用來源文字排序。';return }
+  const top=explorationRanker(run).rank(run.results).filter(row=>row.item.access==='licensed').slice(0,3)
+  if (!top.length) { run.message='沒有可供本機分析的授權圖片，已使用來源文字排序。';return }
+  run.phase='vision'
+  run.message='正在分析排名較高的授權照片'
+  for (const {item} of top) {
+    signal.throwIfAborted()
+    if (item.caption) continue
+    const prior=getCaption(item)
+    if (prior?.text) { item.caption=prior.text;run.vision++;continue }
+    const input=await resolveImageInput(item,item.thumb_url,signal).catch(()=>null)
+    if (!input || signal.aborted) continue
+    const result=await describe(item,input,signal).catch(()=>null)
+    if (result?.text) { item.caption=result.text;run.vision++ }
+  }
+  run.message=run.vision ? '已加入本機照片判讀' : '照片無法讀取，已使用來源文字排序。'
+}
+export async function analyzeExploration(run:Run) {
+  if (exploration.running) return
+  exploration.running=true
+  const ctl=request=new AbortController()
+  try { await visionPass(run,ctl.signal) }
+  catch { /* 保留來源文字與已判讀結果 */ }
+  finally { if (request===ctl) { run.phase=ctl.signal.aborted?'stopped':'done';exploration.running=false;request=undefined;await checkpoint(run,exploration.owner) } }
+}
+
+export async function startExploration(intent:Intent,options:Options,resume?:Run,force=false) {
+  if (exploration.running || !exploration.ready || !(intent.query || intent.person || intent.brand)) return
+  const owner=exploration.owner
+  const signature=configKey(intent,options)
+  const existing=Object.values(exploration.runs).sort(ageSort).find(run=>run.key===signature)
+  if (!force && !resume && existing) {
+    selectExploration(existing.id)
+    existing.message='已開啟歷史結果。點「繼續搜尋」取得更多照片。'
+    return
+  }
+  const limit=limitFor(options.depth,options.custom)
+  if (options.engine==='dual' && limit<2) { exploration.status='雙引擎探索最少需要 2 次查詢。';return }
+  const ctl=request=new AbortController()
+  exploration.running=true
+  const run=reactive<Run>(resume || {id:crypto.randomUUID(),key:signature,intent,engine:options.engine,depth:options.depth,limit,target:options.depth==='deep'?18:6,at:Date.now(),sort:'rank',
+    phase:'idle',calls:0,examined:0,results:[],log:[],message:'',omitted:0,vision:0})
+  exploration.runs[run.id]=run
+  exploration.active=run.id
+  if (!run.intent.person) {
+    const requested=possiblePersonMention(run.intent)
+    if (requested && requested.length>=2) {
+      const exact=(await findPeople(requested).catch(()=>[])).filter(person=>[person.name_zh,person.name_original,person.name_en,...(person.aliases || [])]
+        .some(name=>name?.normalize('NFKC').toLowerCase()===requested.normalize('NFKC').toLowerCase()))
+      if (exact.length===1 && !ctl.signal.aborted) run.intent={...run.intent,person:requested}
+    }
+  }
+  if (resume) run.target=Math.max(run.target+4,run.results.filter(item=>item.kind==='image').length+4)
+  const baseCalls=run.calls
+  const baseJobs=run.log.length
+  const providers=initialProviders(run.engine)
+  const failed=new Set<Provider>()
+  const index=new Map(run.results.map(item=>[item.key,item]))
+  const albums=recommendedAlbums()
+  if (run.intent.aim!=='images') for (const album of albums) {
+    const result=albumResult(album)
+    if (result && explorationRanker(run).rank([result]).length && !index.has(result.key)) index.set(result.key,result)
+  }
+  run.message='已整理搜尋對象及主題'
+  run.phase='sources'
+  if (sessionStorage.getItem('wp-private')!=='1') {
+    learn(run.intent.topics.map(topic=>'topic:'+topic),1)
+    if (run.intent.country) learn(['region:'+run.intent.country],1)
+    void persist({[preferenceKey]:exploration.pref},owner)
+  }
+  await checkpoint(run,owner)
+  async function execute(job:Job) {
+    const payload = job.provider==='commons' ? {q:job.query} : {provider:job.provider,kind:job.kind,q:job.query,lang:run.intent.language,country:run.intent.country,page:job.page||1}
+    const response=await gwCall(job.provider==='commons'?'commons_search':'explore_search',payload).catch((err:Error)=>({ok:false,error:err.message}))
+    const calls=Number(response?.api_calls || 0)
+    run.calls+=calls
+    run.examined+=Number(response?.raw || 0)
+    const raw=(job.kind==='web' ? response?.results : response?.items) || []
+    let accepted=0
+    for (const value of raw) {
+      if (ctl.signal.aborted) break
+      const result=normalizeResult(value,job.provider,job.kind,run.intent)
+      if (!result || isBlocked(result.host,exploration.pref) || index.has(result.key) && result.access!=='licensed') continue
+      index.set(result.key,result)
+      accepted++
+    }
+    run.results=[...index.values()]
+    if (!response?.ok) failed.add(job.provider)
+    run.log.push({...job,calls,received:raw.length,accepted,error:response?.ok?'':response?.switched?.at(-1)?.message || response?.error || '搜尋來源暫不可用'})
+    await checkpoint(run,owner)
+  }
+  try {
+    // 每次執行只派發單一供應商。服務端也限制每個工作最多一個付費來源。
+    while (!ctl.signal.aborted && run.calls-baseCalls<limit && run.log.length-baseJobs<limit && !enough(run,providers)) {
+      const useCommons = run.engine==='smart' && run.intent.aim!=='web' && run.log.length-baseJobs>=Math.max(1,Math.min(3,limit-1)) &&
+        !run.log.some(log=>log.provider==='commons') && !run.results.some(item=>item.access==='licensed')
+      const job:Job|undefined=useCommons ? {provider:'commons',kind:'images',query:queryFor(run.intent,'images',0)} : chooseJob(run,providers,failed)
+      if (!job) break
+      run.phase=run.log.length>2?'refine':job.kind==='web'?'sources':'images'
+      run.message=run.phase==='refine'?'根據結果品質補充搜尋':job.kind==='web'?'正在尋找公開人物及相簿來源':'正在取得照片'
+      await execute(job)
+    }
+    if (options.visual && !ctl.signal.aborted) await visionPass(run,ctl.signal)
+  } catch (e) {
+    if (!ctl.signal.aborted) run.message=(e as Error).message
+  } finally {
+    if (request===ctl) {
+      const count=explorationRanker(run).rank(run.results).length
+      run.phase=ctl.signal.aborted?'stopped':count || !run.log.some(log=>log.error)?'done':'error'
+      if (ctl.signal.aborted) run.message='已停止，保留已取得的結果。'
+      else if (run.phase==='error') run.message=run.log.find(log=>log.error)?.error || '搜尋服務暫不可用。'
+      else if (!count) run.message='未找到足夠相關的來源，可調整搜尋條件。'
+      else if (!options.visual) run.message='搜尋完成'
+      exploration.running=false
+      request=undefined
+      await checkpoint(run,owner)
+      void refreshExploreQuota()
+    }
+  }
+}
+
+export function recommendedAlbums() {
+  const { albums,pref } = exploration
+  const score=(a:any)=>!pref.enabled?0:(a.ownFavorite?6:0)+(pref.scores['region:'+String(a.country||'').toUpperCase()] || 0) +
+    Object.entries(pref.scores).filter(([key])=>key.startsWith('topic:')&& JSON.stringify(a.categories||[]).includes(key.slice(6))).reduce((total,[,v])=>total+v,0)
+  return [...albums].filter(a=>!a.source_host || !isBlocked(a.source_host,pref)).sort((a,b)=>score(b)-score(a))
+}
+function albumResult(album:any):Result|null {
+  if (!album.id) return null
+  const url='https://eltos00.github.io/world-photobook/#/album/'+album.id
+  const result=normalizeResult({url:album.url,title:album.title_zh || album.title,desc:album.description},'commons','web',{country:String(album.country||'').toUpperCase(),language:''} as Intent)
+  if (!result) return null
+  return {...result,key:'album:'+album.id,url,albumId:album.id,summary:true}
+}

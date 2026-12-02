@@ -501,6 +501,7 @@ function startAnalysis(delay = 240) {
   imageInput.value = null
   vision.value = null
   if (!open.value) return
+  if (props.photo?.analysis_allowed === false) { failure.value = '這個搜尋縮圖可瀏覽。完整的圖片分析需要可使用的授權圖片。'; return }
   const ctl = new AbortController(); job = ctl
   const promise = resolveImageInput(props.photo, props.src, ctl.signal).catch(() => null)
   inputJob = { signal: ctl.signal, promise }
