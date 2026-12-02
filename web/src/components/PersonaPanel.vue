@@ -14,7 +14,7 @@
     <header class="pp-head">
       <div class="pp-title">
         <h2 class="serif gold"><RouterLink v-if="profile" :to="{ name: 'person', params: { id: profile.person.id } }" class="gold">{{ heading }}</RouterLink><template v-else>{{ heading }} <small v-if="candidateName && !profile && heading === candidateName" class="muted tiny">候選 · {{ extractedName?.method || '來源文字' }}</small></template></h2>
-        <span class="muted tiny" role="status">{{ status }}</span>
+        <span class="muted tiny" role="status">圖片視覺分析 · {{ status }}</span>
       </div>
       <button class="chip" @click="editing = !editing">{{ editing ? '完成' : '編輯人物' }}</button>
       <button class="chip" aria-expanded="true" @click="toggle(false)">收合</button>
@@ -53,19 +53,21 @@
           <div v-if="researchedBackground"><span class="lab">公開人物背景</span><a :href="researchedBackground.url" target="_blank" rel="noopener noreferrer">{{ researchedBackground.fields.background || researchedBackground.fields.nationality }} ↗</a></div>
         </div>
         <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
-        <p v-if="publicState || research.status.value" class="muted tiny" role="status">{{ research.status.value || publicState }}</p>
-        <div v-if="research.running.value" class="pp-actions">
-          <span class="muted tiny">{{ activeResearchFields.join('、') || '正在準備' }} · {{ completedResearch }} 欄完成 · {{ research.calls.value }} 次 API</span>
-          <button class="chip" @click="research.pause()">停止搜尋</button>
+        <p v-if="publicState" class="muted tiny" role="status">人物文字關聯 · {{ publicState }}</p>
+        <p v-if="presentedResearch.status.value" class="muted tiny" role="status">公開資料查詢 · {{ presentedResearch.status.value }}</p>
+        <p v-if="presentedResearch.storage.value" class="muted tiny" role="status">資料庫 · {{ presentedResearch.storage.value }}</p>
+        <div v-if="presentedResearch.running.value" class="pp-actions">
+          <span class="muted tiny">{{ activeResearchFields.join('、') || '正在準備' }} · {{ completedResearch }} 欄完成 · {{ presentedResearch.calls.value }} 次 API</span>
+          <button class="chip" @click="presentedResearch.pause()">停止搜尋</button>
         </div>
         <details v-if="researchSubject" class="pp-more">
-          <summary>逐欄位調查 · {{ completedResearch }} 欄完成 · {{ research.calls.value }} 次 API</summary>
+          <summary>逐欄位調查 · {{ completedResearch }} 欄完成 · {{ presentedResearch.calls.value }} 次 API</summary>
           <div v-for="field in researchFields" :key="field" class="pp-detail">
-            <span>{{ researchLabels[field] }} · {{ taskLabels[research.states[field] || 'waiting'] }}<small v-if="research.states[field] === 'missing' && researchRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ researchRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
+            <span>{{ researchLabels[field] }} · {{ taskLabels[presentedResearch.states[field] || 'waiting'] }}<small v-if="['missing','api-error'].includes(presentedResearch.states[field] || '') && displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
             <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
-            <button class="chip" :disabled="research.running.value || research.states[field] === 'locked' || (measurementFields.includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
+            <button class="chip" :disabled="presentedResearch.running.value || presentedResearch.states[field] === 'locked' || (measurementFields.includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
           </div>
-          <div v-for="(record, field) in researchRecords" :key="field" class="pp-source muted tiny">
+          <div v-for="(record, field) in displayedRecords" :key="field" class="pp-source muted tiny">
             <span v-for="check in record?.checks || []" :key="check.query + check.at"><a v-if="publicQueryUrl(check.query,check.provider)" :href="publicQueryUrl(check.query,check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
               <template v-else>{{ check.query }}</template> · {{ check.status }} · {{ check.apiCalls || 0 }} 次 API
               <template v-for="hit in check.sources || []" :key="hit.url">
@@ -144,6 +146,7 @@
         <details class="pp-more">
           <summary>資料來源與差異</summary>
           <div class="pp-detail"><span class="lab">原始來源標題</span><span>{{ photo.article_title || photo.title || '未知' }}</span></div>
+          <div v-if="searchPerson?.targetPersonName" class="pp-detail"><span class="lab">原始搜尋人物</span><span>{{ searchPerson.targetPersonName }} · {{ searchPerson.originalQuery || '指定人物搜尋' }}</span></div>
           <div class="pp-detail"><span class="lab">候選姓名</span><span>{{ candidates.join('、') || '無' }} · {{ candidates.length }} 位</span></div>
           <div class="pp-detail"><span class="lab">人物文字關聯</span><span>{{ profile ? '已關聯人物檔案' : tagRejected ? '已解除關聯' : extractedName?.method || '待確認' }}</span></div>
           <p class="muted tiny">{{ extractedName?.reason }} · 姓名擷取 0 次搜尋 API · {{ completedResearch }} 欄已處理</p>
@@ -210,9 +213,10 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { PersonResearchQueue, measurementFields, researchFields, researchLabels, researchSettings, taskLabels, type ResearchField, type ResearchTask, type ResearchSubject, type ResearchRow } from '../image-analysis/person-research-queue'
 import { browsePersona, publicFactKeys, sizeKeys } from '../image-analysis/browse-persona'
 import { sourceUrl } from '../image-analysis/sizes'
-import { forgetVision, getVision, pageInfo, type Field, type Vision } from '../persona'
+import { forgetVision, getUser, getVision, pageInfo, type Field, type Vision } from '../persona'
 import { analyze } from '../vision'
-import { evidenceText, mergePhotoEvidence, namesFromPhoto, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
+import { evidenceText, mergePhotoEvidence, namesFromPhoto, normalizedPersonName, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
+import { photoSearchContext, searchResearch, type PersonSearchContext } from '../image-analysis/person-search-context'
 import { findPeople, personName, readProfile, lookupPublicProfile, taggedKey, taggedPerson, type LookupAttempt, type Observation, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, fieldValue, profileFacts } from '../image-analysis/profile-fields'
 import { centimetres, measuredInches } from '../image-analysis/measurement-display'
@@ -329,18 +333,33 @@ const research = new PersonResearchQueue()
 const userOpenedResearch = ref(false)
 const researchSubject = shallowRef<ResearchSubject | null>(null)
 const researchRecords = shallowRef<Partial<Record<ResearchTask,ResearchRow['result']>>>({})
+const useSessionResearch = ref(false)
+const searchPerson = computed(() => props.photo?.personSearch as PersonSearchContext | undefined)
+const targetProfile = shallowRef<Profile|null>(null)
+const liveResearch = computed(() => {
+  const context = searchPerson.value
+  const subject = researchSubject.value
+  if (!context || !subject) return undefined
+  const run = searchResearch(context.searchSessionId)
+  return run && (subject.personId ? run.subject.personId===subject.personId :
+    !run.subject.personId && (subject.targetOnly ? run.subject.targetOnly : run.subject.source===subject.source) &&
+      normalizedPersonName(run.subject.name)===normalizedPersonName(subject.name)) ? run : undefined
+})
+const presentedResearch = computed(() => useSessionResearch.value && liveResearch.value ? liveResearch.value.queue : research)
+const displayedRecords = computed(() => ({...liveResearch.value?.records,...researchRecords.value}))
 const extractedName = shallowRef<ReturnType<typeof namesFromPhoto> | null>(null)
 const seenObservations = shallowRef<Observation[]>([])
-const encyclopediaLink = computed(() => sourceUrl(String(seenObservations.value.find(item=>item.fields.encyclopediaUrl)?.fields.encyclopediaUrl || '')))
-const researchedBackground = computed(() => seenObservations.value.find(item=>item.fields.background || item.fields.nationality))
-const researchedAliases = computed(() => seenObservations.value.find(item=>item.fields.aliases)?.fields.aliases)
+const combinedObservations = computed(() => [...seenObservations.value,...(liveResearch.value?.observations || [])])
+const encyclopediaLink = computed(() => sourceUrl(String(combinedObservations.value.find(item=>item.fields.encyclopediaUrl)?.fields.encyclopediaUrl || '')))
+const researchedBackground = computed(() => combinedObservations.value.find(item=>item.fields.background || item.fields.nationality))
+const researchedAliases = computed(() => combinedObservations.value.find(item=>item.fields.aliases)?.fields.aliases)
 const researchedFacts = computed(() => {
   const name = researchSubject.value?.name
-  if (!name || !seenObservations.value.length) return {}
-  const p = profile.value
+  const p = profile.value || targetProfile.value
+  if (!name || (!combinedObservations.value.length && !p)) return {}
   return profileFacts({
     person:p?.person || { id:0,name_zh:'',name_original:name,name_en:'',aliases:[],birth_date:'',measurements:{} },
-    overrides:p?.overrides || {}, observations:seenObservations.value, expires:'',
+    overrides:p?.overrides || {}, observations:[...(p?.observations || []),...combinedObservations.value], expires:'',
   },true)
 })
 const shownQueries = ref<Partial<LookupAttempt['checks'][number]>[]>([])
@@ -361,6 +380,7 @@ const fictionLanguage = computed(() => sourceLanguage(
 const tagRejected = ref(false)
 const publicChecked = ref(false)
 const corrections = computed(() => { void rev.value; return photoCorrections(props.photo) })
+const correctedName = computed(() => (corrections.value.name || getUser(props.photo)?.data.name || '').trim())
 const persona = computed(() => { void rev.value; return browsePersona(mergedPhoto.value, vision.value) })
 const sharedFacts = computed(() => profile.value ? profileFacts(profile.value, true) : {})
 const referenceFacts = computed(() => {
@@ -381,8 +401,10 @@ const minor = computed(() => {
   return candidateAge < 18 || (manualAge !== '' && Number(manualAge) < 18) || (localBirth != null && localBirth < 18) || persona.value.minor || (age != null && age < 18) || sourcedAge < 18 || (metadataAge.value != null && metadataAge.value < 18)
 })
 const F = (k: string): Field => {
-  const current = persona.value.fields[k] || { value: '—', src: 'none' }
-  if (minor.value && (k === 'under' || sizeKeys.some((key) => key === k))) return { value: '—', src: 'none' }
+  const size = measurementFields.some(field=>field===k)
+  const visibleFact = persona.value.fields[k]
+  const current:Field = visibleFact && (!size || visibleFact.src==='user') ? visibleFact : {value:'—',src:'none'}
+  if (minor.value && (size || k==='height')) return { value:'—',src:'none' }
   if (sharedFacts.value[k]?.field.src === 'user') return sharedFacts.value[k].field
   const birthAge = k === 'age' ? ageFromBirth(corrections.value.birth || '') : null
   const manual = corrections.value[k] || (birthAge == null ? '' : String(birthAge))
@@ -406,8 +428,8 @@ const F = (k: string): Field => {
   if (k === 'age' && metadataAge.value != null) return { value: metadataAge.value + ' 歲', src: 'page', note: '原始網頁結構資料' }
   const schemaHeight = evidence.value?.subject_height
   if (k === 'height' && typeof schemaHeight === 'number') return { value: schemaHeight + ' cm', src: 'page', note: '原始網頁結構資料' }
-  if (current.src === 'none' && researchedFacts.value[k]) return researchedFacts.value[k].field
-  if (current.src === 'none' && referenceFacts.value[k]) return referenceFacts.value[k].field
+  if (current.src === 'none' && researchedFacts.value[k] && (profile.value || !size)) return researchedFacts.value[k].field
+  if (current.src === 'none' && !size && referenceFacts.value[k]) return referenceFacts.value[k].field
   return current
 }
 const heading = computed(() => profile.value ? profile.value.overrides.name || corrections.value.name || personName(profile.value.person)
@@ -433,7 +455,7 @@ const populated = computed(() => ['age','height','under','bust','waist','hip','c
 const reportedSizes = computed(() => {
   if (minor.value || !profile.value) return []
   const rows = profile.value.person.measurements?.reference_observations
-  return [...new Map([...seenObservations.value,...(Array.isArray(rows) ? rows : []),...profile.value.observations]
+  return [...new Map([...combinedObservations.value,...(Array.isArray(rows) ? rows : []),...profile.value.observations]
     .filter(row => row?.fields?.braLabel && sourceUrl(row.url)).map(row=>[row.url,row])).values()]
 })
 const relatedOpen = ref(false)
@@ -693,8 +715,8 @@ watch(() => [props.photo, props.src, open.value, capState.model, capState.auto] 
 onBeforeUnmount(() => { window.removeEventListener('resize', syncViewport); job?.abort(); stopCaption(); clearTimeout(capTimer); clearAppearance() })
 
 const originCache = new Map<string, PhotoEvidence>()
-const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(research.states[field] || '')).map(field=>researchLabels[field]))
-const completedResearch = computed(() => researchFields.filter(field=>['cached','found','missing','locked'].includes(research.states[field] || '')).length)
+const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(presentedResearch.value.states[field] || '')).map(field=>researchLabels[field]))
+const completedResearch = computed(() => researchFields.filter(field=>['cached','found','missing','locked','api-error'].includes(presentedResearch.value.states[field] || '')).length)
 function personGoogleUrl(field?: ResearchField) {
   const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹' }
   const name = researchSubject.value?.name || candidateName.value
@@ -703,13 +725,16 @@ function personGoogleUrl(field?: ResearchField) {
 function runResearch(fields: ResearchField[], refresh = false) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return
-  const required = fields.filter(field => !measurementFields.includes(field) || !!subject.personId)
+  if (!refresh && liveResearch.value) { useSessionResearch.value = true; return }
+  useSessionResearch.value = false
+  const required = fields.filter(field => !measurementFields.includes(field) || !!profile.value)
   void research.run(subject, required, {
     refresh,
     current(field) {
       const overrides = profile.value?.overrides || {}
       const key = field
-      if (overrides.locked === '1' || overrides[field] || corrections.value[field]) return 'locked'
+      if (overrides.locked === '1' || targetProfile.value?.overrides.locked === '1' || overrides[field] ||
+          targetProfile.value?.overrides[field] || corrections.value[field] || (field==='birth' && (overrides.age || corrections.value.age))) return 'locked'
       if (field === 'name' && (profile.value?.person.aliases?.length || seenObservations.value.some(o=>o.fields.aliases))) return 'found'
       if (field === 'background' && seenObservations.value.some(o=>o.fields.background || o.fields.nationality)) return 'found'
       return F(key).src !== 'none' && F(key).src !== 'ai' ? 'found' : undefined
@@ -726,7 +751,8 @@ function runResearch(fields: ResearchField[], refresh = false) {
     },
   })
 }
-watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const, async ([photo, panelOpen, visible], _, cleanup) => {
+watch(() => [props.photo, open.value, props.visible, tagRevision.value, correctedName.value] as const, async ([photo, panelOpen, visible], _, cleanup) => {
+  const savedName = correctedName.value
   const ctl = new AbortController()
   cleanup(() => { ctl.abort(); research.stop() })
   profile.value = null
@@ -736,17 +762,23 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const
   extractedName.value = null
   tagRejected.value = false
   researchSubject.value = null
+  targetProfile.value = null
+  useSessionResearch.value = false
   researchRecords.value = {}
   seenObservations.value = []
   research.calls.value = 0
   research.status.value = ''
+  research.storage.value = ''
   for (const field of researchFields) delete research.states[field]
   publicChecked.value = false
   references.value = []
   referenceName.value = ''
   if (!panelOpen || !visible) return
   function updateNames(item:PhotoEvidence) {
-    const names = namesFromPhoto(item)
+    const context = searchPerson.value
+    const extracted = namesFromPhoto(item,context?.targetPersonName ? [context.targetPersonName,...context.personAliases] : [])
+    const names = savedName ? {name:savedName,reliable:true,method:'已保存的手動修正',reason:'',
+      candidates:[...new Set([savedName,...extracted.candidates])]} : extracted
     extractedName.value = names
     explicitName.value = names.name
     candidates.value = names.candidates
@@ -754,9 +786,12 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const
   }
   publicState.value = '正在讀取來源資訊及人物標記'
   let names = updateNames(photo)
-  const page = sourceUrl(photo?.page_url || '') || ''
+  const page = sourceUrl(photo?.page_url || photo?.source_url || searchPerson.value?.sourceUrl || '') || ''
   try {
-    const tag = await taggedPerson(photo)
+    const tag = await taggedPerson(photo).catch(() => {
+      if (!ctl.signal.aborted) research.storage.value = '人物標記讀取失敗，繼續使用來源文字'
+      return undefined
+    })
     if (ctl.signal.aborted) return
     tagRejected.value = tag === null
     if (tag === null) { publicState.value = '此照片已解除人物關聯'; return }
@@ -770,7 +805,7 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const
     if (!profile.value && !names.reliable && page) {
       const limit = AbortSignal.any([ctl.signal, AbortSignal.timeout(3200)])
       const originKey = JSON.stringify([page,photo.image_url,photo.thumb_url])
-      const result = originCache.get(originKey) || await readOrigin(photo,limit).catch(() => null)
+      const result = originCache.get(originKey) || await readOrigin({...photo,page_url:page},limit).catch(() => null)
       if (ctl.signal.aborted) return
       if (result) {
         if (originCache.size >= 40) originCache.delete(originCache.keys().next().value!)
@@ -795,9 +830,18 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value] as const
       if (ctl.signal.aborted) return
       if (linked) profile.value = linked
     }
-    if (profile.value || (page && names.reliable)) {
-      researchSubject.value = { personId:profile.value?.person.id, name, source:page, language:String(evidence.value?.page_language || photo.page_language || photo.lang || fictionLanguage.value || '') }
-      if (researchSettings.auto && userOpenedResearch.value) runResearch(researchFields)
+    const context = searchPerson.value && photoSearchContext(mergePhotoEvidence(photo,evidence.value || {}),searchPerson.value)
+    if (!profile.value && !savedName && context?.personAssociationStatus==='source-candidate' && context.targetPersonId) {
+      targetProfile.value = await readProfile(context.targetPersonId).catch(()=>null)
+      if (ctl.signal.aborted) return
+    }
+    if (profile.value || targetProfile.value || (page && names.reliable)) {
+      const personId = profile.value?.person.id || targetProfile.value?.person.id
+      const matchesTarget = !savedName && context?.personAssociationStatus==='source-candidate'
+      researchSubject.value = { personId, name: !personId && matchesTarget ? context.targetPersonName : name, source:page,
+        language:String(evidence.value?.page_language || photo.page_language || photo.lang || fictionLanguage.value || ''),
+        provider:context?.searchProvider,targetOnly:!personId && matchesTarget }
+      if (researchSettings.auto && (userOpenedResearch.value || props.initiallyOpen)) runResearch(researchFields)
       else runResearch([])
     }
     publicState.value = profile.value ? '已載入人物檔案' : '已取得來源姓名候選'

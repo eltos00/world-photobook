@@ -1,5 +1,5 @@
 import { publicBirth, publicCm } from './public-units'
-import { pageInfo } from '../persona'
+import { pageInfo, SURNAMES } from '../persona'
 import { diagnostic, requestHost } from './diagnostics'
 import { sourceUrl } from './sizes'
 
@@ -10,7 +10,27 @@ const nonPerson = /^(?:台灣|臺灣|台湾|日本|韓國|韩国|中國|中国|�
 const relation = /擔任|担任|受邀|出席|代言|(?:最新|官方)?[寫写]真(?:集|公開|发布)|写真集|(?:拍攝|拍摄|登上)(?:雜誌|杂志|封面)|接受專訪|出演|初の写真集|の(?:新作)?写真集|(?:가|이)(?=\s+(?:화보|참석))|\s+화보|\s+(?:attends|stars in|models for|poses for|on the cover|fronts|đảm nhận|tham dự|ra mắt|ขึ้นปก|ร่วมงาน)(?=$|[\s,，。:：])|(?<=\p{Script=Thai})(?:ขึ้นปก|ร่วมงาน|ถ่ายแบบ)/iu
 const credit = /^(?:\s*[（(【\[])?\s*(?:攝影師?|摄影师?|記者|记者|作者|編輯|编辑|文[：:／/]|photograph(?:y|er)?|photo(?:s)? by|reporter|written by|editor|画像提供|撮影[:：]|ภาพโดย|ảnh:|©)/iu
 const role = /^(?:主角|人物|台灣女星|臺灣女星|女星|藝人|艺人|演員|演员|模特兒|模特儿|姓名|本名|出演|モデル|모델|배우|model|featuring|starring|in this photo|người mẫu|chân dung|นางแบบ|นักแสดง)\s*[:：]?\s*/iu
-const normalized = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
+export const normalizedPersonName = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
+const normalized = normalizedPersonName
+const headlineAction = /^(?:性感(?=.{0,14}(?:放送|亮相|登場|現身))|罕見|首度|宣布|現身|亮相|登場|透露|曬出|晒出|分享|公開|大方|受訪|接受|談及|談起|走上|奪下|獲頒|主演|演出|穿著|身穿|在(?=.{1,20}(?:活動|劇中|片中)))/u
+const hanName = new RegExp(`^[${SURNAMES}]\\p{Script=Han}{1,2}$`,'u')
+const genericName = /台灣|台湾|臺灣|日本|韓國|韩国|攝影|摄影|新聞|新闻|寫真|写真|制服|高畫質|明星|啦啦|封面|代言|角色|演員|演员|女神|粉絲|現場|聯合|時尚|朋友|夫妻|女兒/iu
+export function isSearchPersonName(value:string) {
+  return !genericName.test(value) && !!validName(value,new Set()) &&
+    (!/^\p{Script=Han}+$/u.test(value) || hanName.test(value))
+}
+
+function headlineNames(fragment:string) {
+  // 姓氏只是邊界線索。主詞之後還須有動作或報導語氣，避免把任意前三字視為姓名。
+  const words = fragment.replace(role,'').match(/^[\p{Script=Han}、與与和＆&\s]+/u)?.[0] || ''
+  const candidates = []
+  for (let boundary=2; boundary<=Math.min(words.length,18); boundary++) {
+    const parts = words.slice(0,boundary).trim().split(/\s*(?:、|與|与|和|＆|&)\s*/u)
+    if (parts.every(part=>hanName.test(part) && !genericName.test(part)) && headlineAction.test(fragment.replace(role,'').slice(boundary).trim()))
+      candidates.push(...parts)
+  }
+  return [...new Set(candidates)]
+}
 export function evidenceText(photo: PhotoEvidence) {
   return [photo.caption, photo.image_caption, photo.alt, photo.alt_text, photo.title, photo.article_title, photo.og_title,
     photo.desc, photo.description, photo.search_excerpt, photo.og_description, photo.article_excerpt, photo.album_title, photo.file_name]
@@ -32,7 +52,7 @@ function validName(value: string, blocked: Set<string>) {
   return /^(?:\p{Lu}[\p{L}\p{M}.'’-]* ){1,5}\p{Lu}[\p{L}\p{M}.'’-]*$/u.test(name) ? name : ''
 }
 
-export function namesFromPhoto(photo: PhotoEvidence) {
+export function namesFromPhoto(photo: PhotoEvidence, knownNames:string[] = []) {
   const blocked = new Set([photo.author, photo.photographer, photo.site_name, photo.brand, photo.publisher].map(text).filter(Boolean).map(normalized))
   const found = new Map<string, { name: string; method: string; score: number }>()
   function add(value: string, method: string, score: number) {
@@ -44,7 +64,7 @@ export function namesFromPhoto(photo: PhotoEvidence) {
   }
   const sources = [
     ['圖片說明', photo.caption, 5], ['相符圖片說明', photo.image_caption, 5], ['圖片替代文字', photo.alt_text || photo.alt, 4],
-    ['搜尋標題', photo.title, 3], ['文章標題', photo.article_title, 3], ['Open Graph 標題', photo.og_title, 3],
+    ['搜尋標題', photo.title, 3], ['文章標題', photo.article_title, 3], ['原始來源標題', photo.source_title, 3], ['Open Graph 標題', photo.og_title, 3],
     ['相簿名稱', photo.album_title, 2], ['來源摘要', photo.desc || photo.description || photo.search_excerpt, 1],
     ['文章正文', photo.article_excerpt, 1], ['原始檔名', photo.file_name || photo.filename, 1],
   ] as const
@@ -55,12 +75,26 @@ export function namesFromPhoto(photo: PhotoEvidence) {
     const line = text(input).split(staff)[0].trim().replace(/[\s，,–—/・－-]+$/u,'')
     if (!line || credit.test(line)) continue
     for (const fragment of line.split(/[｜|]/).slice(0, 1)) {
+      if (score>=3) for (const value of knownNames) {
+        const heading = normalized(fragment.replace(role,'').replace(/^[「『【"]/, ''))
+        const name = normalized(value)
+        if (!name || !heading.startsWith(name) || /嫩版|翻版|撞臉|神似|lookalike|合照|群像|群照/iu.test(heading)) continue
+        const rest = heading.slice(name.length)
+        if (/^\s*(?:與|与|和|、|＆|&|and\b|與其|同框|之弟|之妹|之女|父親|母親|女兒|兒子|前任)/iu.test(rest)) continue
+        if (!rest || (/^\p{Script=Han}+$/u.test(name) ? rest.length>=3 : !/^\p{L}/u.test(rest))) add(value,method,score)
+      }
       const subject = fragment.split(relation)[0].trim().replace(/^[【「『]|[】」』]$/g, '')
       const labeled = role.test(fragment)
       const explicit = relation.test(fragment) || labeled
       const value = (explicit ? subject.replace(role, '') : method === '原始檔名' ? fragment.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ') : fragment)
         .split(/\s+[–—]\s+|[（(]|\s+(?:for|wearing|with makeup by)\s+/iu)[0].trim()
       const segments = value.split(/\s*(?:、|，|／|＆|&|和(?=[\p{L}])|與|与|\band\b|\bvà\b|\s+และ\s+)\s*/iu)
+      const contextual = headlineNames(fragment.trim())
+      if (contextual.length) {
+        for (const name of contextual) add(name,method,score)
+        continue
+      }
+      if (score >= 4 && hanName.test(value) && !genericName.test(value)) add(value,method,score)
       if (explicit) {
         const names = segments.filter(piece => validName(piece, blocked))
         for (const name of names) add(name, method, names.length === segments.length ? score : 1)

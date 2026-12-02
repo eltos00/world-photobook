@@ -14,6 +14,7 @@ const sizes = new Set(['bust','under','waist','hip','cup','braLabel'])
 const cleanName = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0, 70)
 function language(name: string, hint: unknown) {
   const locale = String(hint || '').split(/[_-]/)[0].toLowerCase()
+  if (locale==='jp') return 'ja'
   if (/^(zh|ja|ko|vi|th|en)$/.test(locale)) return locale
   if (/[ぁ-ゟァ-ヿ]/u.test(name)) return 'ja'
   if (/[가-힣]/u.test(name)) return 'ko'
@@ -35,7 +36,7 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
     attempt === 1 ? (lang === 'zh' ? term + ' 人物資料' : term + ' profile') :
       (lang === 'zh' ? term + ' 官方' : term + ' official'))
 }
-type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number }
+type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; failure?:boolean }
 const valuesFor = (field: string) => field === 'measurements' ? [...sizes] : field === 'name' ? ['aliases'] :
   field === 'background' ? ['background','nationality'] : [field]
 
@@ -51,9 +52,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const candidate = cleanName(body.name)
   let key = confirmed ? 'person:' + id : String(body.subject || '')
   if (!confirmed) {
-    if (!candidate || !canonical(source)) throw new Error('缺少來源文字關聯')
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(new URL(source).href.split('#')[0] + '\n' + candidate.toLowerCase()))
-    key = 'source:' + Array.from(new Uint8Array(digest), x=>x.toString(16).padStart(2,'0')).join('')
+    const targetOnly = body.targetOnly===true
+    if (!candidate || (!targetOnly && !canonical(source))) throw new Error('缺少來源文字關聯')
+    const evidence = targetOnly ? '' : new URL(source).href.split('#')[0] + '\n'
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(evidence + candidate.toLowerCase()))
+    key = (targetOnly ? 'target:' : 'source:') + Array.from(new Uint8Array(digest), x=>x.toString(16).padStart(2,'0')).join('')
   }
   const [person, manual, cached, legacy, sharedArticles] = await Promise.all([
     confirmed ? client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id,age_status,intro_url,measurements').eq('id',id).single() : null,
@@ -79,13 +82,14 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const prior = current?.attempted || 0
   const former: ResearchResult = current?.result || {}
   const allRows = cached.data.map(row=>row.result as ResearchResult)
-  const matchesBirth = (item: Observation) => !measurements || !knownBirth || !item.fields.birth || item.fields.birth === knownBirth
+  const matchesBirth = (item: Observation) => !knownBirth || !item.fields.birth || item.fields.birth === knownBirth
   const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])].filter(matchesBirth))
   const has = (items: Observation[]) => items.some(item => valuesFor(field).some(value => item.fields[value]))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
-  const referenceRepair = field === 'birth' && current?.state === 'missing' && !former.referenceVersion
+  const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
   if (!body.refresh && !referenceRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
+  if (!body.refresh && former.failure) return {state:'api-error',apiCalls:0,result:former}
   const officialUrl = String(correction.officialUrl || history.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
   const official = canonical(officialUrl)
   if (knownBirth && new Date(knownBirth) > cutoff || (measurements && (!confirmed || (!knownBirth && (!official || entry?.age_status !== 'confirmed_adult')))))
@@ -103,6 +107,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const diagnoses = new Map<string,number>()
   let observations: Observation[] = []
   let apiCalls = 0
+  let failure = false
   const checks = [...(former.checks || [])]
   let reason = ''
   try {
@@ -148,12 +153,15 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     const keyForArticles = key
     await readSources([effectiveOfficialUrl, source])
     if ((!has(observations) || body.forceSearch === true) && body.allowSearch !== false && !referenceRepair) {
-      const q = taskQuery(field,names,Math.min(2,Math.max(0,Number(body.attempt)||0)),body.language)
-      const traditionalMeasurements = q.endsWith(' 三圍') && !/hans|zh[-_]cn/i.test(String(body.language))
+      const pass = Math.min(2,Math.max(0,Number(body.attempt)||0))
+      const q = taskQuery(field,names,pass,body.language)
       const lang = q.endsWith(' 三圍') ? 'zh' : language(names[0],body.language)
-      const response = await search({ kind:'web',q,prefer:body.provider === 'brave' ? 'brave' : 'serper',exclude:['gemini'],count:8,maxCalls:1,personEvidence:true,
-        country:traditionalMeasurements ? 'TW' : undefined,
-        lang: ({ja:'jp',zh:/hans|zh[-_]cn/i.test(String(body.language))?'zh-hans':'zh-hant'} as Record<string,string>)[lang] || lang })
+      const traditional = !/hans|zh[-_]cn/i.test(String(body.language))
+      const prefer = body.provider === 'brave' || (body.provider==='dual' && pass%2===1) ? 'brave' : 'serper'
+      const exclude = prefer==='brave' ? ['serper','serpapi','gemini'] : ['brave','serpapi','gemini']
+      const response = await search({ kind:'web',q,prefer,exclude,count:8,maxCalls:1,personEvidence:true,
+        country:lang==='zh' && traditional ? 'TW' : undefined,
+        lang: ({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang })
       apiCalls = response.api_calls || 0
       const hits = response.results || []
       const sourceHits = measurements ? hits.flatMap(hit=>{
@@ -167,14 +175,18 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
         hits:hits.length, apiCalls, at, ...(sourceHits?.length ? {
           sources:sourceHits.map(hit=>({...hit,status:articleStatuses.get(canonical(hit.url))}))
         } : {}) })
-      if (!response.ok) reason = '搜尋來源暫不可用'
+      if (!response.ok) {
+        failure = true
+        reason = '搜尋來源暫不可用（' + (response.switched?.at(-1)?.reason || 'unavailable') + '）'
+      }
     }
-  } catch { reason = '讀取來源或搜尋服務失敗' }
+  } catch { failure = true; reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
-  const state = has(observations) ? 'found' : measurements && !apiCalls ? 'stopped' : 'missing'
+  const state = has(observations) ? 'found' : failure || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
   const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
-    reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'), at }
+    reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'),
+    ...(failure && state!=='found' ? {failure:true} : {}),at }
   const saved = await client.from('wp_person_research_tasks').update({ state, attempted:prior+1, result, lease:null }).eq('subject',key).eq('field',field).eq('lease',claim.data)
   if (saved.error) throw new Error('無法保存本次調查')
-  return { state, apiCalls, result }
+  return { state:failure && state!=='found' ? 'api-error' : state, apiCalls, result }
 }
