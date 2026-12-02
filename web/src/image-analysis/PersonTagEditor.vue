@@ -40,7 +40,7 @@
       </label>
     </fieldset>
     <div v-if="profile" class="actions">
-      <button class="btn small" :disabled="busy || profile.overrides.locked === '1'" @click="refresh">重新搜尋公開資料</button>
+      <button class="btn small" :disabled="busy || profile.overrides.locked === '1'" @click="emit('research')">重新搜尋公開資料</button>
       <button class="btn small" :disabled="busy" @click="apply(null)">解除此照片標記</button>
       <button v-if="related" class="btn small" :disabled="busy" @click="toggleLock">{{ profile.overrides.locked === '1' ? '解除資料鎖定' : '鎖定人物資料' }}</button>
       <button v-if="related && albumScope(photo)" class="btn small" :disabled="busy" @click="forgetScope">移除寫真集學習關聯</button>
@@ -50,12 +50,12 @@
 </template>
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
-import { albumScope, correctionHistory, findPeople, forgetPersonScope, mergePhotoPeople, personName, personRelatedCount, refreshProfile, revertCorrection, tagPhotos, type Person, type Profile } from './people-store'
+import { albumScope, correctionHistory, findPeople, forgetPersonScope, mergePhotoPeople, personName, personRelatedCount, revertCorrection, tagPhotos, type Person, type Profile } from './people-store'
 import { fieldValue, profileKeys, publicLabels } from './profile-fields'
 import { correctPhoto, correctProfile, photoCorrections } from './person-corrections'
 
 const props = defineProps<{ photo: any; albumPhotos: any[]; suggested: string; candidates: string[]; profile: Profile | null; displayed: Record<string, string>; minor: boolean }>()
-const emit = defineEmits<{ changed: []; updated: [profile: Profile]; saving: [request: Promise<Profile>]; corrected: [] }>()
+const emit = defineEmits<{ research: [];  changed: []; updated: [profile: Profile]; saving: [request: Promise<Profile>]; corrected: [] }>()
 const query = ref(props.suggested)
 const matches = ref<Person[]>([])
 const batch = ref(false)
@@ -190,14 +190,6 @@ function forgetScope() {
     await forgetPersonScope(props.photo)
     emit('changed')
     status.value = '已移除寫真集學習關聯'
-  })
-}
-function refresh() {
-  return action(async () => {
-    const id = props.profile?.person.id
-    if (!id) return
-    emit('updated', await refreshProfile(id, true))
-    status.value = '已讀取公開資料'
   })
 }
 </script>

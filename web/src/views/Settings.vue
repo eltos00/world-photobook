@@ -106,6 +106,18 @@
       <p class="muted small">姓名、年齡、身高、三圍只取自原始網頁文字或你自己輸入的資料；服裝、攝影風格、姿勢、構圖與畫質由本機 AI 在你的裝置上分析（MediaPipe Pose ＋ MobileNetV2，首次使用約下載 35 MB，不消耗任何搜尋 API 額度）。不做人臉辨識、不以外貌推測年齡、國籍或身形尺寸。</p>
       <button class="btn small" @click="clearPersona">清除本機分析紀錄</button>
     </section>
+    <section class="panel">
+      <h2 class="serif">公開人物資料調查</h2>
+      <label class="check"><input v-model="researchSettings.auto" type="checkbox" />開啟人物面板時自動補充公開資料</label>
+      <label class="check"><input v-model="researchSettings.perField" type="checkbox" />逐欄並行搜尋</label>
+      <label class="check"><input v-model="researchSettings.preferHistory" type="checkbox" />優先使用歷史搜尋狀態</label>
+      <label class="check"><input v-model="researchSettings.readArticles" type="checkbox" />自動解析允許存取的來源正文</label>
+      <div class="grid2">
+        <label class="field">每欄最多查詢次數<input v-model.number="researchSettings.maxAttempts" type="number" min="1" max="3" class="input" /></label>
+        <label class="field">同時搜尋任務<input v-model.number="researchSettings.concurrency" type="number" min="1" max="2" class="input" /></label>
+        <label class="field">每次調查 API 額度上限<input v-model.number="researchSettings.maxCalls" type="number" min="0" max="50" class="input" /></label>
+      </div>
+    </section>
     <ModelCenter />
 
     <section class="panel">
@@ -160,6 +172,7 @@
 import { photoFits, photoSettings, photoToggles } from '../photo-browsing/preferences'
 import { computed, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
+import { researchSettings } from '../image-analysis/person-research-queue'
 import { api, get, post, put, searchEngine } from '../api'
 import { sb } from '../sb'
 import { useApp } from '../stores/app'

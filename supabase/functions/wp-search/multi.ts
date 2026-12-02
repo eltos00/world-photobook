@@ -39,7 +39,7 @@ function hostOf(u: string) { try { return new URL(u).hostname.replace(/^www\./, 
 
 export interface Item {
   id: string; key: string; engine: string; engines: string[]; title: string; page_url: string; host: string; source_kind: string;
-  description?: string; alt_text?: string;
+  description?: string; alt_text?: string; article_title?: string; site_name?: string;
   thumb_url: string; preview_url: string; image_url: string; width: number | null; height: number | null; size_known: boolean;
   display: boolean; grade: string; license: string; author: string; themes: string[]; brand: string; album_key: string; album_title: string; score: number; date: string;
 }
@@ -64,7 +64,7 @@ function fromHit(h: Hit, d: any, theme: string): Item {
 }
 function fromBrave(b: any): Item {
   const text = `${b.title} ${b.host} ${b.page_url}`;
-  return { id: b.id, key: sameKey(b.image_url, b.page_url), engine: "brave_images", engines: ["brave_images"], title: b.title, description: b.description, alt_text: b.alt_text, page_url: b.page_url, host: b.host,
+  return { id: b.id, key: sameKey(b.image_url, b.page_url), engine: "brave_images", engines: ["brave_images"], title: b.title, description: b.description, alt_text: b.alt_text, article_title: b.article_title, site_name: b.site_name, page_url: b.page_url, host: b.host,
     source_kind: b.source_kind, thumb_url: b.thumb_url, preview_url: "", image_url: b.image_url, width: b.width, height: b.height, size_known: b.size_known,
     display: false, grade: "C", license: "未授權／僅供原站觀看", author: "", themes: b.themes, brand: brandOf(text), album_key: b.host ? "site:" + b.host : "",
     album_title: b.host || "", score: b.score, date: "" };
@@ -75,6 +75,7 @@ function better(a: Item, b: Item) {
   const keep = sb > sa ? b : a, other = keep === a ? b : a;
   keep.engines = [...new Set([...keep.engines, ...other.engines])];
   keep.themes = [...new Set([...keep.themes, ...other.themes])];
+  for (const field of ['description','alt_text','article_title','site_name'] as const) keep[field] ||= other[field];
   if (!keep.brand) keep.brand = other.brand;
   if (!keep.date) keep.date = other.date;
   return keep;

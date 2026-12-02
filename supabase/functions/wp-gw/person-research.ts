@@ -1,0 +1,158 @@
+import { db } from './db.ts'
+import { extractObservations, mergeObservations, articleObservation, canonical, wikidataObservation, type Observation, type Search } from './person-profile.ts'
+import { articleAllowed, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
+import { validDate } from './measurement-parser.ts'
+
+const terms: Record<string, Record<string, string>> = {
+  name: { zh: '本名', en: 'official biography', ja: 'プロフィール', ko: '공식 프로필', vi: 'tên thật', th: 'ชื่อจริง' },
+  birth: { zh: '出生日期', en: 'date of birth', ja: '生年月日', ko: '생년월일', vi: 'ngày sinh', th: 'วันเกิด' },
+  height: { zh: '身高', en: 'height', ja: '身長', ko: '신장', vi: 'chiều cao', th: 'ส่วนสูง' },
+  background: { zh: '官方人物檔案', en: 'agency profile', ja: '所属事務所', ko: '소속사', vi: 'tiểu sử', th: 'ประวัติ' },
+  bust: { zh: '上胸圍', en: 'bust measurement', ja: 'バスト', ko: '가슴둘레' },
+  under: { zh: '下胸圍', en: 'underbust measurement', ja: 'アンダーバスト', ko: '밑가슴 둘레' },
+  waist: { zh: '腰圍', en: 'waist measurement', ja: 'ウエスト', ko: '허리둘레' },
+  hip: { zh: '臀圍', en: 'hip measurement', ja: 'ヒップ', ko: '엉덩이 둘레' },
+  cup: { zh: '公開內衣尺碼', en: 'published bra size', ja: '公表 ブラサイズ', ko: '공개 브라 사이즈' },
+}
+const sizes = new Set(['bust','under','waist','hip','cup','braLabel'])
+const cleanName = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0, 70)
+function language(name: string, hint: unknown) {
+  const locale = String(hint || '').split(/[_-]/)[0].toLowerCase()
+  if (/^(zh|ja|ko|vi|th|en)$/.test(locale)) return locale
+  if (/[ぁ-ゟァ-ヿ]/u.test(name)) return 'ja'
+  if (/[가-힣]/u.test(name)) return 'ko'
+  if (/[ก-๛]/u.test(name)) return 'th'
+  return /\p{Script=Han}/u.test(name) ? 'zh' : 'en'
+}
+export function taskQuery(field: string, names: string[], attempt: number, hint?: unknown) {
+  const first = names[0]
+  const alias = names.slice(1).find(name => /^[\p{Script=Latin}\p{M} .’'-]+$/u.test(name)) || names[1]
+  const name = attempt === 1 && alias ? alias : first
+  const lang = language(name, name === first ? hint : '')
+  const term = terms[field]?.[lang] || terms[field]?.en
+  return '"' + name + '" ' + (attempt === 0 ? term : attempt === 1 && alias ? term :
+    attempt === 1 ? (lang === 'zh' ? term + ' 人物資料' : term + ' profile') :
+      (lang === 'zh' ? term + ' 官方' : term + ' official'))
+}
+type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; attemptsInRun?: number }
+const valuesFor = (field: string) => field === 'cup' ? ['cup','braLabel'] : field === 'name' ? ['aliases'] :
+  field === 'background' ? ['background','nationality'] : [field]
+
+export async function researchPerson(body: Record<string, unknown>, search: Search) {
+  const field = String(body.field || '')
+  if (!Object.hasOwn(terms, field)) throw new Error('無效的調查欄位')
+  const client = db()
+  const id = Number(body.personId)
+  const confirmed = Number.isSafeInteger(id) && id > 0
+  const source = typeof body.source === 'string' ? body.source.slice(0,1200) : ''
+  const candidate = cleanName(body.name)
+  let key = confirmed ? 'person:' + id : String(body.subject || '')
+  if (!confirmed) {
+    if (!candidate || !canonical(source)) throw new Error('缺少來源文字關聯')
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(new URL(source).href.split('#')[0] + '\n' + candidate.toLowerCase()))
+    key = 'source:' + Array.from(new Uint8Array(digest), x=>x.toString(16).padStart(2,'0')).join('')
+  }
+  const [person, manual, cached, legacy, sharedArticles] = await Promise.all([
+    confirmed ? client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id,age_status,intro_url,measurements').eq('id',id).single() : null,
+    confirmed ? client.from('wp_person_field_overrides').select('fields').eq('person_id',id).maybeSingle() : null,
+    client.from('wp_person_research_tasks').select('*').eq('subject',key),
+    confirmed ? client.from('wp_person_lookup_cache').select('observations,article_evidence').eq('person_id',id).maybeSingle() : null,
+    client.from('wp_person_research_articles').select('evidence,status,url_key').eq('subject',key).limit(100),
+  ])
+  if (cached.error || person?.error || manual?.error || legacy?.error || sharedArticles.error) throw new Error('無法載入人物調查紀錄')
+  if (person?.data?.merged_into) throw new Error('人物已重新關聯')
+  const entry = person?.data
+  const correction = manual?.data?.fields || {}
+  if (correction.locked === '1' || valuesFor(field).some(name => correction[name]) || (field === 'birth' && correction.age))
+    return { state:'locked', apiCalls:0 }
+  const names = [...new Set((confirmed ? (correction.name ? [correction.name,...String(correction.aliases || '').split('、')] :
+    [entry?.name_zh, entry?.name_original, entry?.name_en, ...(entry?.aliases || [])]) : [candidate]).map(cleanName).filter(Boolean))].slice(0,8)
+  if (!names.length) throw new Error('缺少可查詢的人名')
+  const knownBirth = validDate(correction.birth || entry?.birth_date || '')
+  const now = new Date()
+  const cutoff = new Date(now)
+  cutoff.setUTCFullYear(now.getUTCFullYear()-18)
+  const current = cached.data.find(row=>row.field === field)
+  const prior = current?.attempted || 0
+  const former: ResearchResult = current?.result || {}
+  const allRows = cached.data.map(row=>row.result as ResearchResult)
+  const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])])
+  const has = (items: Observation[]) => items.some(item => valuesFor(field).some(value => item.fields[value]))
+  if (!body.refresh && (has(history) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
+  if (!body.refresh && current && ['found','missing'].includes(current.state)) return { state:current.state, apiCalls:0, result:former }
+  const officialUrl = String(correction.officialUrl || history.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
+  const official = canonical(officialUrl)
+  if (knownBirth && new Date(knownBirth) > cutoff || (sizes.has(field) && (!confirmed || !official || (!knownBirth && entry?.age_status !== 'confirmed_adult'))))
+    return { state:'missing', apiCalls:0, reason: sizes.has(field) ? '缺少已核對的成人官方尺寸來源' : '已知未成年' }
+  const claim = await client.rpc('wp_claim_person_research',{ k:key, f:field, manual:body.refresh === true, prior })
+  if (claim.error) throw new Error('無法排入人物調查')
+  if (!claim.data) return { state:'cached', apiCalls:0 }
+  const at = now.toISOString()
+  const visited = new Set<string>(allRows.flatMap(row=>row.visited || []))
+  const stored = [...(legacy?.data?.article_evidence || []),...allRows.flatMap(row=>row.articles || []),
+    ...(sharedArticles.data || []).filter(row=>row.status==='ok').map(row=>row.evidence)] as ArticleEvidence[]
+  const articles = [...new Map(stored.map(article=>[canonical(article.url),article])).values()]
+  for (const article of articles) visited.add(canonical(article.url))
+  const diagnoses = new Map<string,number>()
+  let observations: Observation[] = []
+  let apiCalls = 0
+  const checks = [...(former.checks || [])]
+  let reason = ''
+  try {
+    const [peerCheck, wikidata] = await Promise.all([
+      confirmed ? client.rpc('wp_person_lookup_has_peers',{pid:id,them:names}) : null,
+      confirmed && entry?.wikidata_id && !history.some(item=>item.url.includes('/entity/' + entry.wikidata_id))
+        ? wikidataObservation(entry.wikidata_id,at,names).catch(()=>null) : null,
+    ])
+    if (wikidata) observations.push(wikidata)
+    const effectiveOfficialUrl = officialUrl || String(wikidata?.fields.officialUrl || '')
+    const effectiveOfficial = canonical(effectiveOfficialUrl)
+    const matched = !confirmed || (!!peerCheck && !peerCheck.error && peerCheck.data === false)
+    for (const article of articles) if (relatedSubject(article.title,names) || canonical(article.url) === effectiveOfficial)
+      observations.push(articleObservation(article,effectiveOfficial,at,knownBirth,entry?.age_status === 'confirmed_adult',diagnoses,true))
+    async function readSources(sourceUrls:string[]) {
+      if (body.readArticles === false) return
+      const urls = [...new Map(sourceUrls.filter(articleAllowed).map(url=>[canonical(url),url])).entries()]
+        .filter(([key])=>!visited.has(key) && (!sizes.has(field) || key === effectiveOfficial || new URL(effectiveOfficialUrl).hostname === new URL('https://' + key).hostname)).slice(0,3)
+      const reads = await Promise.all(urls.map(async ([key,url])=>{
+        const claim = await client.from('wp_person_research_articles').upsert({subject:keyForArticles,url_key:key},{onConflict:'subject,url_key',ignoreDuplicates:true}).select('url_key')
+        if (claim.error || !claim.data?.length) return null
+        const result = await readArticle(url,names,key === effectiveOfficial)
+        await client.from('wp_person_research_articles').update({ evidence:result.ok ? result.evidence : {}, status:result.ok ? 'ok' : result.reason })
+          .eq('subject',keyForArticles).eq('url_key',key)
+        return { key,result }
+      }))
+      for (const read of reads) {
+        if (!read) continue
+        const {key,result} = read
+        visited.add(key)
+        if (!result.ok) { diagnoses.set(result.reason,(diagnoses.get(result.reason)||0)+1); continue }
+        articles.push(result.evidence)
+        observations.push(articleObservation(result.evidence,effectiveOfficial,at,knownBirth,entry?.age_status === 'confirmed_adult',diagnoses,true))
+      }
+    }
+    const keyForArticles = key
+    await readSources([effectiveOfficialUrl, source])
+    if ((!has(observations) || body.forceSearch === true) && body.allowSearch !== false) {
+      const q = taskQuery(field,names,Math.min(2,Math.max(0,Number(body.attempt)||0)),body.language) +
+        (sizes.has(field) ? ' site:' + new URL(effectiveOfficialUrl).hostname : '')
+      const lang = language(names[0],body.language)
+      const response = await search({ kind:'web',q,prefer:'brave',exclude:['gemini'],count:8,maxCalls:1,personEvidence:true,
+        lang: ({ja:'jp',zh:String(body.language).includes('hans')?'zh-hans':'zh-hant'} as Record<string,string>)[lang] || lang })
+      apiCalls = response.api_calls || 0
+      const hits = response.results || []
+      checks.push({ query:q, provider:response.provider || response.switched?.at(-1)?.provider || '', status:response.ok ? 'ok' : response.switched?.at(-1)?.reason || 'unavailable',
+        hits:hits.length, apiCalls, at })
+      observations.push(...extractObservations(hits,names,effectiveOfficialUrl,at,matched,diagnoses))
+      if (matched) await readSources(hits.filter(hit=>relatedSubject(hit.title,names)).map(hit=>hit.url))
+      if (!response.ok) reason = '搜尋來源暫不可用'
+    }
+  } catch { reason = '讀取來源或搜尋服務失敗' }
+  observations = mergeObservations([...(former.observations || []),...observations])
+  const state = has(observations) ? 'found' : 'missing'
+  const result = { observations, visited:[...visited].slice(-100), checks:checks.slice(-24),
+    reasons:Object.fromEntries(diagnoses), reason:state === 'missing' ? reason || '未取得可靠來源' : '', at }
+  const saved = await client.from('wp_person_research_tasks').update({ state, attempted:prior+1, result, lease:null }).eq('subject',key).eq('field',field).eq('lease',claim.data)
+  if (saved.error) throw new Error('無法保存本次調查')
+  return { state, apiCalls, result }
+}

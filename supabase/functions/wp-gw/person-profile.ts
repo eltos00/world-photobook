@@ -4,14 +4,14 @@ import { parseMeasurements, validDate, type Fact } from './measurement-parser.ts
 import { articleAllowed, articleFacts, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 
 type Hit = { url: string; title: string; desc: string; age?: string; snippets?: string[] }
-type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number; personEvidence: true }) =>
+export type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
 type SourcedFact = Omit<Fact,'raw'> & { raw?: string; layer: string }
-type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string,string|number>; facts?: SourcedFact[] }
+export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string,string|number>; facts?: SourcedFact[] }
 const profileTitle = /profile|biograph|プロフィール|프로필|個人資料|个人资料|人物介紹|基本資料|明星資料|演員資料|星光大賞|官方|agency/iu
 const protectedFields = new Set(['bust','waist','hip','under','cup','braLabel'])
 const bodyFields = new Set(['height','birth',...protectedFields])
-function canonical(value: string) {
+export function canonical(value: string) {
   try {
     const url = new URL(value)
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return ''
@@ -57,15 +57,17 @@ function adultAt(birth: string, when: string) {
   date.setUTCFullYear(date.getUTCFullYear()+18)
   return date.toISOString().slice(0,10) <= when
 }
-function articleObservation(article: ArticleEvidence, canonicalOfficial: string, checkedAt: string, birth: string, confirmedAdult: boolean, diagnoses: Map<string,number>) {
+export function articleObservation(article: ArticleEvidence, canonicalOfficial: string, checkedAt: string, birth: string, confirmedAdult: boolean, diagnoses: Map<string,number>, officialSizesOnly = false) {
   const ranks: Record<string,number> = {structured:4,table:3,article:2,meta:1}
   const extracted = articleFacts(article).sort((a,b)=>ranks[b.layer]-ranks[a.layer])
   const adult = article.published ? adultAt(birth,article.published) : confirmedAdult && canonical(article.url)===canonicalOfficial
-  const facts = extracted.filter(fact=>!protectedFields.has(fact.key)||adult)
+  const facts = extracted.filter(fact=>!protectedFields.has(fact.key)||(adult && (!officialSizesOnly || (!!canonicalOfficial && canonical(article.url)===canonicalOfficial))))
   if (facts.length < extracted.length) diagnoses.set('adult_at_source_unverified',(diagnoses.get('adult_at_source_unverified')||0)+1)
-  return makeObservation(article.url,!!canonicalOfficial&&canonical(article.url)===canonicalOfficial,checkedAt,article.published,facts)
+  const observation = makeObservation(article.url,!!canonicalOfficial&&canonical(article.url)===canonicalOfficial,checkedAt,article.published,facts)
+  for (const [key,value] of Object.entries(article.profile || {})) if (value) observation.fields[key] = value
+  return observation
 }
-function mergeObservations(all: Observation[]) {
+export function mergeObservations(all: Observation[]) {
   const result = new Map<string, Observation>()
   for (const item of all) {
     const key=canonical(item?.url)

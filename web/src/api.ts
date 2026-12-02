@@ -127,7 +127,7 @@ const on = (method: string, pattern: string, h: Handler) => routes.push([method,
 
 // ---------- 一般
 on('GET', '/meta', async () => meta(await rpc('wp_meta_counts')))
-on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.10', cloud: true }))
+on('GET', '/settings', async () => ({ ...(await settingsObject()), email: authState.email, version: '8.0.11', cloud: true }))
 on('PUT', '/settings', async (_m, _q, b) => {
   const rows = Object.entries(b).filter(([k]) => k in SETTING_DEFAULTS || ['discovery', 'ai'].includes(k)).map(([key, value]) => ({ key, value }))
   if (b.apply_interval_all && b.default_interval !== undefined) unwrap(await sb.from('wp_sources').update({ sched_hours: Number(b.default_interval) || 12, interval_hours: 0, next_run_at: null }).neq('adapter', 'manual'))
