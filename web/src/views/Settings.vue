@@ -14,6 +14,19 @@
       <router-link to="/install" class="btn small"><Icon name="download" :size="15" />安裝</router-link><router-link to="/ai" class="btn small"><Icon name="sparkle" :size="15" />本機 AI 助手</router-link>
     </div>
 
+    <section class="panel" aria-labelledby="site-update-title">
+      <h2 id="site-update-title" class="serif">版本與更新</h2>
+      <div class="row">
+        <span>目前版本 <b>V{{ appVersion }}</b></span>
+        <span v-if="pwaState.latestVersion" class="muted">線上版本 V{{ pwaState.latestVersion }}</span>
+      </div>
+      <div class="row">
+        <button class="btn small" :disabled="pwaState.checking || pwaState.updating" @click="checkForUpdate">{{ pwaState.checking ? '檢查中…' : '檢查更新' }}</button>
+        <button class="btn primary small" :disabled="!pwaState.needRefresh || pwaState.checking || pwaState.updating" @click="applyUpdate">{{ pwaState.updating ? '更新中…' : '立即更新' }}</button>
+      </div>
+      <p class="muted small" role="status">{{ pwaState.message || (pwaState.needRefresh ? '有新版可用。' : '可隨時手動檢查是否有新版。') }}</p>
+    </section>
+
     <section class="panel">
       <h2 class="serif">外觀</h2>
       <div class="row">
@@ -170,10 +183,12 @@
       </div>
     </section>
 
-    <p class="muted small about">世界寫真館 World Photobook v{{ s.version }} · 雲端私人版 · 資料只有擁有者帳號可存取</p>
+    <p class="muted small about">世界寫真館 World Photobook v{{ appVersion }} · 雲端私人版 · 資料只有擁有者帳號可存取</p>
   </div>
 </template>
 <script setup lang="ts">
+import { applyUpdate, checkForUpdate, pwaState } from '../pwa'
+import { appVersion } from '../version'
 import { photoFits, photoSettings, photoToggles } from '../photo-browsing/preferences'
 import { computed, onMounted, reactive, ref } from 'vue'
 import Icon from '../components/Icon.vue'
