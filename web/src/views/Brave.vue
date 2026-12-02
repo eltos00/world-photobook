@@ -215,7 +215,7 @@
       <div class="muted tiny">點提示詞會放進上方輸入框，可直接增刪文字後再搜尋。</div>
       <div v-if="rel?.items?.length" class="masonry" data-photo-wall>
         <button v-for="(p, i) in rel.items" :key="p.id" class="tile" @click="openList(rel.items, i, `相關：${relQ}`)">
-          <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
+          <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
           <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}</span>
         </button>
       </div>
@@ -223,7 +223,7 @@
 
     <div class="masonry" data-photo-wall>
       <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
-        <img :src="p.thumb_url" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
+        <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
         <span class="badge" :class="hasSr(p) ? 'sr' : p.display ? 'a' : 'c'">{{ hasSr(p) ? 'AI 超高清' : p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
         <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}<template v-if="p.date"> · {{ p.date.slice(0, 4) }}</template></span>
         <span class="src">{{ engineName(p.engine) }}<template v-if="p.engines.length > 1"> +{{ p.engines.length - 1 }}</template></span>
