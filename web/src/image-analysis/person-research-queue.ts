@@ -10,13 +10,13 @@ export type TaskState = 'waiting' | 'searching' | 'reading' | 'parsing' | 'found
 export const taskLabels: Record<TaskState,string> = { waiting:'等待搜尋', searching:'正在查詢', reading:'正在讀取來源', parsing:'正在整理資料', found:'已取得資料', missing:'未取得資料', cached:'使用歷史快取', locked:'使用者已鎖定', stopped:'已停止' }
 type TaskResult = { state: TaskState; apiCalls: number; observations?: Observation[]; result?: {
   observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string }[];
-  reason?: string; reasons?: Record<string,number>
+  referenceVersion?: number; reason?: string; reasons?: Record<string,number>
 }; reason?:string }
 export type ResearchRow = { field:ResearchField; state:TaskState; attempted:number; result:TaskResult['result'] }
 export type ResearchSubject = { personId?:number; name:string; source:string; language:string }
 
 const settingsKey = 'wp-person-research-settings'
-const defaults = { auto:true, perField:true, maxAttempts:3, concurrency:2, preferHistory:true, readArticles:true, maxCalls:5 }
+const defaults = { provider:'google', auto:true, perField:true, maxAttempts:3, concurrency:2, preferHistory:true, readArticles:true, maxCalls:5 }
 let restored = {}
 try { restored = JSON.parse(localStorage.getItem(settingsKey) || '{}') } catch { /* 使用預設值 */ }
 export const researchSettings = reactive({ ...defaults, ...restored })
@@ -92,9 +92,10 @@ export class PersonResearchQueue {
       if (!alive()) return
       const limits = { tries:bounded(researchSettings.maxAttempts,3), width:researchSettings.perField ? bounded(researchSettings.concurrency,2) : 1,
         calls:Math.max(0,Math.min(50,Math.trunc(researchSettings.maxCalls) || 0)), articles:researchSettings.readArticles }
+      const repairBirth = fields.includes('birth') && history.some(row=>row.field === 'birth' && row.state === 'missing' && !row.result?.referenceVersion)
       for (const row of history) {
         options.apply(row.result?.observations || [],row.field,{state:'cached',apiCalls:0,result:row.result})
-        if (!options.refresh && ['found','missing'].includes(row.state)) this.states[row.field] = row.state === 'found' && researchSettings.preferHistory ? 'cached' : row.state
+        if (!options.refresh && !(repairBirth && row.field === 'birth') && ['found','missing'].includes(row.state)) this.states[row.field] = row.state === 'found' && researchSettings.preferHistory ? 'cached' : row.state
       }
       const paused = this.paused()
       if (paused.includes(key)) {
@@ -112,13 +113,14 @@ export class PersonResearchQueue {
           this.states[field] = current
           return
         }
-        const allowSearch = this.calls.value + reserved < limits.calls
+        const referenceOnly = repairBirth && field === 'birth' && !options.refresh
+        const allowSearch = !referenceOnly && this.calls.value + reserved < limits.calls
         if (!allowSearch && pass > 0) { this.states[field] = 'missing'; return }
         if (allowSearch) reserved++
         this.states[field] = allowSearch ? 'searching' : 'reading'
         this.status.value = allowSearch ? '正在查詢缺少的公開資料並讀取來源' : '正在解析已取得及允許讀取的來源'
         try {
-          const result = await gwCall('person_research',{...subject,field,attempt:pass,refresh:options.refresh || pass>0,readArticles:limits.articles,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
+          const result = await gwCall('person_research',{...subject,field,attempt:pass,refresh:options.refresh || pass>0,readArticles:limits.articles,provider:researchSettings.provider,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
           if (!alive()) return
           this.calls.value += result.apiCalls || 0
           this.states[field] = 'parsing'

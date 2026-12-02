@@ -4,7 +4,7 @@ import { parseMeasurements, validDate, type Fact } from './measurement-parser.ts
 import { articleAllowed, articleFacts, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 
 type Hit = { url: string; title: string; desc: string; age?: string; snippets?: string[] }
-export type Search = (request: { q: string; kind: 'web'; prefer: 'brave'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string }) =>
+export type Search = (request: { q: string; kind: 'web'; prefer: 'brave' | 'serper'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
 type SourcedFact = Omit<Fact,'raw'> & { raw?: string; layer: string }
 export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string,string|number>; facts?: SourcedFact[] }
@@ -111,6 +111,22 @@ export async function wikidataObservation(qid: string, checkedAt: string, expect
   ]).filter((name): name is string => typeof name === 'string'))).slice(0, 25)
   if (aliases.length) fields.aliases = aliases.join('、').slice(0, 500)
   return Object.keys(fields).length ? { url, official: false, checkedAt, updated: undefined, fields } : null
+}
+
+/** 以維基百科精確條目連結查結構化資料，候選參考不會改寫照片的人物關聯。 */
+export async function encyclopediaObservation(name: string, locale: string, checkedAt: string, expectedNames: string[]) {
+  const wiki = ({zh:'zh',ja:'ja',ko:'ko',vi:'vi',th:'th',en:'en'} as Record<string,string>)[locale]
+  if (!wiki) return null
+  const url = new URL(`https://${wiki}.wikipedia.org/w/api.php`)
+  url.search = new URLSearchParams({ action:'query', titles:name, prop:'pageprops', ppprop:'wikibase_item|disambiguation', redirects:'1', format:'json', formatversion:'2' }).toString()
+  const response = await fetch(url, { signal:AbortSignal.timeout(4500), headers:{ 'User-Agent':'WorldPhotobook/8.0 (+https://eltos00.github.io/world-photobook/)' } })
+  if (!response.ok) return null
+  const page = (await response.json())?.query?.pages?.[0]
+  const props = page?.pageprops
+  if (!props || Object.hasOwn(props,'disambiguation') || page.ns !== 0) return null
+  const observation = await wikidataObservation(String(props.wikibase_item || ''),checkedAt,expectedNames)
+  if (!observation) return null
+  return { ...observation, fields:{ ...observation.fields, encyclopediaUrl:`https://${wiki}.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g,'_'))}` } }
 }
 
 export async function lookupPerson(body: Record<string, unknown>, exclude: string[], search: Search) {
