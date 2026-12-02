@@ -1,0 +1,116 @@
+import { reactive, ref, watch } from 'vue'
+import { gwCall } from '../api'
+import { sb } from '../sb'
+import type { Observation } from './people-store'
+
+export const researchLabels = { birth:'出生日期／年齡', height:'身高', name:'公開別名', background:'公開背景', bust:'上胸圍', under:'下胸圍', waist:'腰圍', hip:'臀圍', cup:'內衣尺碼' }
+export type ResearchField = keyof typeof researchLabels
+export const researchFields = Object.keys(researchLabels) as ResearchField[]
+export type TaskState = 'waiting' | 'searching' | 'reading' | 'parsing' | 'found' | 'missing' | 'cached' | 'locked' | 'stopped'
+export const taskLabels: Record<TaskState,string> = { waiting:'等待搜尋', searching:'正在查詢', reading:'正在讀取來源', parsing:'正在整理資料', found:'已取得資料', missing:'未取得資料', cached:'使用歷史快取', locked:'使用者已鎖定', stopped:'已停止' }
+type TaskResult = { state: TaskState; apiCalls: number; observations?: Observation[]; result?: {
+  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string }[];
+  reason?: string; reasons?: Record<string,number>
+}; reason?:string }
+export type ResearchRow = { field:ResearchField; state:TaskState; attempted:number; result:TaskResult['result'] }
+export type ResearchSubject = { personId?:number; name:string; source:string; language:string }
+
+const settingsKey = 'wp-person-research-settings'
+const defaults = { auto:true, perField:true, maxAttempts:3, concurrency:2, preferHistory:true, readArticles:true, maxCalls:5 }
+let restored = {}
+try { restored = JSON.parse(localStorage.getItem(settingsKey) || '{}') } catch { /* 使用預設值 */ }
+export const researchSettings = reactive({ ...defaults, ...restored })
+watch(researchSettings, () => localStorage.setItem(settingsKey, JSON.stringify(researchSettings)))
+
+export async function researchKey(subject: ResearchSubject) {
+  if (subject.personId) return 'person:' + subject.personId
+  if (!subject.source) return ''
+  const name = subject.name.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0,70)
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(new URL(subject.source.slice(0,1200)).href.split('#')[0] + '\n' + name.toLowerCase()))
+  return 'source:' + Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
+}
+export async function researchRows(key:string): Promise<ResearchRow[]> {
+  if (!key) return []
+  const {data,error} = await sb.from('wp_person_research_tasks').select('field,state,attempted,result').eq('subject',key)
+  if (error) throw new Error(error.message)
+  return data as ResearchRow[]
+}
+export const observationRows = (rows:ResearchRow[]) => rows.flatMap(row=>row.result?.observations || [])
+const bounded = (value:number,max:number) => Math.max(1,Math.min(max,Math.trunc(value) || 1))
+
+/** 面板關閉後不發送新請求。已抵達閘道的工作仍會保存結果。 */
+export class PersonResearchQueue {
+  readonly states = reactive<Partial<Record<ResearchField,TaskState>>>({})
+  readonly status = ref('')
+  readonly calls = ref(0)
+  readonly running = ref(false)
+  private generation = 0
+
+  stop() {
+    this.generation++
+    if (!this.running.value) return
+    this.running.value = false
+    for (const field of researchFields) if (['waiting','searching','reading','parsing'].includes(this.states[field] || ''))
+      this.states[field] = 'stopped'
+    this.status.value = '已停止後續調查，已送出的請求仍可能計入額度'
+  }
+
+  async run(subject:ResearchSubject, fields:ResearchField[], options:{
+    refresh?:boolean; current:(field:ResearchField)=>'found'|'locked'|undefined;
+    apply:(observations:Observation[],field:ResearchField,result:TaskResult)=>void
+  }) {
+    this.stop()
+    const generation = ++this.generation
+    for (const field of fields) this.states[field] = options.current(field) || 'waiting'
+    const alive = () => generation === this.generation
+    this.running.value = true
+    this.calls.value = 0
+    this.status.value = '正在載入歷史人物資料'
+    try {
+      const history = await researchRows(await researchKey(subject))
+      if (!alive()) return
+      const limits = { tries:bounded(researchSettings.maxAttempts,3), width:researchSettings.perField ? bounded(researchSettings.concurrency,2) : 1,
+        calls:Math.max(0,Math.min(50,Math.trunc(researchSettings.maxCalls) || 0)), articles:researchSettings.readArticles }
+      for (const row of history) {
+        options.apply(row.result?.observations || [],row.field,{state:'cached',apiCalls:0,result:row.result})
+        if (!options.refresh && ['found','missing'].includes(row.state)) this.states[row.field] = row.state === 'found' && researchSettings.preferHistory ? 'cached' : row.state
+      }
+      let reserved = 0
+      async function attempt(this:PersonResearchQueue, field:ResearchField, pass:number) {
+        const current = options.current(field)
+        if (current === 'locked' || (current === 'found' && (!options.refresh || pass > 0))) {
+          this.states[field] = current
+          return
+        }
+        const allowSearch = this.calls.value + reserved < limits.calls
+        if (!allowSearch && pass > 0) { this.states[field] = 'missing'; return }
+        if (allowSearch) reserved++
+        this.states[field] = allowSearch ? 'searching' : 'reading'
+        this.status.value = allowSearch ? '正在查詢缺少的公開資料並讀取來源' : '正在解析已取得及允許讀取的來源'
+        try {
+          const result = await gwCall('person_research',{...subject,field,attempt:pass,refresh:options.refresh || pass>0,readArticles:limits.articles,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
+          if (!alive()) return
+          this.calls.value += result.apiCalls || 0
+          this.states[field] = 'parsing'
+          options.apply(result.observations || result.result?.observations || [],field,result)
+          this.states[field] = result.state
+        } catch {
+          if (alive()) this.states[field] = 'missing'
+        } finally { if (allowSearch) reserved-- }
+      }
+      const pending = fields.filter(field=>this.states[field] === 'waiting' || (options.refresh && this.states[field] !== 'locked'))
+      for (let pass = 0; pass < limits.tries && alive(); pass++) {
+        // 先單獨查一個欄位，讓同頁取得的其他資料取消尚未啟動的工作。
+        const work = pending.filter(field=>!pass || this.states[field]==='missing')
+        for (let offset=0; offset<work.length && alive();) {
+          const width = pass === 0 && offset === 0 ? 1 : limits.width
+          await Promise.all(work.slice(offset,offset+width).map(field=>attempt.call(this,field,pass)))
+          offset += width
+        }
+      }
+      if (alive()) this.status.value = '公開資料調查完成'
+    } catch {
+      if (alive()) this.status.value = '人物調查紀錄暫不可用'
+    } finally { if (alive()) this.running.value = false }
+  }
+}

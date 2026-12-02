@@ -13,7 +13,7 @@ const headers = { 'User-Agent': 'WorldPhotobook/8.0 (+https://eltos00.github.io/
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 type Layer = 'structured' | 'meta' | 'table' | 'article'
 export type EvidenceLine = { text: string; layer: Layer }
-export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[] }
+export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[]; profile?: { aliases?: string; nationality?: string; background?: string } }
 const gates = /cf-challenge|challenge-platform|captcha-container|線上驗證後繼續|登入後即可閱讀|請登入後繼續閱讀|subscribe to continue reading|sign in to (?:continue reading|read this article)|paywall-overlay/i
 const subTitle = /嫩版|越南版|台版|日版|韓版|神似|撞臉|翻版|小(?=(?:昆|周|桂))|lookalike|look-alike/i
 
@@ -152,6 +152,17 @@ export function extractArticle(url: string, html: string, names: string[], offic
   if (!titleMatches && !person) throw new ReadError('identity_unconfirmed')
   const published = [getMeta('article:published_time'),getMeta('datePublished'),...nodes.map(node=>clean(node.datePublished))]
     .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$)/)?.slice(1).join('-') || '')
+  const profile: NonNullable<ArticleEvidence['profile']> = {}
+  const words = (input: unknown) => (Array.isArray(input) ? input : [input]).map(item=>clean(item?.name || item))
+    .filter(item=>item.length > 1 && item.length <= 80 && /^[\p{L}\p{M} .・·’'-]+$/u.test(item)).slice(0,6)
+  if (person && (people.length === 1 || official)) {
+    const aliases = [...words(person.alternateName), ...words(person.givenName && person.familyName ? '' : person.additionalName)]
+    if (aliases.length) profile.aliases = [...new Set(aliases)].join('、')
+    const nationality = words(person.nationality)
+    if (nationality.length) profile.nationality = nationality.join('、')
+    const profession = words(person.jobTitle)
+    if (profession.length) profile.background = profession.join('、')
+  }
   const lines: EvidenceLine[] = []
   const issues = new Set<string>()
   const push = (text: string,layer: Layer) => {
@@ -211,7 +222,7 @@ export function extractArticle(url: string, html: string, names: string[], offic
       }
     }
   }
-  return { url,title,published:published || undefined,lines,issues:[...issues] }
+  return { url,title,published:published || undefined,lines,issues:[...issues],profile }
 }
 
 export async function readArticle(url: string, names: string[], official: boolean) {

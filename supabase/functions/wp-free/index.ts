@@ -257,6 +257,7 @@ async function googleImages(p: { q: string; lang: string; region: string; page?:
     return { id: `g:${x.image_url || x.thumb}`, key: `google:${x.image_url || x.thumb}`, engine: "google_images", engines: ["google_images"], title: String(x.title || host).slice(0, 200),
       page_url: x.page_url || "", host, source_kind: "web", thumb_url: x.thumb || x.image_url, preview_url: x.image_url || x.thumb, image_url: x.image_url || x.thumb,
       width: w, height: h, size_known: !!(w && h), display: false, grade: "C", license: "版權屬原網站，請至原網頁瀏覽", author: host, themes: [], brand: "",
+      article_title: x.article_title || "", alt_text: x.alt_text || "", description: x.desc || "", site_name: x.site_name || "",
       album_key: host, album_title: host, score: 50 - ((p.page || 1) - 1) * 2 - i * 0.1 + (Math.max(w || 0, h || 0) >= 2048 ? 20 : 0), date: "" };
   });
   return { items, api_calls: d.api_calls || 1, provider: d.name, hidden: d.hidden || {} };

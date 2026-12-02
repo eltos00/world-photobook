@@ -1,4 +1,5 @@
 import { commonsSearch } from './commons-search.ts';
+import { researchPerson } from './person-research.ts';
 import { lookupPerson } from './person-profile.ts';
 // 世界寫真館 V3.2：搜尋閘道（多搜尋引擎自動切換＋原子化額度管理）
 // 所有網頁／圖片搜尋都經過這裡：先以資料庫原子化預留額度（並行也不會超出上限），額度不足、未設定或失敗時自動改用下一個來源。
@@ -273,6 +274,7 @@ Deno.serve(async (req) => {
     switch (b.action) {
       case "search": return json(await search(b));
       case "commons_search": return json(await commonsSearch(b));
+      case "person_research": return json(await researchPerson(b, search));
       case "person_profile": return json(await lookupPerson(b, ["gemini"], search)); // 與線上版一致：Brave 停用或用完時改用 Serper／SerpApi（只用免費額度）
       case "status": return json(await status());
       case "set_key": {
