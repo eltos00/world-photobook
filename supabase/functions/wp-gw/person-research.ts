@@ -79,11 +79,13 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const prior = current?.attempted || 0
   const former: ResearchResult = current?.result || {}
   const allRows = cached.data.map(row=>row.result as ResearchResult)
-  const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])])
+  const matchesBirth = (item: Observation) => !measurements || !knownBirth || !item.fields.birth || item.fields.birth === knownBirth
+  const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])].filter(matchesBirth))
   const has = (items: Observation[]) => items.some(item => valuesFor(field).some(value => item.fields[value]))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
   const referenceRepair = field === 'birth' && current?.state === 'missing' && !former.referenceVersion
-  if (!body.refresh && !referenceRepair && current && ['found','missing'].includes(current.state)) return { state:current.state, apiCalls:0, result:former }
+  if (!body.refresh && !referenceRepair && current && ['found','missing'].includes(current.state))
+    return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
   const officialUrl = String(correction.officialUrl || history.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
   const official = canonical(officialUrl)
   if (knownBirth && new Date(knownBirth) > cutoff || (measurements && (!confirmed || (!knownBirth && (!official || entry?.age_status !== 'confirmed_adult')))))
@@ -97,6 +99,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     ...(sharedArticles.data || []).filter(row=>row.status==='ok').map(row=>row.evidence)] as ArticleEvidence[]
   const articles = [...new Map(stored.map(article=>[canonical(article.url),article])).values()]
   for (const article of articles) visited.add(canonical(article.url))
+  const articleStatuses = new Map(sharedArticles.data.map(row=>[row.url_key,row.status as string]))
   const diagnoses = new Map<string,number>()
   let observations: Observation[] = []
   let apiCalls = 0
@@ -121,7 +124,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
       const urls = [...new Map(sourceUrls.map(url=>eventProfileUrl(url) || url).filter(articleAllowed).map(url=>[canonical(url),url])).entries()]
         .filter(([key])=>!visited.has(key)).slice(0,3)
       const reads = await Promise.all(urls.map(async ([key,url])=>{
-        const claim = await client.from('wp_person_research_articles').upsert({subject:keyForArticles,url_key:key},{onConflict:'subject,url_key',ignoreDuplicates:true}).select('url_key')
+        const oldStatus = sharedArticles.data?.find(row=>row.url_key===key)?.status
+        const retrySource = body.refresh === true && eventProfileUrl(url) && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(oldStatus || '')
+        const claim = retrySource
+          ? await client.from('wp_person_research_articles').update({status:'reading'}).eq('subject',keyForArticles).eq('url_key',key).eq('status',oldStatus).select('url_key')
+          : await client.from('wp_person_research_articles').upsert({subject:keyForArticles,url_key:key},{onConflict:'subject,url_key',ignoreDuplicates:true}).select('url_key')
         if (claim.error || !claim.data?.length) return null
         const result = await readArticle(url,names,key === effectiveOfficial)
         await client.from('wp_person_research_articles').update({ evidence:result.ok ? result.evidence : {}, status:result.ok ? 'ok' : result.reason })
@@ -132,6 +139,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
         if (!read) continue
         const {key,result} = read
         visited.add(key)
+        articleStatuses.set(key,result.ok ? 'ok' : result.reason)
         if (!result.ok) { diagnoses.set(result.reason,(diagnoses.get(result.reason)||0)+1); continue }
         articles.push(result.evidence)
         observations.push(articleObservation(result.evidence,effectiveOfficial,at,knownBirth,entry?.age_status === 'confirmed_adult',diagnoses,true))
@@ -152,15 +160,17 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
         const url = eventProfileUrl(hit.url)
         return url && relatedSubject(hit.title,names) ? [{ url, title:hit.title }] : []
       }).slice(0,3) : undefined
-      checks.push({ query:q, provider:response.provider || response.switched?.at(-1)?.provider || '', status:response.ok ? 'ok' : response.switched?.at(-1)?.reason || 'unavailable',
-        hits:hits.length, apiCalls, at, ...(sourceHits?.length ? {sources:sourceHits} : {}) })
       observations.push(...extractObservations(hits,names,effectiveOfficialUrl,at,matched,diagnoses))
       const relatedUrls = hits.filter(hit=>relatedSubject(hit.title,names)).map(hit=>hit.url)
       if (matched || measurements) await readSources(measurements ? [...relatedUrls.filter(eventProfileUrl),...relatedUrls] : relatedUrls)
+      checks.push({ query:q, provider:response.provider || response.switched?.at(-1)?.provider || '', status:response.ok ? 'ok' : response.switched?.at(-1)?.reason || 'unavailable',
+        hits:hits.length, apiCalls, at, ...(sourceHits?.length ? {
+          sources:sourceHits.map(hit=>({...hit,status:articleStatuses.get(canonical(hit.url))}))
+        } : {}) })
       if (!response.ok) reason = '搜尋來源暫不可用'
     }
   } catch { reason = '讀取來源或搜尋服務失敗' }
-  observations = mergeObservations([...(former.observations || []),...observations])
+  observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
   const state = has(observations) ? 'found' : measurements && !apiCalls ? 'stopped' : 'missing'
   const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'), at }

@@ -71,17 +71,30 @@ async function body(response: Response, limit: number) {
     }
   } finally { await reader.cancel().catch(() => {}) }
 }
-const policies = new Map<string,{ at: number; read: Promise<ReturnType<typeof parseRobots> | false> }>()
+const policies = new Map<string,{ at: number; read: Promise<ReturnType<typeof parseRobots>> }>()
 async function policy(url: URL, signal: AbortSignal) {
   const entry = policies.get(url.origin)
   if (entry && Date.now()-entry.at < 300_000) return entry.read
   const read = (async () => {
-    const response = await fetch(new URL('/robots.txt',url), { headers, signal, redirect:'manual' })
+    const robotsUrl = new URL('/robots.txt',url)
+    let response = await fetch(robotsUrl, { headers, signal, redirect:'manual' })
+    if ([301,302,303,307,308].includes(response.status) && response.headers.has('location')) {
+      const redirect = new URL(response.headers.get('location')!,robotsUrl)
+      if (redirect.origin === robotsUrl.origin && !redirect.username && !redirect.password) {
+        await response.body?.cancel()
+        response = await fetch(redirect, { headers, signal, redirect:'manual' })
+      }
+    }
     if (response.status === 404 || response.status === 410) { await response.body?.cancel(); return parseRobots('') }
-    if (!response.ok) { await response.body?.cancel(); return false as const }
+    if (!response.ok) { await response.body?.cancel(); throw new ReadError('robots_http_' + response.status) }
     const text = await body(response,128_000)
-    return /<html|<script/i.test(text) ? false as const : parseRobots(text)
-  })().catch(() => false as const)
+    if (/<html|<script/i.test(text)) throw new ReadError('robots_not_text')
+    return parseRobots(text)
+  })().catch(error => {
+    policies.delete(url.origin)
+    if (error instanceof ReadError) throw error
+    throw new ReadError(signal.aborted ? 'robots_timeout' : 'robots_network')
+  })
   policies.set(url.origin,{ at:Date.now(),read })
   return read
 }
@@ -97,11 +110,10 @@ function permitted(url: URL, rules: ReturnType<typeof parseRobots>) {
   return deny < 0 || score(rules.allow) >= deny
 }
 async function articleHtml(raw: string) {
-  const signal = AbortSignal.timeout(5_500)
+  const signal = AbortSignal.timeout(9_000)
   let url = allowed(raw)
   for (let hop = 0; url && hop < 3; hop++) {
     const rules = await policy(url, signal)
-    if (rules === false) throw new ReadError('robots_unavailable')
     if (!permitted(url,rules)) throw new ReadError('robots_denied')
     const response = await fetch(url,{ headers,redirect:'manual',signal })
     if ([301,302,303,307,308].includes(response.status)) {
