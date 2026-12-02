@@ -399,10 +399,10 @@ const minor = computed(() => {
   return candidateAge < 18 || (manualAge !== '' && Number(manualAge) < 18) || (localBirth != null && localBirth < 18) || persona.value.minor || (age != null && age < 18) || sourcedAge < 18 || (metadataAge.value != null && metadataAge.value < 18)
 })
 const F = (k: string): Field => {
-  const size = k === 'under' || sizeKeys.some((key) => key === k)
+  const size = measurementFields.some(field=>field===k)
   const visibleFact = persona.value.fields[k]
   const current:Field = visibleFact && (!size || visibleFact.src==='user') ? visibleFact : {value:'—',src:'none'}
-  if (minor.value && size) return { value:'—',src:'none' }
+  if (minor.value && (size || k==='height')) return { value:'—',src:'none' }
   if (sharedFacts.value[k]?.field.src === 'user') return sharedFacts.value[k].field
   const birthAge = k === 'age' ? ageFromBirth(corrections.value.birth || '') : null
   const manual = corrections.value[k] || (birthAge == null ? '' : String(birthAge))
