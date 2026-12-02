@@ -197,7 +197,10 @@ async function search(a: any) {
   if (!q) throw new GwErr("args", "缺少搜尋關鍵字");
   const skip = new Set<string>(Array.isArray(a.exclude) ? a.exclude.map(String) : []);
   const order = [...ORDER[kind]].filter((k) => !skip.has(k));
-  if (a.prefer && order.includes(a.prefer)) order.sort((x, y) => (x === a.prefer ? -1 : y === a.prefer ? 1 : 0));
+  if (kind === 'web' && a.prefer === 'serper') {
+    const priority = ['serper','serpapi','brave','gemini'];
+    order.sort((x,y)=>priority.indexOf(x)-priority.indexOf(y));
+  } else if (a.prefer && order.includes(a.prefer)) order.sort((x, y) => (x === a.prefer ? -1 : y === a.prefer ? 1 : 0));
   const switched: { provider: string; name: string; reason: string; message: string }[] = [];
   let apiCalls = 0;
   for (const k of order) {

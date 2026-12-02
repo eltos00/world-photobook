@@ -62,6 +62,7 @@
           <summary>逐欄位調查 · {{ completedResearch }} 欄完成 · {{ research.calls.value }} 次 API</summary>
           <div v-for="field in researchFields" :key="field" class="pp-detail">
             <span>{{ researchLabels[field] }} · {{ taskLabels[research.states[field] || 'waiting'] }}<small v-if="researchRecords[field]?.reason" class="muted"> · {{ researchRecords[field]?.reason }}</small></span>
+            <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
             <button class="chip" :disabled="research.running.value || research.states[field] === 'locked' || (['bust','under','waist','hip','cup'].includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
           </div>
           <div v-for="(record, field) in researchRecords" :key="field" class="pp-source muted tiny">
@@ -94,6 +95,7 @@
           </details>
           <div class="pp-actions">
             <button v-if="profile" class="chip gold" @click="openRelatedPhotos">瀏覽其他寫真</button>
+            <a v-if="candidateName || researchSubject" class="chip" :href="personGoogleUrl()" target="_blank" rel="noopener noreferrer">在 Google 搜尋 ↗</a>
             <button v-if="!minor && researchSubject" class="chip" :disabled="profile?.overrides.locked === '1' || research.running.value || publicState === '正在查詢公開資料'" @click="runResearch(researchFields,true)">搜尋公開資料</button>
             <button v-if="!minor && !profile && !candidateName && origin" class="chip"
               :disabled="publicState === '正在依來源查找人名'" @click="searchSource">依來源查找人名</button>
@@ -143,6 +145,7 @@
           <div class="pp-detail"><span class="lab">尺寸資料</span><span>{{ minor ? '已隱藏' : persona.sizeStatus }}</span></div>
           <a v-if="origin" :href="origin" target="_blank" rel="noopener noreferrer" class="gold">原始網頁 ↗</a>
           <a v-else-if="imageSource" :href="imageSource" target="_blank" rel="noopener noreferrer" class="gold">圖片來源 ↗</a>
+          <a v-if="encyclopediaLink" :href="encyclopediaLink" target="_blank" rel="noopener noreferrer" class="gold">維基百科人物條目 ↗</a>
           <a v-if="publicLinks.official" :href="publicLinks.official" target="_blank" rel="noopener noreferrer" class="gold">公開人物網站 ↗</a>
           <div v-if="imageInput" class="pp-detail"><span class="lab">模型圖片輸入</span><span>{{ imageInput.kind }}</span></div>
           <p v-if="mergedPhoto.article_title || mergedPhoto.title" class="muted tiny">{{ mergedPhoto.article_title || mergedPhoto.title }}</p>
@@ -322,6 +325,7 @@ const researchSubject = shallowRef<ResearchSubject | null>(null)
 const researchRecords = shallowRef<Partial<Record<ResearchField,ResearchRow['result']>>>({})
 const extractedName = shallowRef<ReturnType<typeof namesFromPhoto> | null>(null)
 const seenObservations = shallowRef<Observation[]>([])
+const encyclopediaLink = computed(() => sourceUrl(String(seenObservations.value.find(item=>item.fields.encyclopediaUrl)?.fields.encyclopediaUrl || '')))
 const researchedBackground = computed(() => seenObservations.value.find(item=>item.fields.background || item.fields.nationality))
 const researchedAliases = computed(() => seenObservations.value.find(item=>item.fields.aliases)?.fields.aliases)
 const researchedFacts = computed(() => {
@@ -682,6 +686,11 @@ onBeforeUnmount(() => { window.removeEventListener('resize', syncViewport); job?
 const originCache = new Map<string, PhotoEvidence>()
 const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(research.states[field] || '')).map(field=>researchLabels[field]))
 const completedResearch = computed(() => researchFields.filter(field=>['cached','found','missing','locked'].includes(research.states[field] || '')).length)
+function personGoogleUrl(field?: ResearchField) {
+  const terms = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹',bust:'上胸圍',under:'下胸圍',waist:'腰圍',hip:'臀圍',cup:'公開內衣尺碼' }
+  const name = researchSubject.value?.name || candidateName.value
+  return publicQueryUrl(field ? `${name} ${terms[field]}` : name,'serper')
+}
 function runResearch(fields: ResearchField[], refresh = false) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return

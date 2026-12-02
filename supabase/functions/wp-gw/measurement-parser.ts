@@ -99,7 +99,7 @@ export function parseMeasurements(input: string, allowBare = true) {
   for (const match of text.matchAll(/\b(AA|[A-Z])\s*カップ/giu)) bra(match[1],match[0],'JP')
   const standalone = allowBare && text.trim().match(new RegExp(`^(${code})$`,'i'))
   if (standalone) bra(standalone[1],standalone[0],'')
-  for (const match of text.matchAll(/(?:出生日期|出生年月日|生年月日|生日|出生|\bborn\b|birth\s*date|date of birth|birthday|생년월일|생일)\s*[:：]?\s*(?:on\s+)?(.{8,40})/giu)) {
+  for (const match of text.matchAll(/(?:出生日期|出生年月日|生年月日|生日|出生|\bborn\b|birth\s*date|date of birth|birthday|생년월일|생일)[\s:：,，]*(?:on\s+)?[（(]?\s*(.{8,40})/giu)) {
     const value = parseBirth(match[1])
     if (value) add({ key: 'birth', value, raw: match[0].slice(0,60) })
   }

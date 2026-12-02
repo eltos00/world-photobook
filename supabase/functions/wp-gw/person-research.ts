@@ -1,5 +1,5 @@
 import { db } from './db.ts'
-import { extractObservations, mergeObservations, articleObservation, canonical, wikidataObservation, type Observation, type Search } from './person-profile.ts'
+import { extractObservations, mergeObservations, articleObservation, canonical, encyclopediaObservation, wikidataObservation, type Observation, type Search } from './person-profile.ts'
 import { articleAllowed, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 import { validDate } from './measurement-parser.ts'
 
@@ -34,7 +34,7 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
     attempt === 1 ? (lang === 'zh' ? term + ' 人物資料' : term + ' profile') :
       (lang === 'zh' ? term + ' 官方' : term + ' official'))
 }
-type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; attemptsInRun?: number }
+type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number }
 const valuesFor = (field: string) => field === 'cup' ? ['cup','braLabel'] : field === 'name' ? ['aliases'] :
   field === 'background' ? ['background','nationality'] : [field]
 
@@ -79,12 +79,13 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])])
   const has = (items: Observation[]) => items.some(item => valuesFor(field).some(value => item.fields[value]))
   if (!body.refresh && (has(history) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
-  if (!body.refresh && current && ['found','missing'].includes(current.state)) return { state:current.state, apiCalls:0, result:former }
+  const referenceRepair = field === 'birth' && current?.state === 'missing' && !former.referenceVersion
+  if (!body.refresh && !referenceRepair && current && ['found','missing'].includes(current.state)) return { state:current.state, apiCalls:0, result:former }
   const officialUrl = String(correction.officialUrl || history.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
   const official = canonical(officialUrl)
   if (knownBirth && new Date(knownBirth) > cutoff || (sizes.has(field) && (!confirmed || !official || (!knownBirth && entry?.age_status !== 'confirmed_adult'))))
     return { state:'missing', apiCalls:0, reason: sizes.has(field) ? '缺少已核對的成人官方尺寸來源' : '已知未成年' }
-  const claim = await client.rpc('wp_claim_person_research',{ k:key, f:field, manual:body.refresh === true, prior })
+  const claim = await client.rpc('wp_claim_person_research',{ k:key, f:field, manual:body.refresh === true || referenceRepair, prior })
   if (claim.error) throw new Error('無法排入人物調查')
   if (!claim.data) return { state:'cached', apiCalls:0 }
   const at = now.toISOString()
@@ -99,11 +100,13 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const checks = [...(former.checks || [])]
   let reason = ''
   try {
-    const [peerCheck, wikidata] = await Promise.all([
-      confirmed ? client.rpc('wp_person_lookup_has_peers',{pid:id,them:names}) : null,
-      confirmed && entry?.wikidata_id && !history.some(item=>item.url.includes('/entity/' + entry.wikidata_id))
-        ? wikidataObservation(entry.wikidata_id,at,names).catch(()=>null) : null,
-    ])
+    const peerCheck = confirmed ? await client.rpc('wp_person_lookup_has_peers',{pid:id,them:names}) : null
+    const canResolveByName = (!confirmed || peerCheck?.data === false) && field === 'birth'
+    const wikidata = confirmed && entry?.wikidata_id
+      ? (!history.some(item=>item.url.includes('/entity/' + entry.wikidata_id))
+        ? await wikidataObservation(entry.wikidata_id,at,names).catch(()=>null) : null)
+      : canResolveByName && !former.referenceVersion
+        ? await encyclopediaObservation(names[0],language(names[0],body.language),at,names).catch(()=>null) : null
     if (wikidata) observations.push(wikidata)
     const effectiveOfficialUrl = officialUrl || String(wikidata?.fields.officialUrl || '')
     const effectiveOfficial = canonical(effectiveOfficialUrl)
@@ -133,11 +136,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     }
     const keyForArticles = key
     await readSources([effectiveOfficialUrl, source])
-    if ((!has(observations) || body.forceSearch === true) && body.allowSearch !== false) {
+    if ((!has(observations) || body.forceSearch === true) && body.allowSearch !== false && !referenceRepair) {
       const q = taskQuery(field,names,Math.min(2,Math.max(0,Number(body.attempt)||0)),body.language) +
         (sizes.has(field) ? ' site:' + new URL(effectiveOfficialUrl).hostname : '')
       const lang = language(names[0],body.language)
-      const response = await search({ kind:'web',q,prefer:'brave',exclude:['gemini'],count:8,maxCalls:1,personEvidence:true,
+      const response = await search({ kind:'web',q,prefer:body.provider === 'brave' ? 'brave' : 'serper',exclude:['gemini'],count:8,maxCalls:1,personEvidence:true,
         lang: ({ja:'jp',zh:String(body.language).includes('hans')?'zh-hans':'zh-hant'} as Record<string,string>)[lang] || lang })
       apiCalls = response.api_calls || 0
       const hits = response.results || []
@@ -150,7 +153,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   } catch { reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations])
   const state = has(observations) ? 'found' : 'missing'
-  const result = { observations, visited:[...visited].slice(-100), checks:checks.slice(-24),
+  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'missing' ? reason || '未取得可靠來源' : '', at }
   const saved = await client.from('wp_person_research_tasks').update({ state, attempted:prior+1, result, lease:null }).eq('subject',key).eq('field',field).eq('lease',claim.data)
   if (saved.error) throw new Error('無法保存本次調查')
