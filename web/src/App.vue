@@ -18,7 +18,7 @@
     </nav>
     <button v-if="gallery.hidden.value && !activePhotoViewers" class="gallery-wake" aria-label="顯示照片集操作介面" @click="gallery.show"><span /></button>
     <div v-show="!gallery.hidden.value && !activePhotoViewers && !route.meta.immersive"><InstallPrompt /><GlobalSearchStatus /></div>
-    <div v-if="pwaState.needRefresh && !gallery.hidden.value && !activePhotoViewers && !route.meta.immersive" class="update-bar"><span>有新版本可用</span><button class="btn primary small" @click="applyUpdate">更新</button><button class="btn ghost small" @click="pwaState.needRefresh = false">稍後</button></div>
+    <div v-if="pwaState.needRefresh && !pwaState.dismissed && !gallery.hidden.value && !activePhotoViewers && !route.meta.immersive" class="update-bar"><span>有新版本可用</span><button class="btn primary small" @click="applyUpdate" :disabled="pwaState.checking || pwaState.updating">{{ pwaState.updating ? '更新中…' : '更新' }}</button><button class="btn ghost small" @click="pwaState.dismissed = true">稍後</button></div>
     <transition-group v-show="!gallery.hidden.value && !activePhotoViewers && !route.meta.immersive" name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </transition-group>
