@@ -1,0 +1,229 @@
+import { parse, type HTMLElement } from 'npm:node-html-parser@7.0.1'
+import { parseRobots } from '../wp-engine/net.ts'
+import { parseMeasurements, parseBirth, validDate, type Fact } from './measurement-parser.ts'
+
+// 只讀已審核的新聞／官方主機，逐跳檢查 robots，拒絕其他主機及存取限制。
+const hosts = new Set([
+  'events.ettoday.net', 'star.ettoday.net', 'www.ettoday.net', 'ent.sina.cn', 'hk.on.cc', 'orientaldaily.on.cc',
+  'features.ltn.com.tw', 'ent.ltn.com.tw', 'istyle.ltn.com.tw', 'news.tvbs.com.tw', 'ent.ebc.net.tw',
+  'www.zaobao.com.sg', 'www.elle.com', 'www.vogue.com.tw', 'www.gq.com.tw', 'www.ntdtv.com', 'twice.jype.com',
+  'www.mirrormedia.mg', 'v3-lb.mirrormedia.mg', 'xuan.com.my', 'www.nownews.com',
+])
+const headers = { 'User-Agent': 'WorldPhotobook/8.0 (+https://eltos00.github.io/world-photobook/)', Accept: 'text/html, text/plain;q=0.8' }
+const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+type Layer = 'structured' | 'meta' | 'table' | 'article'
+export type EvidenceLine = { text: string; layer: Layer }
+export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[] }
+const gates = /cf-challenge|challenge-platform|captcha-container|線上驗證後繼續|登入後即可閱讀|請登入後繼續閱讀|subscribe to continue reading|sign in to (?:continue reading|read this article)|paywall-overlay/i
+const subTitle = /嫩版|越南版|台版|日版|韓版|神似|撞臉|翻版|小(?=(?:昆|周|桂))|lookalike|look-alike/i
+
+export function subjectMention(text: string, names: string[]) {
+  const normalize = (value: string) => value.normalize('NFKC').replace(/淩/g,'凌').toLowerCase()
+  const normalized = normalize(text)
+  return names.some(name => {
+    const value = normalize(name)
+    if (/\p{Script=Han}/u.test(value)) return normalized.includes(value)
+    const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`(?:^|[^\\p{L}])${literal}(?![\\p{L}])`,'u').test(normalized)
+  })
+}
+export function relatedSubject(text: string, names: string[]) {
+  return subjectMention(text, names) && !subTitle.test(text)
+}
+
+function allowed(url: string) {
+  try {
+    const current = new URL(url)
+    if (current.protocol === 'https:' && !current.port && !current.username && !current.password && hosts.has(current.hostname)) return current
+  } catch { /* 非網頁網址 */ }
+  return null
+}
+export const articleAllowed = (url: string) => !!allowed(url)
+
+class ReadError extends Error {}
+async function body(response: Response, limit: number) {
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel(); throw new ReadError('too_large')
+  }
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const decoder = new TextDecoder()
+  let used = 0, text = ''
+  try {
+    while (true) {
+      const result = await reader.read()
+      if (result.done) return text + decoder.decode()
+      used += result.value.byteLength
+      if (used > limit) throw new ReadError('too_large')
+      text += decoder.decode(result.value, { stream:true })
+    }
+  } finally { await reader.cancel().catch(() => {}) }
+}
+const policies = new Map<string,{ at: number; read: Promise<ReturnType<typeof parseRobots> | false> }>()
+async function policy(url: URL, signal: AbortSignal) {
+  const entry = policies.get(url.origin)
+  if (entry && Date.now()-entry.at < 300_000) return entry.read
+  const read = (async () => {
+    const response = await fetch(new URL('/robots.txt',url), { headers, signal, redirect:'manual' })
+    if (response.status === 404 || response.status === 410) { await response.body?.cancel(); return parseRobots('') }
+    if (!response.ok) { await response.body?.cancel(); return false as const }
+    const text = await body(response,128_000)
+    return /<html|<script/i.test(text) ? false as const : parseRobots(text)
+  })().catch(() => false as const)
+  policies.set(url.origin,{ at:Date.now(),read })
+  return read
+}
+function permitted(url: URL, rules: ReturnType<typeof parseRobots>) {
+  if (!rules) return true
+  const score = (patterns: string[]) => Math.max(-1,...patterns.map(pattern => {
+    const end = pattern.endsWith('$')
+    const term = end ? pattern.slice(0,-1) : pattern
+    const escaped = term.split('*').map(s => s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('.*')
+    return new RegExp('^'+escaped+(end?'$':'')).test(url.pathname+url.search) ? term.length : -1
+  }))
+  const deny = score(rules.disallow)
+  return deny < 0 || score(rules.allow) >= deny
+}
+async function articleHtml(raw: string) {
+  const signal = AbortSignal.timeout(5_500)
+  let url = allowed(raw)
+  for (let hop = 0; url && hop < 3; hop++) {
+    const rules = await policy(url, signal)
+    if (rules === false) throw new ReadError('robots_unavailable')
+    if (!permitted(url,rules)) throw new ReadError('robots_denied')
+    const response = await fetch(url,{ headers,redirect:'manual',signal })
+    if ([301,302,303,307,308].includes(response.status)) {
+      await response.body?.cancel()
+      const location = response.headers.get('location')
+      url = location ? allowed(new URL(location,url).href) : null
+      if (!url) throw new ReadError('redirect_not_allowed')
+      continue
+    }
+    if (!response.ok || !/text\/html|application\/xhtml/i.test(response.headers.get('content-type') || '')) {
+      await response.body?.cancel()
+      throw new ReadError(response.ok?'unsupported_content':'http_'+response.status)
+    }
+    if (/noarchive|nosnippet/i.test(response.headers.get('x-robots-tag') || '')) {
+      await response.body?.cancel(); throw new ReadError('publisher_restricted')
+    }
+    return { url:url.href, html:await body(response,1_200_000) }
+  }
+  throw new ReadError('redirect_not_allowed')
+}
+
+function linkedNodes(root: HTMLElement) {
+  const nodes: Record<string,unknown>[] = []
+  const walk = (value: unknown, depth = 0) => {
+    if (depth > 7 || nodes.length >= 100 || !value || typeof value !== 'object') return
+    if (Array.isArray(value)) { for (const node of value.slice(0,40)) walk(node,depth+1); return }
+    const node = value as Record<string, unknown>
+    nodes.push(node)
+    for (const key of ['@graph','mainEntity','about']) walk(node[key],depth+1)
+  }
+  for (const el of root.querySelectorAll('script[type="application/ld+json"]').slice(0,10)) {
+    try { walk(JSON.parse(el.rawText)) } catch { /* 避免解析非 JSON 指令 */ }
+  }
+  return nodes
+}
+function heightValue(input: unknown) {
+  if (typeof input === 'string') return input
+  if (!input || typeof input !== 'object') return ''
+  const v = input as { value?: number; unitCode?: string; unitText?: string }
+  const unit = ({ CMT:'cm', MTR:'m', INH:'in' } as Record<string,string>)[String(v.unitCode)] || clean(v.unitText)
+  return typeof v.value === 'number' && unit ? `${v.value} ${unit}` : ''
+}
+const format = (node: HTMLElement) => clean(node.text)
+const dateOnly = (value: string) => validDate(value.slice(0,10)) || parseBirth(value)
+const hasData = /身高|身長|신장|height|[上下]?胸[圍围]|腰[圍围]|臀[圍围]|三[圍围]|measurements?|birth|生日|出生|生年月日|bust|waist|hips?|罩杯|尺[碼码]/iu
+const personalBlock = /^\s*(?:小檔案|小档案|個人資料|个人资料|人物檔案|人物資料|基本資料|profile|bio(?:graphy)?)[:：!！\s]*$/iu
+const subjectRow = /^(?:本名|真名|姓名|中[文國国]名|英文名|Full name|Birth name)\s*[:：]/i
+
+export function extractArticle(url: string, html: string, names: string[], official = false): ArticleEvidence {
+  const root = parse(html)
+  if (gates.test(html.slice(0,400_000)) || root.querySelector('meta[name="robots"][content*="nosnippet"],meta[name="robots"][content*="noarchive"]')) throw new ReadError('publisher_restricted')
+  const getMeta = (name: string) => clean(root.querySelector(`meta[property="${name}"],meta[name="${name}"]`)?.getAttribute('content'))
+  const title = clean(getMeta('og:title') || root.querySelector('h1')?.text || root.querySelector('title')?.text).slice(0,180)
+  const nodes = linkedNodes(root)
+  if (nodes.some(node => node.isAccessibleForFree === false || node.isAccessibleForFree === 'false' ||
+      (Array.isArray(node.hasPart) && node.hasPart.some(part => part?.isAccessibleForFree === false)))) throw new ReadError('publisher_restricted')
+  const people = nodes.filter(node => [node['@type']].flat().includes('Person'))
+  const person = people.find(node => relatedSubject(clean(node.name),names))
+  const titleMatches = relatedSubject(title,names)
+  if (!titleMatches && !person) throw new ReadError('identity_unconfirmed')
+  const published = [getMeta('article:published_time'),getMeta('datePublished'),...nodes.map(node=>clean(node.datePublished))]
+    .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$)/)?.slice(1).join('-') || '')
+  const lines: EvidenceLine[] = []
+  const issues = new Set<string>()
+  const push = (text: string,layer: Layer) => {
+    if (!text || !hasData.test(text)) return
+    const {facts,issues: errors} = parseMeasurements(text,false)
+    for (const issue of errors) issues.add(issue)
+    // 只保留必要的事實片段，不保存整篇文章。每則網頁最多 20 個英文詞的原文。
+    let budget = Math.max(0,20-lines.reduce((sum,line)=>sum+line.text.split(/\s+/).length,0))
+    for (const fact of facts) {
+      const clip = fact.raw.trim().slice(0,66)
+      const count = clip.split(/\s+/).length
+      if (count > budget || !clip || lines.some(line=>line.text===clip)) continue
+      lines.push({text:clip,layer}); budget-=count
+      if (lines.length >= 12) break
+    }
+  }
+  if (person) {
+    push('出生日期：'+clean(person.birthDate),'structured')
+    push('身高：'+heightValue(person.height),'structured')
+    if (typeof person.description === 'string' && (people.length===1 || official)) push(person.description,'structured')
+  }
+  const meta = getMeta('og:description') || getMeta('description')
+  if (titleMatches && relatedSubject(meta,names)) push(meta,'meta')
+  // 東網的公開頁面以 JSON 字串提供段落，解析字串常值，無需執行網站指令碼。
+  if (titleMatches && new URL(url).hostname==='hk.on.cc') {
+    for (const el of root.querySelectorAll('script').filter(node=>node.rawText.includes('ONCC.Content.data')).slice(0,1)) {
+      for (const match of el.rawText.matchAll(/"paragraph"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
+        try {
+          const text = clean(JSON.parse(match[1]))
+          for (const part of text.split(/[。！？]/u)) if (relatedSubject(part,names)) push(part,'article')
+        } catch { /* 只接受有效 JSON 字串 */ }
+      }
+    }
+  }
+  const articles = root.querySelectorAll('article, [itemprop="articleBody"], .article-content, #articleContent, .content-article, main').filter(el=>el.text.length > 30)
+  const scope = articles.sort((a,b)=>a.text.length-b.text.length).find(el=>subjectMention(el.text.slice(0,5500),names)) || (titleMatches ? root.querySelector('body') : undefined)
+  if (scope) {
+    for (const el of scope.querySelectorAll('nav, footer, aside, script, style, .related, .recommend, [hidden], [data-nosnippet]')) el.remove()
+    const distinct = people.filter(node=>!relatedSubject(clean(node.name),names)).length
+    const rows = scope.querySelectorAll('p, li, tr, dl, h2, h3, h4, strong').slice(0,190)
+    let profileBlock = 0
+    for (const row of rows) {
+      const text = row.tagName==='TR' ? row.querySelectorAll('td,th').map(format).join('：') : format(row)
+      if (!text || text.length>2400) continue
+      if (subjectRow.test(text)) {
+        profileBlock = titleMatches && !distinct && relatedSubject(text,names) ? 10 : 0
+        continue
+      }
+      if (titleMatches && distinct===0 && personalBlock.test(text)) { profileBlock=12; continue }
+      if (profileBlock) profileBlock--
+      const parts=text.match(/[^。！？\n]+[。！？]?/gu) || []
+      for (const part of parts) {
+        if (relatedSubject(part,names) || (profileBlock && !subTitle.test(part)) ||
+            (person && distinct===0 && row.tagName==='TR') || (official && titleMatches && distinct===0 && (row.tagName==='TR'||row.tagName==='DL'))) {
+          push(part,row.tagName==='TR'||row.tagName==='DL'?'table':'article')
+        }
+      }
+    }
+  }
+  return { url,title,published:published || undefined,lines,issues:[...issues] }
+}
+
+export async function readArticle(url: string, names: string[], official: boolean) {
+  try {
+    const response = await articleHtml(url)
+    const evidence = extractArticle(response.url,response.html,names,official)
+    return { ok:true as const,evidence }
+  } catch (error) {
+    return { ok:false as const,reason:error instanceof ReadError ? error.message : 'network_or_timeout' }
+  }
+}
+export function articleFacts(article: ArticleEvidence): (Fact & {layer:Layer})[] {
+  return article.lines.flatMap(line=>parseMeasurements(line.text,false).facts.map(fact=>({...fact,layer:line.layer})))
+    .filter((fact,i,items)=>items.findIndex(value=>value.key===fact.key && value.value===fact.value && value.standard===fact.standard)===i)
+}

@@ -5,8 +5,11 @@ import { sourceUrl } from './sizes'
 
 export type Person = { id: number; name_zh: string; name_original: string; name_en: string; aliases: string[]; birth_date: string;
   measurements: Record<string, any>; intro_url?: string; profile_fetched_at?: string; merged_into?: number; age_status?: string }
-export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; note?: string; fields: Record<string, string | number> }
+export type ObservedFact = { key: string; value: string | number; raw?: string; unit?: string; standard?: string; band?: number; letter?: string; inferredUnit?: boolean; layer: string }
+export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; note?: string; fields: Record<string, string | number>; facts?: ObservedFact[] }
 export type LookupAttempt = { at: string; apiCalls: number; successful: number; hits: number; sources: number; fields: string[];
+  mode?: 'reparse' | 'search'; rawHits?: number; extraSnippets?: number; filled?: string[]; reasons?: Record<string, number>;
+  articles?: { attempted: number; success: number; failed: number; reused: number; outcomes: { url: string; status: string; layers: string[] }[] };
   checks: { query: string; provider: string; status: string; hits: number }[] }
 export type Profile = { person: Person; overrides: Record<string, string>; observations: Observation[]; expires: string; lookupHistory?: LookupAttempt[] }
 const profiles = new Map<number, { profile: Profile; at: number }>()
@@ -110,8 +113,8 @@ export async function readProfile(id: number, fresh = false): Promise<Profile> {
   profiles.set(id, { profile, at: Date.now() })
   return profile
 }
-export async function lookupPublicProfile(id: number, refresh = false) {
-  const result = await gwCall('person_profile', { personId: id, refresh })
+export async function lookupPublicProfile(id: number, refresh = false, reparseOnly = false) {
+  const result = await gwCall('person_profile', { personId: id, refresh, reparseOnly })
   if (!result?.ok) throw new Error(result?.error || '公開搜尋目前無法使用')
   return { profile: await readProfile(id, true), cached: result.cached === true, attempt: result.attempt as LookupAttempt | undefined }
 }

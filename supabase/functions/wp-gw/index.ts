@@ -106,15 +106,17 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
 // ── 各來源的實際呼叫（只取官方 API 回傳的公開資料）──
 const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
 const glOf = (country: string) => (country && country !== "ALL" ? country.toLowerCase() : "");
-interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string }
+interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string; snippets?: string[] }
 interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; article_title?: string; site_name?: string; width: number | null; height: number | null }
 
 async function braveWeb(key: string, a: any): Promise<WebHit[]> {
   const p = new URLSearchParams({ q: a.q, count: String(Math.min(20, a.count || 20)), safesearch: "moderate", text_decorations: "0" });
   if (a.country && a.country !== "ALL") p.set("country", a.country);
   if (a.lang) p.set("search_lang", a.lang);
+  if (a.personEvidence === true) p.set("extra_snippets", "true");
   const j = await fetchJson(`https://api.search.brave.com/res/v1/web/search?${p}`, { headers: { "X-Subscription-Token": key, "Accept-Encoding": "gzip" } }, "Brave");
-  return (j.web?.results || []).map((x: any) => ({ url: x.url, title: x.title, desc: x.description || "", age: x.age || x.page_age || "", thumb: x.thumbnail?.src || "" }));
+  return (j.web?.results || []).map((x: any) => ({ url: x.url, title: x.title, desc: x.description || "", age: x.age || x.page_age || "", thumb: x.thumbnail?.src || "",
+    snippets: Array.isArray(x.extra_snippets) ? x.extra_snippets.filter((line: unknown): line is string=>typeof line==="string").slice(0,5) : undefined }));
 }
 async function braveImages(key: string, a: any): Promise<ImgHit[]> {
   const p = new URLSearchParams({ q: a.q, count: String(Math.min(200, a.count || 100)), safesearch: "strict" });
@@ -223,7 +225,8 @@ async function search(a: any) {
           const host = hostOf(url);
           const type = sourceType(host, `${title} ${desc}`);
           if (type === "repost") { hidden.repost = (hidden.repost || 0) + 1; continue; }
-          results.push({ url, title, desc: desc.slice(0, 500), host, age: x.age || "", lang: "", thumb: x.thumb || "", type, provider: k });
+          results.push({ url, title, desc: desc.slice(0, 500), host, age: x.age || "", lang: "", thumb: x.thumb || "", type, provider: k,
+            ...(a.personEvidence === true && x.snippets?.length ? { snippets: x.snippets.map(text=>text.replace(/<[^>]+>/g,"").slice(0,500)) } : {}) });
         }
         return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota };
       }

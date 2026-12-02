@@ -2,7 +2,7 @@ import type { Field } from '../persona'
 import type { Observation, Profile } from './people-store'
 import { sourceUrl } from './sizes'
 
-export const publicLabels = { birth: '出生日期', height: '身高', bust: '胸圍', waist: '腰圍', hip: '臀圍', cup: '日規罩杯' }
+export const publicLabels = { birth: '出生日期', height: '身高', bust: '上胸圍', under: '下胸圍', waist: '腰圍', hip: '臀圍', cup: '日規罩杯' }
 export const profileKeys = Object.keys(publicLabels) as (keyof typeof publicLabels)[]
 export function ageFromBirth(value: string, now = new Date()) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
@@ -16,7 +16,7 @@ export function fieldValue(key: string, value: unknown): string {
   if (!text) return ''
   if (key === 'age') return /^\d{1,3}$/.test(text) && Number(text) <= 125 ? text : ''
   if (key === 'birth') return ageFromBirth(text) == null ? '' : text
-  if (key === 'cup') return /^(?:(?:AA|[A-Z])(?:[6-9]\d|1[0-4]\d)?|K 以上)$/.test(text) ? text : ''
+  if (key === 'cup') return /^(?:(?:AA|[A-Z])(?:[6-9]\d|1[0-4]\d)?|\d{2}(?:AA|DD|DDD|FF|GG|HH|JJ|[A-Z])|K 以上)$/i.test(text) ? text.toUpperCase() : ''
   return /^\d{2,3}(?:\.\d{1,2})?$/.test(text) && Number(text) >= (key === 'height' ? 100 : 35) && Number(text) <= 300 ? text : ''
 }
 export function profileFacts(profile: Profile, matchOriginal: boolean) {
@@ -38,9 +38,15 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
       !!source.fields && typeof source.fields === 'object' && typeof source.checkedAt === 'string'
   }) : []
   const entries = [dbSource, ...references, ...profile.observations].filter(entry => sourceUrl(entry.url))
+  const grade = (entry: Observation, key: string) => {
+    const layer = entry.facts?.find(fact => fact.key === key && fact.value === entry.fields[key])?.layer || ''
+    return layer === 'structured' || layer === 'table' || layer === 'article' ? 2 : layer === 'meta' ? 1 : 0
+  }
+  const rank = (key: string) => (a: Observation, b: Observation) =>
+    Number(b.official) - Number(a.official) || grade(b,key) - grade(a,key) ||
+    String(b.updated || b.checkedAt).localeCompare(String(a.updated || a.checkedAt))
   for (const key of profileKeys) {
-    const history = entries.filter(entry => fieldValue(key, entry.fields[key])).sort((a, b) =>
-      Number(b.official) - Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
+    const history = entries.filter(entry => fieldValue(key, entry.fields[key])).sort(rank(key))
     const explicit = fieldValue(key, profile.overrides[key])
     const source = matchOriginal ? history[0] : undefined
     const raw = explicit || (source ? fieldValue(key, source.fields[key]) : '')
@@ -55,7 +61,7 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
   }
   if (matchOriginal && !output.cup) {
     const listed = entries.filter(entry => /^(?:\d{2,3}[A-Z]{1,3}|[A-Z]{1,3}\d{2,3}|AA|[A-Z])$/.test(String(entry.fields.braLabel ?? '')))
-      .sort((a, b) => Number(b.official) - Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
+      .sort(rank('braLabel'))
     const best = listed[0]
     if (best) output.cup = { field: { value: String(best.fields.braLabel), src: best.official ? 'official' : 'page', note: '原刊尺碼' }, history: listed }
   }
