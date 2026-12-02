@@ -11,7 +11,7 @@ export type ResearchTask = ResearchField | 'measurements'
 export type TaskState = 'waiting' | 'searching' | 'reading' | 'parsing' | 'found' | 'missing' | 'cached' | 'locked' | 'stopped'
 export const taskLabels: Record<TaskState,string> = { waiting:'等待搜尋', searching:'正在查詢', reading:'正在讀取來源', parsing:'正在整理資料', found:'已取得資料', missing:'未取得資料', cached:'使用歷史快取', locked:'使用者已鎖定', stopped:'已停止' }
 type TaskResult = { state: TaskState; apiCalls: number; observations?: Observation[]; result?: {
-  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string; sources?: {url:string;title:string}[] }[];
+  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string; sources?: {url:string;title:string;status?:string}[] }[];
   referenceVersion?: number; reason?: string; reasons?: Record<string,number>
 }; reason?:string }
 export type ResearchRow = { field:ResearchTask; state:TaskState; attempted:number; result:TaskResult['result'] }

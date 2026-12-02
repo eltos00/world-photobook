@@ -68,7 +68,11 @@
           <div v-for="(record, field) in researchRecords" :key="field" class="pp-source muted tiny">
             <span v-for="check in record?.checks || []" :key="check.query + check.at"><a v-if="publicQueryUrl(check.query,check.provider)" :href="publicQueryUrl(check.query,check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
               <template v-else>{{ check.query }}</template> · {{ check.status }} · {{ check.apiCalls || 0 }} 次 API
-              <template v-for="hit in check.sources || []" :key="hit.url"><br v-if="sourceUrl(hit.url)"><a v-if="sourceUrl(hit.url)" :href="sourceUrl(hit.url)" target="_blank" rel="noopener noreferrer">{{ hit.title }} ↗</a></template>
+              <template v-for="hit in check.sources || []" :key="hit.url">
+                <template v-if="sourceUrl(hit.url)"><br><a :href="sourceUrl(hit.url)" target="_blank" rel="noopener noreferrer">{{ hit.title }} ↗</a>
+                  <small v-if="hit.status"> · {{ hit.status === 'ok' ? '已讀取原頁' : '原頁讀取失敗（' + hit.status + '）' }}</small>
+                </template>
+              </template>
             </span>
           </div>
         </details>
