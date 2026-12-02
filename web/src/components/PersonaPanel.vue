@@ -213,7 +213,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { PersonResearchQueue, measurementFields, researchFields, researchLabels, researchSettings, taskLabels, type ResearchField, type ResearchTask, type ResearchSubject, type ResearchRow } from '../image-analysis/person-research-queue'
 import { browsePersona, publicFactKeys, sizeKeys } from '../image-analysis/browse-persona'
 import { sourceUrl } from '../image-analysis/sizes'
-import { forgetVision, getVision, pageInfo, type Field, type Vision } from '../persona'
+import { forgetVision, getUser, getVision, pageInfo, type Field, type Vision } from '../persona'
 import { analyze } from '../vision'
 import { evidenceText, mergePhotoEvidence, namesFromPhoto, normalizedPersonName, readOrigin, type PhotoEvidence } from '../image-analysis/person-evidence'
 import { photoSearchContext, searchResearch, type PersonSearchContext } from '../image-analysis/person-search-context'
@@ -380,6 +380,7 @@ const fictionLanguage = computed(() => sourceLanguage(
 const tagRejected = ref(false)
 const publicChecked = ref(false)
 const corrections = computed(() => { void rev.value; return photoCorrections(props.photo) })
+const correctedName = computed(() => (corrections.value.name || getUser(props.photo)?.data.name || '').trim())
 const persona = computed(() => { void rev.value; return browsePersona(mergedPhoto.value, vision.value) })
 const sharedFacts = computed(() => profile.value ? profileFacts(profile.value, true) : {})
 const referenceFacts = computed(() => {
@@ -750,8 +751,8 @@ function runResearch(fields: ResearchField[], refresh = false) {
     },
   })
 }
-watch(() => [props.photo, open.value, props.visible, tagRevision.value, corrections.value.name] as const, async ([photo, panelOpen, visible, correction], _, cleanup) => {
-  const savedName = typeof correction==='string' ? correction.trim() : ''
+watch(() => [props.photo, open.value, props.visible, tagRevision.value, correctedName.value] as const, async ([photo, panelOpen, visible], _, cleanup) => {
+  const savedName = correctedName.value
   const ctl = new AbortController()
   cleanup(() => { ctl.abort(); research.stop() })
   profile.value = null
