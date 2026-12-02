@@ -750,7 +750,8 @@ function runResearch(fields: ResearchField[], refresh = false) {
     },
   })
 }
-watch(() => [props.photo, open.value, props.visible, tagRevision.value, corrections.value.name] as const, async ([photo, panelOpen, visible, savedName], _, cleanup) => {
+watch(() => [props.photo, open.value, props.visible, tagRevision.value, corrections.value.name] as const, async ([photo, panelOpen, visible, correction], _, cleanup) => {
+  const savedName = typeof correction==='string' ? correction.trim() : ''
   const ctl = new AbortController()
   cleanup(() => { ctl.abort(); research.stop() })
   profile.value = null
