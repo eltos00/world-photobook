@@ -56,7 +56,7 @@
         <p v-if="publicState || research.status.value" class="muted tiny" role="status">{{ research.status.value || publicState }}</p>
         <div v-if="research.running.value" class="pp-actions">
           <span class="muted tiny">{{ activeResearchFields.join('、') || '正在準備' }} · {{ completedResearch }} 欄完成 · {{ research.calls.value }} 次 API</span>
-          <button class="chip" @click="research.stop()">停止搜尋</button>
+          <button class="chip" @click="research.pause()">停止搜尋</button>
         </div>
         <details v-if="researchSubject" class="pp-more">
           <summary>逐欄位調查 · {{ completedResearch }} 欄完成 · {{ research.calls.value }} 次 API</summary>
@@ -227,7 +227,8 @@ import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 
 const props = withDefaults(defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[]; visible?: boolean; initiallyOpen?: boolean }>(), { visible: true })
 const groups = [
-  [{ key: 'age', label: '年齡' }, { key: 'height', label: '身高' }],
+  [{ key: 'birth', label: '出生日期' }, { key: 'age', label: '年齡' }],
+  [{ key: 'height', label: '身高' }],
 ]
 const bodyRows = [{ key: 'bust', label: '上胸圍' }, { key: 'under', label: '下胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '內衣尺碼' }]
 const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'quality', label: '照片畫質' }]
@@ -390,6 +391,8 @@ const F = (k: string): Field => {
     if (current.src === 'ai' && /泳裝|比基尼|bikini|swimsuit|maillot/i.test(current.value)) return { value: '—', src: 'none' }
   }
   if (sharedFacts.value[k]?.field.src === 'official' || (sharedFacts.value[k] && current.src !== 'official')) return sharedFacts.value[k].field
+  if (k === 'birth' && metadataAge.value != null) return { value: String(evidence.value?.subject_birth), src: 'page', note: '原始網頁結構資料' }
+  if (k === 'age' && researchedFacts.value.age && current.src !== 'official') return researchedFacts.value.age.field
   if (k === 'age' && metadataAge.value != null) return { value: metadataAge.value + ' 歲', src: 'page', note: '原始網頁結構資料' }
   const schemaHeight = evidence.value?.subject_height
   if (k === 'height' && typeof schemaHeight === 'number') return { value: schemaHeight + ' cm', src: 'page', note: '原始網頁結構資料' }
@@ -688,8 +691,8 @@ function runResearch(fields: ResearchField[], refresh = false) {
     refresh,
     current(field) {
       const overrides = profile.value?.overrides || {}
-      const key = field === 'birth' ? 'age' : field
-      if (overrides.locked === '1' || overrides[field] || overrides[key] || corrections.value[field] || corrections.value[key]) return 'locked'
+      const key = field
+      if (overrides.locked === '1' || overrides[field] || corrections.value[field]) return 'locked'
       if (field === 'name' && (profile.value?.person.aliases?.length || seenObservations.value.some(o=>o.fields.aliases))) return 'found'
       if (field === 'background' && seenObservations.value.some(o=>o.fields.background || o.fields.nationality)) return 'found'
       return F(key).src !== 'none' && F(key).src !== 'ai' ? 'found' : undefined

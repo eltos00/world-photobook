@@ -45,6 +45,23 @@ export class PersonResearchQueue {
   readonly calls = ref(0)
   readonly running = ref(false)
   private generation = 0
+  private subjectKey = ''
+
+  private paused(): string[] {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('wp-person-research-paused') || '[]')
+      return Array.isArray(saved) ? saved.filter((key):key is string => typeof key === 'string') : []
+    } catch { return [] }
+  }
+
+  private savePaused(keys: string[]) {
+    try { localStorage.setItem('wp-person-research-paused',JSON.stringify(keys.slice(-100))) } catch { /* 本次面板仍可停止 */ }
+  }
+
+  pause() {
+    if (this.subjectKey) this.savePaused([...new Set([...this.paused(),this.subjectKey])])
+    this.stop()
+  }
 
   stop() {
     this.generation++
@@ -65,15 +82,28 @@ export class PersonResearchQueue {
     const alive = () => generation === this.generation
     this.running.value = true
     this.calls.value = 0
+    this.subjectKey = ''
     this.status.value = '正在載入歷史人物資料'
     try {
-      const history = await researchRows(await researchKey(subject))
+      const key = await researchKey(subject)
+      if (!alive()) return
+      this.subjectKey = key
+      const history = await researchRows(key)
       if (!alive()) return
       const limits = { tries:bounded(researchSettings.maxAttempts,3), width:researchSettings.perField ? bounded(researchSettings.concurrency,2) : 1,
         calls:Math.max(0,Math.min(50,Math.trunc(researchSettings.maxCalls) || 0)), articles:researchSettings.readArticles }
       for (const row of history) {
         options.apply(row.result?.observations || [],row.field,{state:'cached',apiCalls:0,result:row.result})
         if (!options.refresh && ['found','missing'].includes(row.state)) this.states[row.field] = row.state === 'found' && researchSettings.preferHistory ? 'cached' : row.state
+      }
+      const paused = this.paused()
+      if (paused.includes(key)) {
+        if (options.refresh) this.savePaused(paused.filter(saved => saved !== key))
+        else if (fields.length) {
+          for (const field of fields) if (this.states[field] === 'waiting') this.states[field] = 'stopped'
+          this.status.value = '已載入已保存資料，後續調查已暫停'
+          return
+        }
       }
       let reserved = 0
       async function attempt(this:PersonResearchQueue, field:ResearchField, pass:number) {

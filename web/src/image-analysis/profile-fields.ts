@@ -52,8 +52,10 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
     const raw = explicit || (source ? fieldValue(key, source.fields[key]) : '')
     if (!raw) continue
     const value = key === 'birth' ? ageFromBirth(raw) + ' 歲' : key === 'cup' ? raw : raw + ' cm'
-    output[key === 'birth' ? 'age' : key] = { field: { value, src: explicit ? 'user' : source?.official ? 'official' : 'page',
-      note: explicit ? '使用者修正' : source?.official ? '公開參考資料' : source?.note || '網路參考資料' }, history }
+    const origin = { src: explicit ? 'user' as const : source?.official ? 'official' as const : 'page' as const,
+      note: explicit ? '使用者修正' : source?.official ? '公開參考資料' : source?.note || '網路參考資料' }
+    if (key === 'birth') output.birth = { field: { value: raw, ...origin }, history }
+    output[key === 'birth' ? 'age' : key] = { field: { value, ...origin }, history }
   }
   const manualAge = fieldValue('age', profile.overrides.age)
   if (manualAge) {
