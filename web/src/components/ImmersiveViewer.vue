@@ -73,7 +73,7 @@ import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, upscale } from '../sr'
 import { findSr, saveSr } from '../srstore'
 
-const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean }>()
+const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean; routeManaged?: boolean }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number): void }>()
 
 const GAP = 24
@@ -593,7 +593,9 @@ onMounted(() => {
   document.addEventListener('keydown', onKey)
   addEventListener('resize', onResize)
   if (localStorage.getItem('wp-auto-fs') === '1') enterFs()
-  try { history.pushState({ ...history.state, wpViewer: true }, ''); pushed = true; addEventListener('popstate', onPop) } catch { /* 不支援時維持原行為 */ }
+  if (!props.routeManaged) {
+    try { history.pushState({ ...history.state, wpViewer: true }, ''); pushed = true; addEventListener('popstate', onPop) } catch { /* 不支援時維持原行為 */ }
+  }
   poke()
 })
 onBeforeUnmount(() => {
