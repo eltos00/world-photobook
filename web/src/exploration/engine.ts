@@ -1,12 +1,12 @@
 import { reactive } from 'vue'
 import { get, gwCall } from '../api'
-import { findPeople } from '../image-analysis/people-store'
+import { resolveTarget, searchContext, startSearchResearch, stopSearchResearch, type PersonSearchContext } from '../image-analysis/person-search-context'
 import { sb } from '../sb'
 import { readSearchMemory, syncSearchMemory, writeSearchMemory } from '../global-search/memory'
 import { capState, describe, getCaption } from '../caption'
 import { smolCachedModel } from '../image-analysis/model-cache'
 import { resolveImageInput } from '../image-analysis/image-input'
-import { limitFor, possiblePersonMention, queryFor, type Depth, type Engine, type Intent, type Job, type Kind, type Provider } from './intent'
+import { limitFor, queryFor, type Depth, type Engine, type Intent, type Job, type Kind, type Provider } from './intent'
 import { emptyPreferences, isBlocked, normalizeResult, preferenceKeys, ResultQualityRanker, type Preferences, type Result, type Sort } from './quality'
 
 type Phase = 'idle'|'sources'|'images'|'refine'|'vision'|'done'|'stopped'|'error'
@@ -14,6 +14,7 @@ type Log = Job & { calls:number; received:number; accepted:number; error:string 
 type Run = {
   id:string; key:string; intent:Intent; engine:Engine; depth:Depth; limit:number; target:number; at:number; sort:Sort; group?:string;
   phase:Phase; calls:number; examined:number; results:Result[]; log:Log[]; message:string; omitted:number; vision:number;
+  personSearch?:PersonSearchContext;
 }
 type Options = {engine:Engine;depth:Depth;custom:number;visual:boolean}
 type Form = {q:string;engine:Engine;depth:Depth;custom:number;visual:boolean;aim:'mixed'|'web'|'images';person:string;brand:string;country:string;language:string}
@@ -165,6 +166,9 @@ function enough(run:Run, providers:Provider[]) {
     images>=run.target && (run.intent.aim!=='mixed' || sources>=1)
 }
 function ageSort(current:Run,newer:Run) { return newer.at-current.at }
+export function explorationPersonContext(run:Run) {
+  return run.personSearch || searchContext(run.id,run.intent.query,run.engine==='smart' ? 'dual' : run.engine,run.intent.person)
+}
 export function selectExploration(id:string) {
   if (!exploration.runs[id]) return
   exploration.active=id
@@ -295,14 +299,15 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
     phase:'idle',calls:0,examined:0,results:[],log:[],message:'',omitted:0,vision:0})
   exploration.runs[run.id]=run
   exploration.active=run.id
-  if (!run.intent.person) {
-    const requested=possiblePersonMention(run.intent)
-    if (requested && requested.length>=2) {
-      const exact=(await findPeople(requested).catch(()=>[])).filter(person=>[person.name_zh,person.name_original,person.name_en,...(person.aliases || [])]
-        .some(name=>name?.normalize('NFKC').toLowerCase()===requested.normalize('NFKC').toLowerCase()))
-      if (exact.length===1 && !ctl.signal.aborted) run.intent={...run.intent,person:requested}
-    }
+  const context=explorationPersonContext(run)
+  run.personSearch=await resolveTarget(context).catch(()=>context)
+  if (run.personSearch.targetPersonId && !run.intent.person) run.intent={...run.intent,person:run.personSearch.targetPersonName}
+  const researchTarget=run.personSearch
+  const launchResearch=()=> {
+    if (!ctl.signal.aborted) void startSearchResearch(researchTarget,run.intent.language,run.results)
   }
+  ctl.signal.addEventListener('abort',()=>stopSearchResearch(run.id),{once:true})
+  launchResearch()
   if (resume) run.target=Math.max(run.target+4,run.results.filter(item=>item.kind==='image').length+4)
   const baseCalls=run.calls
   const baseJobs=run.log.length
@@ -338,6 +343,7 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
       accepted++
     }
     run.results=[...index.values()]
+    launchResearch()
     if (!response?.ok) failed.add(job.provider)
     run.log.push({...job,calls,received:raw.length,accepted,error:response?.ok?'':response?.switched?.at(-1)?.message || response?.error || '搜尋來源暫不可用'})
     await checkpoint(run,owner)

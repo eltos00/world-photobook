@@ -121,12 +121,13 @@
     </section>
     <section class="panel">
       <h2 class="serif">公開人物資料調查</h2>
-      <label class="field">外部搜尋優先順序<select v-model="researchSettings.provider" class="select">
-        <option value="google">Google（Serper／SerpApi）優先</option>
-        <option value="brave">Brave 優先</option>
+      <label class="field">人物網頁搜尋引擎<select v-model="researchSettings.provider" class="select">
+        <option value="google">Google Serper</option>
+        <option value="brave">Brave Web Search</option>
+        <option value="dual">Google 與 Brave 補查</option>
       </select></label>
-      <p class="muted small">有可用的公開結構化資料時先採用。需要額外查詢時，依這裡的優先順序使用已設定的搜尋 API。</p>
-      <label class="check"><input v-model="researchSettings.auto" type="checkbox" />開啟人物面板時自動補充公開資料</label>
+      <p class="muted small">先使用已保存及可用的公開資料。指定搜尋引擎時，沿用本次選擇。</p>
+      <label class="check"><input v-model="researchSettings.auto" type="checkbox" />搜尋指定人物或開啟人物面板時自動補充公開資料</label>
       <label class="check"><input v-model="researchSettings.perField" type="checkbox" />逐欄並行搜尋</label>
       <label class="check"><input v-model="researchSettings.preferHistory" type="checkbox" />優先使用歷史搜尋狀態</label>
       <label class="check"><input v-model="researchSettings.readArticles" type="checkbox" />自動解析允許存取的來源正文</label>

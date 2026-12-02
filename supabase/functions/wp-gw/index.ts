@@ -139,7 +139,15 @@ async function serperWeb(key: string, a: any): Promise<WebHit[]> {
   if (glOf(a.country)) body.gl = glOf(a.country);
   if (LANG_HL[a.lang]) body.hl = LANG_HL[a.lang];
   const j = await fetchJson("https://google.serper.dev/search", { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, "Serper");
-  return (j.organic || []).map((x: any) => ({ url: x.link, title: x.title, desc: x.snippet || "", age: x.date || "" }));
+  const graph = a.personEvidence === true ? j.knowledgeGraph : null;
+  const graphFields = Object.entries(graph?.attributes || {}).flatMap(([key,value]) =>
+    /^(?:出生(?:日期)?|生日|身高|Born|Birth date|Height)$/i.test(key) && typeof value === "string" && value.length <= 100 ? [key + ": " + value] : []);
+  const graphUrl = typeof graph?.website === "string" ? graph.website : "";
+  const graphName = typeof graph?.title === "string" ? graph.title.trim() : "";
+  return (j.organic || []).map((x: any) => ({
+    url: x.link, title: x.title, desc: x.snippet || "", age: x.date || "",
+    ...(graphName && graphUrl === x.link && graphFields.length ? { snippets: graphFields.map(field=>graphName + " " + field) } : {}),
+  }));
 }
 async function serperImages(key: string, a: any): Promise<ImgHit[]> {
   const body: any = { q: a.q, num: 10 };

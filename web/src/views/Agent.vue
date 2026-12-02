@@ -29,6 +29,10 @@
       <header class="result-head gallery-chrome" data-photo-controls>
         <strong>{{ run.intent.query || run.intent.person || run.intent.brand }}</strong>
         <div class="muted small">{{ run.message }}<span v-if="run.omitted"> · {{ run.omitted }} 筆只供當次瀏覽的來源未保存在歷史。</span></div>
+        <div v-if="currentResearch" class="muted small">
+          <span role="status">{{ currentResearch.subject.name }} · {{ currentResearch.queue.status.value }} · 人物網頁 API {{ currentResearch.queue.calls.value }} 次</span>
+          <button v-if="currentResearch.queue.running.value" class="chip" @click="currentResearch.queue.pause()">停止人物查詢</button>
+        </div>
         <div class="row tabs">
           <button class="chip" :aria-pressed="resultKind==='images'" @click="resultKind='images'">照片 {{ photos.length }}</button>
           <button class="chip" :aria-pressed="resultKind==='sources'" @click="resultKind='sources'">來源 {{ sourceResults.length }}</button>
@@ -156,10 +160,11 @@ import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
 import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { aims, depths, engines, parseIntent } from '../exploration/intent'
-import { analyzeExploration, blockExploreHost, changePersonalization, exploration, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
+import { analyzeExploration, blockExploreHost, changePersonalization, exploration, explorationPersonContext, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
   removeExploration, removeExploreHost, resetExplorePreferences, saveExploreForm, selectExploration, sessionExcluded, sessionFavorites,
   sortExploration, groupExploration, startExploration, stopExploration } from '../exploration/engine'
 import type { Result, Sort } from '../exploration/quality'
+import { photoSearchContext, searchResearch } from '../image-analysis/person-search-context'
 
 defineOptions({name:'Agent'})
 const route=useRoute()
@@ -173,6 +178,7 @@ const broken=ref(new Set<string>())
 const viewer=ref<{items:Result[];index:number}|null>(null)
 const form=computed(()=>exploration.form)
 const run=computed(()=>exploration.runs[exploration.active])
+const currentResearch=computed(()=>run.value ? searchResearch(run.value.id) : undefined)
 const history=computed(()=>Object.values(exploration.runs).sort((a,b)=>b.at-a.at))
 const recommendations=computed(()=>recommendedAlbums().slice(0,12))
 const results=computed(()=>run.value ? explorationRanker(run.value).rank(run.value.results).map(row=>row.item).filter(item=>!sessionExcluded.has(item.key)) : [])
@@ -240,7 +246,8 @@ function canView(item:Result) { return item.access!=='source' && item.thumb_url 
 function openPhoto(photo:Result) {
   requestPhotoFullscreen()
   const items=groupedPhotos.value
-  viewer.value={items,index:items.findIndex(item=>item.key===photo.key)}
+  const context=run.value ? explorationPersonContext(run.value) : undefined
+  viewer.value={items:context ? items.map(item=>({...item,personSearch:photoSearchContext(item,context)})) : items,index:items.findIndex(item=>item.key===photo.key)}
   exploreFeedback(photo,'view')
 }
 function viewPhotoAt(index:number) {

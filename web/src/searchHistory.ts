@@ -1,4 +1,6 @@
-// 搜尋歷史：每次圖片搜尋的完整結果存在這支裝置（IndexedDB），重新打開不必再次呼叫任何搜尋 API、不消耗額度。
+import { photoSearchContext, resolveTarget, searchContext, type PersonSearchContext } from './image-analysis/person-search-context'
+
+// 搜尋歷史：重新打開不必再次呼叫任何搜尋 API。
 // 只保存搜尋結果本身（標題、網址、縮圖網址、尺寸、授權），不下載或保存任何圖片檔。
 export interface HistoryEntry {
   id: number
@@ -11,6 +13,7 @@ export interface HistoryEntry {
   count: number         // 照片數
   apiCalls: number      // 當時消耗的 API 次數
   cover: string         // 第一張縮圖網址
+  personSearch?: PersonSearchContext
   res: any              // 完整結果（items、totals、per_engine…）
 }
 export interface HistoryMeta extends Omit<HistoryEntry, 'res'> {}
@@ -59,7 +62,15 @@ export async function listSearches(): Promise<HistoryMeta[]> {
   } catch { return [] }
 }
 export async function getSearch(id: number): Promise<HistoryEntry | null> {
-  try { return (await req((await store('readonly')).get(id))) as HistoryEntry || null } catch { return null }
+  try {
+    const entry = await req((await store('readonly')).get(id)) as HistoryEntry | undefined
+    if (!entry) return null
+    const inferred = entry.personSearch || entry.res?.personSearch || searchContext('history:'+entry.id,entry.label || '',
+      entry.engines?.includes('google_images') ? 'google' : entry.engines?.includes('brave_images') ? 'brave' : 'dual')
+    const context = await resolveTarget(inferred).catch(()=>inferred)
+    return {...entry,personSearch:context,res:{...entry.res,personSearch:context,
+      items:(entry.res?.items || []).map((item:any)=>({...item,personSearch:photoSearchContext(item,context)}))}}
+  } catch { return null }
 }
 export async function deleteSearch(id: number) { try { await req((await store('readwrite')).delete(id)) } catch { /* 略過 */ } }
 export async function clearSearches() { try { await req((await store('readwrite')).clear()) } catch { /* 略過 */ } }

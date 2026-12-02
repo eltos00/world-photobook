@@ -9,7 +9,7 @@
     </header>
     <div v-if="busy && !viewerOpen" class="run-status" data-photo-controls role="status">
       <span>{{ stopping ? '即將停止' : '搜尋中' }} · {{ elapsed }} 秒 · 已取得 {{ runCount }} 張</span>
-      <button class="btn small" :disabled="stopping" @click="stopping = true">停止搜尋</button>
+      <button class="btn small" :disabled="stopping" @click="stopCurrentSearch">停止搜尋</button>
     </div>
     <div v-if="err" class="notice warn small">{{ err }}</div>
 
@@ -29,7 +29,7 @@
       <div v-if="sameHit" class="notice small hist-hint">
         <div>上次搜尋 {{ fmtTime(sameHit.at) }} · {{ sameHit.count }} 張<span v-if="savedCount(sameHit) !== sameHit.count">（可恢復 {{ savedCount(sameHit) }} 張）</span></div>
         <div class="row history-actions">
-          <button type="button" class="link gold" :disabled="busy || !savedCount(sameHit)" @click="openHistory(sameHit.id)">直接開啟歷史結果</button>
+          <button type="button" class="link gold" :disabled="busy" @click="openHistory(sameHit.id)">直接開啟歷史結果</button>
           <button type="button" class="link gold" :disabled="busy" @click="continueHistory(sameHit.id)">繼續搜尋更多照片</button>
           <button type="button" class="link gold" :disabled="busy" @click="search()">重新搜尋</button>
         </div>
@@ -90,7 +90,7 @@
       <p v-if="!searchLog.length" class="muted small">這台裝置還沒有搜尋紀錄。</p>
       <div class="hist-list">
         <div v-for="h in searchLog" :key="h.id" class="hist-row" :class="{ on: h.id === historyId }">
-          <button class="hist-open" :disabled="busy || !savedCount(h)" @click="openHistory(h.id)">
+          <button class="hist-open" :disabled="busy" @click="openHistory(h.id)">
             <img v-if="h.cover" :src="h.cover" alt="" loading="lazy" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
             <span class="hist-txt"><b>{{ h.label }}</b><span class="muted tiny">{{ fmtTime(h.at) }}・{{ h.count }} 張<span v-if="savedCount(h) !== h.count">（可恢復 {{ savedCount(h) }} 張）</span>・{{ h.mode }}・當時用 {{ h.apiCalls }} 次 API</span></span>
           </button>
@@ -156,9 +156,17 @@
 
     </div>
 
+    <div v-if="currentResearch" class="notice small gallery-chrome" data-photo-controls>
+      <span role="status">{{ currentResearch.subject.name }} · {{ currentResearch.queue.status.value }} · 人物網頁 API {{ currentResearch.queue.calls.value }} 次</span>
+      <button v-if="currentResearch.queue.running.value" class="chip" @click="currentResearch.queue.pause()">停止人物查詢</button>
+    </div>
     <div v-show="tab === 'results'" id="search-results-panel" role="tabpanel" aria-labelledby="search-results-tab">
     <p v-if="!resultCount && !busy && !cols && !rel" class="muted small">目前沒有照片。可開始搜尋或開啟歷史結果。</p>
     <div v-if="historyId && res" class="notice small gallery-chrome">已開啟 {{ fmtTime(historyAt) }} 的歷史照片，未發送搜尋請求。</div>
+    <p v-if="res?.personSearch?.targetPersonName" class="small gallery-chrome">
+      搜尋人物 {{ res.personSearch.targetPersonName }}
+      <RouterLink v-if="res.personSearch.targetPersonId" :to="{name:'person',params:{id:res.personSearch.targetPersonId}}" class="gold">人物檔案 ↗</RouterLink>
+    </p>
     <div v-if="res" class="panel small stat gallery-chrome">
       <div>搜尋碼 <b class="gold">{{ res.seed }}</b> <button class="link tiny" @click="seedInput = res.seed">重用</button> · 時間範圍：最近 {{ t.years_used || '不限' }}{{ t.years_used ? ' 年' : '' }}</div>
       <div>{{ res.mode_label }}：API 請求 <b>{{ t.api_calls }}</b>/{{ t.max_calls }} 次 · 候選 {{ t.candidates }} · 去重後 {{ t.deduped }} · 顯示 <b>{{ t.shown }}</b> 張 · 耗時 {{ (t.elapsed_ms / 1000).toFixed(1) }} 秒</div>
@@ -245,6 +253,7 @@ import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { hasSr } from '../srstore'
 import { saveSearch, listSearches, getSearch, deleteSearch, clearSearches, type HistoryMeta } from '../searchHistory'
+import { photoSearchContext, resolveTarget, searchContext, searchResearch, startSearchResearch, stopSearchResearch } from '../image-analysis/person-search-context'
 import { freeCall, searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
@@ -513,6 +522,10 @@ async function openHistory(id: number) {
   if (!h || busy.value) return
   const newResult = resultHistoryId.value !== id
   if (newResult) { res.value = h.res; group.value = ''; groupBy.value = 'all' }
+  else if (!res.value?.personSearch && h.personSearch) {
+    const context = h.personSearch
+    res.value = {...res.value,personSearch:context,items:(res.value?.items || h.res.items).map((item:any)=>({...item,personSearch:photoSearchContext(item,context)}))}
+  }
   resultHistoryId.value = id
   err.value = ''
   historyId.value = id
@@ -529,6 +542,12 @@ async function removeHistory(id: number) { await deleteSearch(id); if (historyId
 async function clearSearchLog() { if (!confirm('清除全部搜尋紀錄？（只刪除這支裝置上的紀錄）')) return; await clearSearches(); historyId.value = 0; await refreshHistory() }
 refreshHistory()
 const googleReady = computed(() => !!engineList.value.find((e: any) => e.key === 'google_images' && e.ready && e.enabled))
+const activePersonSession = ref('')
+const currentResearch = computed(() => searchResearch(busy.value ? activePersonSession.value : (res.value?.personSearch?.searchSessionId || activePersonSession.value)))
+function stopCurrentSearch() {
+  stopping.value = true
+  stopSearchResearch(activePersonSession.value)
+}
 async function search(only?: string[], previous?: any) {
   const options = { ...requestOptions.value, engines: only || requestOptions.value.engines }
   if (busy.value || !options.q) return
@@ -540,6 +559,11 @@ async function search(only?: string[], previous?: any) {
   history.value = [custom.value.trim() || options.q, ...history.value.filter((keyword) => keyword !== (custom.value.trim() || options.q))].slice(0, 8)
   localStorage.setItem('wp-ms-hist', JSON.stringify(history.value))
   busy.value = true
+  const google = options.engines.includes('google_images')
+  const brave = options.engines.includes('brave_images')
+  const provider = google && !brave ? 'google' : brave && !google ? 'brave' : 'dual'
+  const initial = previous?.personSearch || searchContext(crypto.randomUUID(),custom.value.trim() || options.q,provider)
+  activePersonSession.value = initial.searchSessionId
   stopping.value = false
   err.value = ''
   elapsed.value = 0
@@ -547,6 +571,7 @@ async function search(only?: string[], previous?: any) {
   const clock = window.setInterval(() => elapsed.value++, 1000)
   const started = performance.now()
   const nextPages: Record<string, number> = { ...previous?.next_pages }
+  let target = initial
   const all = [...(previous?.items || [])]
   const photoKey = (p: any) => String(p.image_url || p.thumb_url || p.id).replace(/^https?:\/\//i, '').replace(/[?#].*$/, '')
   const seen = new Set(all.map(photoKey))
@@ -560,7 +585,7 @@ async function search(only?: string[], previous?: any) {
       if (!item.thumb_url || seen.has(photoKey(item))) continue
       if (runCount.value >= options.target) break
       seen.add(photoKey(item))
-      all.push(item)
+      all.push({...item,personSearch:photoSearchContext(item,target)})
       runCount.value++
     }
     const perEngine = { ...result.per_engine }
@@ -574,9 +599,11 @@ async function search(only?: string[], previous?: any) {
     totals.size_unknown = all.filter((item) => !item.size_known).length
     totals.inline = all.filter((item) => item.display).length
     totals.link_only = all.length - totals.inline
-    result = { ...batch, seed, per_engine: perEngine, items: [...all], totals, errors: [...(result === previous ? [] : result.errors || []), ...(batch.errors || [])] }
+    result = { ...batch, seed, personSearch:target, per_engine: perEngine, items: [...all], totals, errors: [...(result === previous ? [] : result.errors || []), ...(batch.errors || [])] }
   }
   try {
+    target = await resolveTarget(initial).catch(()=>initial)
+    if (!stopping.value) void startSearchResearch(target,options.lang,all)
     const free = options.engines.filter((key) => FREE_ENGINES.includes(key))
     const stages = [free, options.engines.filter((key) => key === 'google_images'), options.engines.filter((key) => key === 'brave_images' && options.mode !== 'free')].filter((keys) => keys.length)
     const seedForRun = seed || crypto.randomUUID().slice(0, 8)
@@ -598,6 +625,7 @@ async function search(only?: string[], previous?: any) {
         if (stopping.value) break
         nextPages[stage] = Number(batch.per_engine?.google_images?.pages || page) + 1
         accept(batch)
+        void startSearchResearch(target,options.lang,all)
         if (runCount.value > startCount) {
           if (!startCount) {
             historyId.value = 0
@@ -612,12 +640,15 @@ async function search(only?: string[], previous?: any) {
     }
     if (runCount.value) {
       res.value = { ...res.value, next_pages: { ...nextPages } }
-      const id = await saveSearch({ label: options.q, mode: res.value.mode_label, engines: options.engines, criteria, res: res.value })
+      const id = await saveSearch({ label: options.q, mode: res.value.mode_label, engines: options.engines, criteria, res: res.value, personSearch:target })
       resultHistoryId.value = id || 0
       await refreshHistory()
       saveState()
     }
-    if (stopping.value) err.value = `已停止搜尋，保留 ${runCount.value} 張新照片。已送出的請求仍可能計入額度。`
+    if (stopping.value) {
+      stopSearchResearch(target.searchSessionId)
+      err.value = `已停止搜尋，保留 ${runCount.value} 張新照片。已送出的請求仍可能計入額度。`
+    }
     else if (!runCount.value) err.value = failure || (previous ? '這次沒有取得更多照片。' : '沒有找到符合條件的照片，可調整關鍵字、引擎或畫質。')
     else if (failure) err.value = `部分來源未完成。已保留 ${runCount.value} 張照片。 ${failure}`
   } finally {
@@ -725,6 +756,14 @@ try {
     resultHistoryId.value = previous.resultHistoryId || 0
   }
 } catch { /* 使用空白結果 */ }
+if (res.value && !res.value.personSearch && resultHistoryId.value) {
+  const snapshot = res.value
+  void getSearch(resultHistoryId.value).then(saved=>{
+    if (res.value!==snapshot || !saved?.personSearch) return
+    const context = saved.personSearch
+    res.value = {...snapshot,personSearch:context,items:(snapshot.items || []).map((item:any)=>({...item,personSearch:photoSearchContext(item,context)}))}
+  })
+}
 watch([res, rel, groupBy, group], saveState)
 let scrollTimer = 0
 function rememberScroll() {
