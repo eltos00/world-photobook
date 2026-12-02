@@ -16,7 +16,7 @@ type TaskResult = { state: TaskState; apiCalls: number; observations?: Observati
 }; reason?:string }
 export type ResearchRow = { field:ResearchTask; state:TaskState; attempted:number; result:TaskResult['result'] }
 export type ResearchProvider = 'google' | 'brave' | 'dual'
-export type ResearchSubject = { personId?:number; name:string; source:string; language:string; provider?:ResearchProvider }
+export type ResearchSubject = { personId?:number; name:string; source:string; language:string; provider?:ResearchProvider; targetOnly?:boolean }
 
 const settingsKey = 'wp-person-research-settings'
 const defaults = { provider:'google', auto:true, perField:true, maxAttempts:3, concurrency:2, preferHistory:true, readArticles:true, maxCalls:5 }
@@ -27,10 +27,11 @@ watch(researchSettings, () => localStorage.setItem(settingsKey, JSON.stringify(r
 
 export async function researchKey(subject: ResearchSubject) {
   if (subject.personId) return 'person:' + subject.personId
-  if (!subject.source) return ''
+  if (!subject.source && !subject.targetOnly) return ''
   const name = subject.name.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0,70)
-  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(new URL(subject.source.slice(0,1200)).href.split('#')[0] + '\n' + name.toLowerCase()))
-  return 'source:' + Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
+  const evidence = subject.targetOnly ? '' : new URL(subject.source.slice(0,1200)).href.split('#')[0] + '\n'
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(evidence + name.toLowerCase()))
+  return (subject.targetOnly ? 'target:' : 'source:') + Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
 }
 export async function researchRows(key:string): Promise<ResearchRow[]> {
   if (!key) return []

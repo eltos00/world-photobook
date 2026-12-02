@@ -342,7 +342,7 @@ const liveResearch = computed(() => {
   if (!context || !subject) return undefined
   const run = searchResearch(context.searchSessionId)
   return run && (subject.personId ? run.subject.personId===subject.personId :
-    !run.subject.personId && run.subject.source===subject.source &&
+    !run.subject.personId && (subject.targetOnly ? run.subject.targetOnly : run.subject.source===subject.source) &&
       normalizedPersonName(run.subject.name)===normalizedPersonName(subject.name)) ? run : undefined
 })
 const presentedResearch = computed(() => useSessionResearch.value && liveResearch.value ? liveResearch.value.queue : research)
@@ -835,8 +835,11 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value, correcti
       if (ctl.signal.aborted) return
     }
     if (profile.value || targetProfile.value || (page && names.reliable)) {
-      researchSubject.value = { personId:profile.value?.person.id || targetProfile.value?.person.id, name, source:page,
-        language:String(evidence.value?.page_language || photo.page_language || photo.lang || fictionLanguage.value || ''),provider:context?.searchProvider }
+      const personId = profile.value?.person.id || targetProfile.value?.person.id
+      const matchesTarget = !savedName && context?.personAssociationStatus==='source-candidate'
+      researchSubject.value = { personId, name: !personId && matchesTarget ? context.targetPersonName : name, source:page,
+        language:String(evidence.value?.page_language || photo.page_language || photo.lang || fictionLanguage.value || ''),
+        provider:context?.searchProvider,targetOnly:!personId && matchesTarget }
       if (researchSettings.auto && (userOpenedResearch.value || props.initiallyOpen)) runResearch(researchFields)
       else runResearch([])
     }

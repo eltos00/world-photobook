@@ -66,8 +66,8 @@ export const stopSearchResearch = (id:string) => runs.get(id)?.queue.pause()
 export function startSearchResearch(target:PersonSearchContext, language:string, photos:PhotoEvidence[] = [], maxCalls?:number) {
   if (!researchSettings.auto || maxCalls === 0 || !target.targetPersonName || runs.has(target.searchSessionId)) return
   const witness = photos.map(photo=>photoSearchContext(photo,target)).find(photo=>photo.personAssociationStatus==='source-candidate' && photo.sourceUrl)
-  if (!target.targetPersonId && !witness?.sourceUrl) return
-  const subject = {personId:target.targetPersonId,name:target.targetPersonName,source:witness?.sourceUrl || '',language,provider:target.searchProvider}
+  const subject = {personId:target.targetPersonId,name:target.targetPersonName,source:witness?.sourceUrl || '',language,
+    provider:target.searchProvider,targetOnly:!target.targetPersonId}
   // 工作只由使用者此次送出的搜尋建立。恢復歷史時直接查閱已保存的欄位。
   const run = reactive({queue:markRaw(new PersonResearchQueue()),observations:[] as Observation[],
     records:{} as Run['records'],profile:null as Profile|null,subject})

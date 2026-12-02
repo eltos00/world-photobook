@@ -52,9 +52,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const candidate = cleanName(body.name)
   let key = confirmed ? 'person:' + id : String(body.subject || '')
   if (!confirmed) {
-    if (!candidate || !canonical(source)) throw new Error('缺少來源文字關聯')
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(new URL(source).href.split('#')[0] + '\n' + candidate.toLowerCase()))
-    key = 'source:' + Array.from(new Uint8Array(digest), x=>x.toString(16).padStart(2,'0')).join('')
+    const targetOnly = body.targetOnly===true
+    if (!candidate || (!targetOnly && !canonical(source))) throw new Error('缺少來源文字關聯')
+    const evidence = targetOnly ? '' : new URL(source).href.split('#')[0] + '\n'
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(evidence + candidate.toLowerCase()))
+    key = (targetOnly ? 'target:' : 'source:') + Array.from(new Uint8Array(digest), x=>x.toString(16).padStart(2,'0')).join('')
   }
   const [person, manual, cached, legacy, sharedArticles] = await Promise.all([
     confirmed ? client.from('wp_people').select('name_zh,name_original,name_en,aliases,merged_into,birth_date,wikidata_id,age_status,intro_url,measurements').eq('id',id).single() : null,
