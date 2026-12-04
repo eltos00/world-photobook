@@ -329,14 +329,18 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
     run.examined+=Number(response?.raw || 0)
     const raw=(job.kind==='web' ? response?.results : response?.items) || []
     let accepted=0
+    const admitted:Record<string,unknown>[]=[]
     for (const value of raw) {
       if (ctl.signal.aborted) break
       const result=normalizeResult(value,job.provider,job.kind,run.intent)
       if (!result || isBlocked(result.host,exploration.pref) || index.has(result.key) && result.access!=='licensed') continue
       index.set(result.key,result)
+      if (result.access==='licensed' && job.kind==='images') admitted.push({...value,...result})
       accepted++
     }
     run.results=[...index.values()]
+    if (admitted.length) void import('../people-catalog/associate')
+      .then(({indexPersonPhotos})=>indexPersonPhotos(admitted,ctl.signal)).catch(error=>console.warn('人物照片索引',error))
     if (!response?.ok) failed.add(job.provider)
     run.log.push({...job,calls,received:raw.length,accepted,error:response?.ok?'':response?.switched?.at(-1)?.message || response?.error || '搜尋來源暫不可用'})
     await checkpoint(run,owner)
