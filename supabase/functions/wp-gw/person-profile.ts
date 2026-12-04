@@ -58,16 +58,20 @@ function adultAt(birth: string, when: string) {
   date.setUTCFullYear(date.getUTCFullYear()+18)
   return date.toISOString().slice(0,10) <= when
 }
+const snippetPublishers = new Set(['style.udn.com','news.tvbs.com.tw','news.cts.com.tw','ent.ltn.com.tw','ent.ebc.net.tw',
+  'star.ettoday.net','www.nownews.com','www.mirrormedia.mg','n.yam.com'])
+export function measurementSnippetPublisher(value: string) {
+  if (!canonical(value)) return ''
+  const url = new URL(value)
+  if (url.protocol!=='https:' || url.port || !snippetPublishers.has(url.hostname) ||
+    (url.hostname==='style.udn.com' && !/^\/style\/story\/\d+\/\d+\/?$/.test(url.pathname))) return ''
+  return url.hostname
+}
 export function measurementSnippetObservations(hits: Hit[], names: string[], birth: string, checkedAt: string): Observation[] {
   if (!validDate(birth)) return []
-  const publishers = new Set(['style.udn.com','news.tvbs.com.tw','news.cts.com.tw','ent.ltn.com.tw','ent.ebc.net.tw',
-    'star.ettoday.net','www.nownews.com','www.mirrormedia.mg','n.yam.com'])
   const unsuitable = /高中|國中|初中|小學|童年|未成年|學生時|high school|childhood|(?:\bteenage)|加入購物車|商品尺碼|尺碼表|size chart|shop now/iu
   return hits.flatMap(hit=>{
-    if (!canonical(hit.url) || !relatedSubject(hit.title,names) || unsuitable.test(hit.title)) return []
-    const url = new URL(hit.url)
-    if (url.protocol!=='https:' || url.port || !publishers.has(url.hostname) ||
-      (url.hostname==='style.udn.com' && !/^\/style\/story\/\d+\/\d+\/?$/.test(url.pathname))) return []
+    if (!measurementSnippetPublisher(hit.url) || !relatedSubject(hit.title,names) || unsuitable.test(hit.title)) return []
     const updated = parseBirth((hit.age || '').trim())
     if (!updated || !adultAt(birth,updated)) return []
     const facts = [hit.desc,...hit.snippets || []].flatMap(text=>{
