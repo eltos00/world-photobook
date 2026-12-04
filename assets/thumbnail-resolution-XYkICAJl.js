@@ -1,0 +1,1 @@
+import{U as s,V as l}from"./index-yIPVT-Pr.js";function u(){const t=l(new Map);function i(e,r){const a=r.currentTarget,n=Math.max(a.naturalWidth,a.naturalHeight);!n||!e||(t.size>=400&&!t.has(e)&&t.delete(t.keys().next().value),t.set(e,s(a.naturalWidth,a.naturalHeight)||n+"px"))}return{record:i,label:e=>t.get(e)||""}}export{u as t};
