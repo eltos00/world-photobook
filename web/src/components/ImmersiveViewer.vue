@@ -5,7 +5,7 @@
       <div v-for="s in slides" :key="s.i" class="slide" :style="{ transform: `translate3d(${s.off * (W + GAP)}px, 0, 0)` }">
         <div v-if="s.asset" v-decoded-image="s.asset.image" class="photo" :class="fit"
              :data-quality="s.asset.kind" :style="photoStyle(s)" />
-        <div v-else-if="s.off === 0 && s.settled" class="center ui-click">
+        <div v-else-if="s.off === 0 && s.settled" class="center">
           <div class="muted" style="margin-bottom:12px">圖片暫時無法顯示</div>
           <a v-if="ui && currentSource.sourcePageUrl" class="btn primary ui-click" :href="currentSource.sourcePageUrl" target="_blank" rel="noopener noreferrer">前往原始頁面</a>
         </div>
