@@ -1,6 +1,6 @@
 export type EvidenceHit = {
   url:string; title:string; desc:string; age?:string; thumb?:string; snippets?:string[];
-  leads?: {layer:string; text:string}[]
+  leads?: {layer:string; text:string}[]; aiCitation?: boolean
 }
 export type SearchShape = Record<string,number>
 export type ProviderHits = EvidenceHit[] & { shape?:SearchShape }
@@ -32,7 +32,8 @@ export function providerWebEvidence(response:unknown,provider:'serper'|'brave',d
       hit={url,title:clip(row.title || row.question || row.sourceTitle),desc:''}
       hits.push(hit)
     }
-    if (text) (hit.leads ||= []).push({layer,text:clip(text)})
+    if (layer==='ai_citation') hit.aiCitation=true
+    else if (text) (hit.leads ||= []).push({layer,text:clip(text)})
   }
   const graph=object(payload.knowledgeGraph)
   const graphText=Object.entries(object(graph.attributes)).filter(([key])=>/^(?:出生(?:日期)?|生日|身高|born|birth date|height)$/i.test(key))
@@ -46,11 +47,19 @@ export function providerWebEvidence(response:unknown,provider:'serper'|'brave',d
     attach('related_answer',row,clip(row.answer || row.snippet || row.description))
   for (const row of list(object(payload.infobox).results).slice(0,5))
     attach('infobox',row,clip(row.description))
-  for (const module of [payload.aiOverview,payload.aiSummary,payload.summary]) {
+  const collectCitations = (module:unknown,depth=0) => {
+    if (depth>=3) return
     const entry=object(module)
-    for (const row of [...list(entry.sources),...list(entry.references),...list(entry.citations)].slice(0,8))
+    if (entry.pageToken || entry.page_token) hits.shape!.aiSummaryDeferred=1
+    for (const row of [...list(entry.sources),...list(entry.references),...list(entry.citations)].slice(0,8)) {
+      if (hits.filter(hit=>hit.aiCitation).length>=8) break
       attach('ai_citation',row,'')
+    }
+    for (const block of [...list(entry.sections),...list(entry.textBlocks),...list(entry.text_blocks)].slice(0,8))
+      collectCitations(block,depth+1)
   }
+  for (const module of [payload.aiOverview,payload.ai_overview,payload.aiSummary,payload.ai_summary,payload.summary]) collectCitations(module)
+  hits.shape.aiCitations=hits.filter(hit=>hit.aiCitation).length
   hits.shape.citedLeads=hits.reduce((n,hit)=>n+(hit.leads?.length || 0),0)
   return hits
 }
