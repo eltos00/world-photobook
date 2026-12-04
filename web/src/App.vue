@@ -3,15 +3,15 @@
     <div v-if="!route.meta.immersive && authState.isOwner" class="top-space">
       <div ref="top" class="gallery-top" :inert="gallery.hidden.value || activePhotoViewers > 0"><TopNav /></div>
     </div>
-    <main v-if="authState.isOwner" ref="main" class="main" @click="gallery.wake" @touchstart.passive="gallery.begin" @touchmove.passive="gallery.move" @wheel.passive="gallery.wheel">
+    <main v-if="authState.isOwner || localAccess" ref="main" class="main" @click="gallery.wake" @touchstart.passive="gallery.begin" @touchmove.passive="gallery.move" @wheel.passive="gallery.wheel">
       <router-view v-slot="{ Component }">
-        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery', 'Person', 'History', 'Photobooks']" :max="16">
+        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery', 'Person', 'History', 'Photobooks', 'CatalogDirectory']" :max="16">
           <component :is="Component" :key="keyFor(route)" />
         </keep-alive>
       </router-view>
     </main>
     <nav v-if="!route.meta.immersive && authState.isOwner" class="bottom site-bottom only-mobile" :inert="gallery.hidden.value || activePhotoViewers > 0">
-      <router-link v-for="t in tabs" :key="t.to" :to="lastPath[t.to] || t.to" class="tab" :class="{ on: isOn(t.to) }">
+      <router-link v-for="t in tabs" :key="t.to" :to="(t.to === '/people' && isOn(t.to) ? t.to : lastPath[t.to]) || t.to" class="tab" :class="{ on: isOn(t.to) }">
         <Icon :name="t.icon" :size="22" :filled="t.icon === 'heart' && isOn(t.to)" />
         <span>{{ t.label }}</span>
       </router-link>
@@ -22,7 +22,7 @@
     <transition-group v-show="!gallery.hidden.value && !activePhotoViewers && !route.meta.immersive" name="fade" tag="div" class="toasts">
       <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </transition-group>
-    <div v-if="(authState.needLogin && authState.ready) || recovering" class="login">
+    <div v-if="(authState.needLogin && authState.ready && !localAccess) || recovering" class="login">
       <form class="login-card panel" @submit.prevent="recovering ? setNewPassword() : submit()">
         <img :src="'icons/logo.svg'" width="64" height="64" alt="" />
         <h1 class="serif">世界寫真館</h1>
@@ -93,7 +93,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
@@ -106,19 +106,30 @@ import { sb } from './sb'
 import { authHash } from './authhash'
 import { activePhotoViewers } from './photo-browsing/fullscreen'
 import { useGalleryChrome } from './photo-browsing/gallery'
+import { allowLocalCatalog } from './people-catalog/store'
 
 const app = useApp()
 const route = useRoute()
+const offline = ref(!navigator.onLine)
+const localOwner = ref(!!allowLocalCatalog())
+const localAccess = computed(() => offline.value && localOwner.value &&
+  ['people', 'catalog-person', 'catalog-manage'].includes(String(route.name)))
+watch(() => authState.isOwner, verified => {
+  if (verified) localOwner.value = !!allowLocalCatalog(true)
+}, { immediate: true, flush: 'sync' })
+function syncNetwork() {
+  offline.value = !navigator.onLine
+  localOwner.value = !!allowLocalCatalog()
+}
 const main = ref<HTMLElement>()
 const top = ref<HTMLElement>()
 const gallery = useGalleryChrome(route, main, top)
 const tabs = [
   { to: '/', icon: 'home', label: '首頁' },
-  { to: '/photos', icon: 'masonry', label: '照片' },
-  { to: '/agent', icon: 'sparkle', label: 'AI 探索' },
-  { to: '/search', icon: 'search', label: '搜尋' },
+  { to: '/people', icon: 'user', label: '人物' },
+  { to: '/agent', icon: 'sparkle', label: '探索' },
+  { to: '/browse', icon: 'masonry', label: '相簿' },
   { to: '/favorites', icon: 'heart', label: '收藏' },
-  { to: '/settings', icon: 'settings', label: '設定' },
 ]
 const isOn = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
 // 列表頁以路徑區分快取；同頁不同查詢參數由頁面自行監聽，不會重新整頁載入
@@ -240,12 +251,18 @@ async function boot() {
   await Promise.all([app.loadMeta(), app.loadSettings()])
 }
 onMounted(async () => {
+  window.addEventListener('online', syncNetwork)
+  window.addEventListener('offline', syncNetwork)
   await handleAuthLink()
   if (await refreshAuth()) await boot()
   sb.auth.onAuthStateChange((ev) => {
-    if (ev === 'SIGNED_OUT') { authState.needLogin = true; authState.email = ''; recovering.value = false }
+    if (ev === 'SIGNED_OUT') { localOwner.value = false; authState.needLogin = true; authState.email = ''; recovering.value = false }
     if (ev === 'PASSWORD_RECOVERY') recovering.value = true
   })
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('online', syncNetwork)
+  window.removeEventListener('offline', syncNetwork)
 })
 </script>
 
@@ -254,7 +271,7 @@ onMounted(async () => {
 .main { padding-top: 0; }
 .top-space { position: sticky; top: 0; z-index: 30; }
 .bottom {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left)); background: var(--glass-strong); backdrop-filter: blur(20px);
   border-top: 1px solid var(--line);
 }

@@ -142,6 +142,7 @@
             <p v-if="error" class="muted tiny">{{ error }}</p>
           </details>
           <div class="pp-actions">
+            <CatalogPhotoLink :raw="photo" :items="albumPhotos" :confirmed-cloud-id="profile?.person.id" />
             <button v-if="profile" class="chip gold" @click="openRelatedPhotos">瀏覽其他寫真</button>
             <a v-if="candidateName || researchSubject" class="chip" :href="personGoogleUrl()" target="_blank" rel="noopener noreferrer"
               @click="checkGoogleSources(primaryFields)">Google 查證 ↗</a>
@@ -281,6 +282,7 @@ import { buildStylePrompt, cleanImageDescription, originalPose } from '../image-
 import Modal from './Modal.vue'
 import { get, gwCall } from '../api'
 import FictionCard from '../image-analysis/fiction/FictionCard.vue'
+import CatalogPhotoLink from '../people-catalog/CatalogPhotoLink.vue'
 
 const props = withDefaults(defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[]; visible?: boolean; initiallyOpen?: boolean }>(), { visible: true })
 const groups = [

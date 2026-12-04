@@ -28,6 +28,7 @@
         </select>
       </div>
       <nav class="links hide-mobile">
+        <router-link to="/people" class="btn small">人物</router-link>
         <router-link to="/agent" class="btn small primary" title="AI 探索助手"><Icon name="sparkle" :size="16" />AI 探索</router-link>
         <router-link to="/discovery" class="btn small" title="全球探索"><Icon name="globe" :size="16" />全球探索</router-link>
         <router-link to="/photos" class="icon-btn" title="攝影作品瀑布流"><Icon name="masonry" /></router-link>
@@ -37,9 +38,12 @@
         <router-link to="/sources" class="icon-btn" title="來源管理"><Icon name="database" /></router-link>
         <router-link to="/settings" class="icon-btn" title="設定"><Icon name="settings" /></router-link>
       </nav>
+      <router-link to="/settings" class="icon-btn only-mobile" aria-label="設定"><Icon name="settings" /></router-link>
       <button v-if="app.privateMode" class="badge warn priv" title="私人瀏覽中" @click="app.setPrivate(false)"><Icon name="eyeOff" :size="13" />私人</button>
     </div>
     <div class="quick chips">
+      <router-link to="/search" class="chip">搜尋</router-link>
+      <router-link to="/photos" class="chip">照片牆</router-link>
       <router-link v-for="c in quick" :key="c.label" :to="c.to" class="chip" :class="{ on: isActive(c.to) }">{{ c.label }}</router-link>
     </div>
   </header>

@@ -2,6 +2,7 @@
   <div class="page">
     <div class="eyebrow">SETTINGS</div>
     <h1 class="page-title">設定</h1>
+    <router-link to="/people/manage" class="btn small">人物資料庫管理</router-link>
     <div class="quick row">
       <router-link to="/sources" class="btn small"><Icon name="database" :size="15" />來源管理</router-link>
       <router-link to="/people" class="btn small"><Icon name="user" :size="15" />人物資料庫</router-link>
