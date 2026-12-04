@@ -82,8 +82,9 @@ async function ensure() {
   await loadModel(aiState.model)
 }
 
-export async function aiChat(messages: { role: string; content: string }[], max_new_tokens = 400): Promise<string> {
-  return modelWork('text',undefined,async()=>{
+export async function aiChat(messages: { role: string; content: string }[], max_new_tokens = 400, options?: {readyOnly?:boolean; signal?:AbortSignal}): Promise<string> {
+  return modelWork('text',options?.signal,async()=>{
+    if (options?.readyOnly && !aiReady()) return ''
     await ensure()
     const id=++seq
     aiState.busy=true

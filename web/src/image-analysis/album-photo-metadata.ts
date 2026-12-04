@@ -1,3 +1,4 @@
+import { namesFromPhoto, preservedPhotoText, mergePhotoEvidence } from './person-evidence'
 import { sourceUrl } from './sizes'
 import { imageKey as canonicalImage } from '../global-search/results'
 
@@ -38,19 +39,22 @@ export function enrichAlbumPhotos<T extends AlbumPhoto>(photos: T[], index: Inde
   return photos.map(photo=>{
     const matches = indexed.get(imageKey(photo.image_url)) || []
     const record = matches.length===1 ? matches[0] : undefined
-    const merged = {...photo,title:record?.title || photo.title,description:record?.description || photo.description}
+    const merged = mergePhotoEvidence({...photo,...preservedPhotoText(photo)},record ? {
+      ...preservedPhotoText(record),title:record.title,description:record.description,
+    } : {}) as T
+    const evidence = namesFromPhoto(merged,namesOf(albumPerson))
     const own = photo.person_confirmed && photo.person_id || (record?.person_confirmed && record.person_id &&
       (!/category/i.test(record.identity_basis) || supportsPerson(merged,persons.get(record.person_id))) ? record.person_id : null)
     const other = !!primary && people.some(person=>person.id!==primary && supportsPerson(merged,person))
     const individualMedia = /合照|多人|\bgroup photo\b|團體|集合写真/iu.test([merged.title,merged.description].join(' '))
-    const mayInherit = !own && !!albumPerson && matches.length<=1 && !other && !individualMedia
+    const mayInherit = !own && !!albumPerson && matches.length<=1 && !other && !individualMedia && evidence.association!=='ambiguous'
     const confirmedAlbum = mayInherit && (!!album?.trustedPersonId && !mixed || supportsPerson(merged,albumPerson))
     const id = own || (confirmedAlbum ? primary : null)
     const person = id ? persons.get(id) : undefined
     const source = own ? record?.identity_basis || 'photo' : confirmedAlbum ? (album?.trustedPersonId ? 'owner_album' : 'album_with_photo_evidence') : ''
     return {...merged,
       ...(album ? { album_id:album.id,album_title:albumTitle,album_person_id:primary,album_source_url:album.url || '',
-        album_identity_status:mixed ? 'mixed' : confirmedAlbum ? 'confirmed' : 'candidate',
+        album_identity_status:mixed || other || individualMedia || evidence.association==='ambiguous' ? 'mixed' : confirmedAlbum ? 'confirmed' : 'candidate',
         album_person_name:mayInherit && !mixed ? namesOf(albumPerson)[0] || album.person_name || '' : '',
         album_person_name_en:albumPerson?.name_en || '',album_person_aliases:albumPerson?.aliases || [] } : {}),
       ...(record?.canonical_key ? {canonical_key:record.canonical_key} : {}),

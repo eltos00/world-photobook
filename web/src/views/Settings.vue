@@ -127,7 +127,7 @@
         <option value="dual">Google 與 Brave 補查</option>
       </select></label>
       <p class="muted small">先使用已保存及可用的公開資料。指定搜尋引擎時，沿用本次選擇。</p>
-      <label class="check"><input v-model="researchSettings.auto" type="checkbox" />搜尋指定人物或開啟人物面板時自動補充公開資料</label>
+      <label class="check"><input v-model="researchSettings.auto" type="checkbox" />開啟人物面板時自動補充公開資料</label>
       <label class="check"><input v-model="researchSettings.perField" type="checkbox" />逐欄並行搜尋</label>
       <label class="check"><input v-model="researchSettings.preferHistory" type="checkbox" />優先使用歷史搜尋狀態</label>
       <label class="check"><input v-model="researchSettings.readArticles" type="checkbox" />自動解析允許存取的來源正文</label>

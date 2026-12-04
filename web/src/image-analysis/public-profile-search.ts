@@ -1,5 +1,5 @@
 import { gwCall } from '../api'
-import { namesFromPhoto } from './person-evidence'
+import { namesFromPhoto, NAME_PARSER_VERSION } from './person-evidence'
 import { browsePersona, publicFactKeys } from './browse-persona'
 import type { Field } from '../persona'
 import { diagnostic } from './diagnostics'
@@ -71,30 +71,37 @@ export function findProfileReferences(raw: string): Promise<Reference[]> {
   return request
 }
 
-const sourceRequests = new Map<string, Promise<string[]>>()
-export function findSourcePersonCandidates(raw: string): Promise<string[]> {
-  const url = sourceUrl(raw)
-  if (!url) return Promise.resolve([])
-  const page = new URL(url)
-  if (page.pathname === '/' || page.pathname.length < 4) return Promise.resolve([])
-  const prior = sourceRequests.get(page.href)
-  if (prior) return prior
-  const request = gwCall('search', { kind: 'web', prefer: 'brave', exclude: ['serper', 'serpapi', 'gemini'],
-    count: 5, maxCalls: 1, q: (page.origin + page.pathname).replace(/["\s]/g, '').slice(0, 380) })
-    .then(result => {
-      if (!result?.ok) throw new Error('來源搜尋暫不可用')
-      return [...new Set<string>((Array.isArray(result.results) ? result.results : []).flatMap((row: { url: string; title: string; desc: string }) => {
-        const matched = sourceUrl(row.url)
-        if (!matched) return []
-        const candidateUrl = new URL(matched)
-        if (candidateUrl.hostname.replace(/^www\./, '') !== page.hostname.replace(/^www\./, '') ||
-            candidateUrl.pathname.replace(/\/$/, '') !== page.pathname.replace(/\/$/, '') ||
-            (page.search && page.search !== candidateUrl.search)) return []
-        return namesFromPhoto({ title: row.title, desc: row.desc }).candidates
-      }))].slice(0, 6)
-    }).catch(error => { sourceRequests.delete(page.href); throw error })
-  if (sourceRequests.size >= 64) sourceRequests.delete(sourceRequests.keys().next().value!)
-  sourceRequests.set(page.href, request)
+type SourceNameResult = {names:string[];apiCalls:number;error?:string}
+const sourceRequests = new Map<string, Promise<SourceNameResult>>()
+export function findSourcePersonCandidates(raw:string, provider='google', retry=false):Promise<SourceNameResult> {
+  const url=sourceUrl(raw)
+  if (!url) return Promise.resolve({names:[],apiCalls:0})
+  const page=new URL(url)
+  if (page.pathname==='/' || page.pathname.length<4) return Promise.resolve({names:[],apiCalls:0})
+  const prefer=provider==='brave' ? 'brave' : 'serper'
+  const queryKey=JSON.stringify([NAME_PARSER_VERSION,prefer,page.href])
+  const prior=sourceRequests.get(queryKey)
+  if (prior && !retry) return prior.then(result=>({...result,apiCalls:0}))
+  const stable=(value:URL)=> {
+    const parsed=new URL(value)
+    for (const key of [...parsed.searchParams.keys()]) if (/^(?:utm_.*|from|chdtv|ref)$/i.test(key)) parsed.searchParams.delete(key)
+    parsed.searchParams.sort()
+    return parsed.hostname.replace(/^www\./,'')+parsed.pathname.replace(/\/$/,'')+parsed.search
+  }
+  const request=gwCall('search',{kind:'web',prefer,exclude:['serpapi','gemini',prefer==='brave' ? 'serper' : 'brave'],
+    count:5,maxCalls:1,personEvidence:true,q:(page.origin+page.pathname).replace(/["\s]/g,'').slice(0,360)})
+    .then(result=>{
+      const apiCalls=Number(result?.api_calls || 0)
+      if (!result?.ok) return {names:[],apiCalls,error:'來源搜尋暫不可用（'+(result?.switched?.slice(-1)[0]?.reason || 'unavailable')+'）'}
+      const candidates=[...new Set<string>((Array.isArray(result.results) ? result.results : []).flatMap((row:{url:string;title:string;desc:string;snippets?:string[]})=>{
+        const matched=sourceUrl(row.url)
+        if (!matched || stable(new URL(matched))!==stable(page)) return []
+        return namesFromPhoto({title:row.title,desc:row.desc,search_excerpt:row.snippets?.[0]}).candidates
+      }))].slice(0,6)
+      return {names:candidates,apiCalls}
+    }).catch(error=>{sourceRequests.delete(queryKey);throw error})
+  if (sourceRequests.size>=64) sourceRequests.delete(sourceRequests.keys().next().value!)
+  sourceRequests.set(queryKey,request)
   return request
 }
 export function publicQueryUrl(query?: string, provider?: string) {

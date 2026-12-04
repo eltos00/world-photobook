@@ -1,3 +1,4 @@
+import { preservedPhotoText } from '../image-analysis/person-evidence'
 import { imageKey, safeUrl } from '../global-search/results'
 import { subjectPatterns, type Intent, type Provider } from './intent'
 
@@ -59,7 +60,7 @@ export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images',
     provider,title,description,host,width:Math.max(0,Number(raw.width)||0),height:Math.max(0,Number(raw.height)||0),access,
     display:access==='licensed',analysis_allowed:access==='licensed',author:text(raw.author,220),license:licensed ? license : '',topics,country:intent.country,locale:intent.language,
     album_title:text(raw.album_title || articleTitle),site_name:text(raw.site_name)||host,
-    alt_text:alt,article_title:articleTitle,at:Date.now(),date:text(raw.date || raw.age || raw.published_at,48)}
+    ...preservedPhotoText(raw), alt_text:alt || text(raw.altText),article_title:articleTitle || text(raw.articleTitle || raw.page_title),at:Date.now(),date:text(raw.date || raw.age || raw.published_at,48)}
 }
 
 export function preferenceKeys(item:Result) {

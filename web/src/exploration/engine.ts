@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { get, gwCall } from '../api'
-import { resolveTarget, searchContext, startSearchResearch, stopSearchResearch, type PersonSearchContext } from '../image-analysis/person-search-context'
+import { resolveTarget, searchContext, type PersonSearchContext } from '../image-analysis/person-search-context'
 import { sb } from '../sb'
 import { readSearchMemory, syncSearchMemory, writeSearchMemory } from '../global-search/memory'
 import { capState, describe, getCaption } from '../caption'
@@ -302,12 +302,6 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
   const context=explorationPersonContext(run)
   run.personSearch=await resolveTarget(context).catch(()=>context)
   if (run.personSearch.targetPersonId && !run.intent.person) run.intent={...run.intent,person:run.personSearch.targetPersonName}
-  const researchTarget=run.personSearch
-  const launchResearch=()=> {
-    if (!ctl.signal.aborted) void startSearchResearch(researchTarget,run.intent.language,run.results)
-  }
-  ctl.signal.addEventListener('abort',()=>stopSearchResearch(run.id),{once:true})
-  launchResearch()
   if (resume) run.target=Math.max(run.target+4,run.results.filter(item=>item.kind==='image').length+4)
   const baseCalls=run.calls
   const baseJobs=run.log.length
@@ -343,7 +337,6 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
       accepted++
     }
     run.results=[...index.values()]
-    launchResearch()
     if (!response?.ok) failed.add(job.provider)
     run.log.push({...job,calls,received:raw.length,accepted,error:response?.ok?'':response?.switched?.at(-1)?.message || response?.error || '搜尋來源暫不可用'})
     await checkpoint(run,owner)

@@ -82,7 +82,7 @@ export async function tagPhotos(photos: any[], personId: number | null,
 }
 export async function taggedPerson(photo: any) {
   const key = taggedKey(photo)
-  if (!key) return undefined
+  if (!key) return photo.person_confirmed && Number(photo.person_id)>0 ? Number(photo.person_id) : undefined
   const imageOnly = taggedKey({image_url:photo?.image_url,thumb_url:photo?.thumb_url})
   const keys = [...new Set([key,imageOnly].filter(Boolean))]
   const rows = data(await sb.from('wp_photo_person_tags').select('photo_key,person_id').in('photo_key',keys)) || []
@@ -156,4 +156,13 @@ export async function forgetPersonScope(photo: unknown) {
 
 export async function personRelatedCount(photo: unknown, id: number | null) {
   return data(await sb.rpc('wp_person_related_count', { photo_ref: taggedKey(photo), pid: id })) as { confirmed: number; fiction: number } | null
+}
+
+export async function rememberSourcePhoto(photo:any, personId:number) {
+  const rows=photoTagRows([photo])
+  if (!rows.length) return false
+  const [row]=rows
+  const alternate=taggedKey({image_url:photo.image_url,thumb_url:photo.thumb_url})
+  return data(await sb.rpc('wp_remember_source_photo',{rows:[{...row,photo:{...row.photo,identity_basis:'source_text'}}],
+    pid:personId,alternate_key:alternate || null})) === true
 }
