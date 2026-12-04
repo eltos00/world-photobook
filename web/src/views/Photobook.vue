@@ -107,7 +107,6 @@ import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import FavButton from '../components/FavButton.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { photoSettings } from '../photo-browsing/preferences'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
@@ -134,7 +133,7 @@ const layout = ref<L>((localStorage.getItem('wp-book-layout') as L) || 'single')
 const items = computed<any[]>(() => book.value?.items || [])
 const cur = computed(() => items.value[idx.value] || {})
 const immersive = computed(() => !!book.value && layout.value !== 'double' && layout.value !== 'masonry')
-const viewPhotos = computed(() => items.value.map((it) => ({ id: it.photo_id, image_url: it.image_url, thumb_url: it.thumb_url, page_url: it.page_url,
+const viewPhotos = computed(() => items.value.map((it) => ({ id: it.photo_id, image_url: it.image_url, thumb_url: it.thumb_url, preview_url: it.preview_url, page_url: it.page_url,
   display: it.display_allowed !== false, width: it.width, height: it.height, title: it.chapter, author: it.photographer, license: it.license })))
 const spreadIdx = computed(() => { const s = idx.value - (idx.value % 2); return [s, s + 1].filter((i) => i < items.value.length) })
 const chapters = computed(() => {
@@ -181,7 +180,6 @@ function go(d: number) {
 function setLayout(l: L) { layout.value = l; localStorage.setItem('wp-book-layout', l); playing.value = l === 'slideshow' }
 const masonryPreview = ref(false)
 function openMasonryPhoto(index: number) {
-  requestPhotoFullscreen()
   idx.value = index
   panel.value = false
   masonryPreview.value = true

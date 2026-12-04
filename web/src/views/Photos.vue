@@ -63,9 +63,9 @@
 
     <div v-if="view === 'feed' || group" class="masonry" data-photo-wall>
       <button v-for="(p, i) in photos" :key="p.id" class="tile" @click="open(i)">
-        <img :src="thumb(p)" loading="lazy" referrerpolicy="no-referrer" :alt="p.title" :style="{ aspectRatio: p.width && p.height ? `${p.width}/${p.height}` : '3/4' }" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
+        <img :src="thumb(p)" loading="lazy" referrerpolicy="no-referrer" :alt="p.title" @load="thumbSize.record(thumb(p),$event)" :style="{ aspectRatio: p.width && p.height ? `${p.width}/${p.height}` : '3/4' }" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
         <span class="badge gallery-chrome" :class="p.display ? 'a' : 'c'">{{ p.display ? '站內' : '原站' }}</span>
-        <span class="res gallery-chrome">{{ resLabel(p) }}</span>
+        <span class="res gallery-chrome">{{ thumbSize.label(thumb(p)) || '待確認' }}</span>
       </button>
     </div>
     <div v-if="(view === 'feed' || group) && photos.length < total" class="more">
@@ -89,7 +89,7 @@
 </template>
 
 <script setup lang="ts">
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
+import { thumbnailResolutions } from '../photo-browsing/thumbnail-resolution'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
@@ -123,11 +123,7 @@ const viewerStart = ref(0)
 const PAGE = 60
 
 function thumb(p: any) { return (p.thumb_url || p.preview_url || '').replace(/\/\d+px-/, '/330px-') || p.thumb_url }
-function resLabel(p: any) {
-  const e = Math.max(p.width || 0, p.height || 0)
-  if (!e) return '待確認'
-  return e >= 3840 ? '4K' : e >= 2560 ? '2K' : e >= 1920 ? '1080p' : e >= 1280 ? '720p' : `${e}px`
-}
+const thumbSize=thumbnailResolutions()
 function groupName(g: any) {
   if (g.title) return g.title
   const t = THEMES.find((x) => x.key === g.theme)?.label || '攝影'
@@ -164,7 +160,7 @@ function openGroup(g: any) { group.value = g.group_key; groupTitle.value = group
 const justFound = ref<any[]>([])
 const previewList = ref<any[]>([])
 const previewMode = ref(false)
-function open(i: number, preview = false) { requestPhotoFullscreen(); previewMode.value = preview; viewerStart.value = i; viewerOpen.value = true }
+function open(i: number, preview = false) { previewMode.value = preview; viewerStart.value = i; viewerOpen.value = true }
 async function onViewerIndex(i: number) { if (previewMode.value) return; if (i >= photos.value.length - 3 && photos.value.length < total.value && !loading.value) await loadMore() }
 async function searchMore() {
   searching.value = true; searchMsg.value = ''

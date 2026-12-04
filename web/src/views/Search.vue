@@ -137,7 +137,6 @@
   </div>
 </template>
 <script setup lang="ts">
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
@@ -257,8 +256,7 @@ async function loadPics() {
 function dropPic(page: string, url: string) { pics.value = { ...pics.value, [page]: (pics.value[page] || []).filter((x) => x.url !== url) } }
 const viewer = ref<{ photos: any[]; start: number; title: string } | null>(null)
 function openPics(r: any, i: number) {
-  requestPhotoFullscreen()
-  viewer.value = { start: i, title: clean(r.title), photos: pics.value[r.url].map((x) => ({ image_url: x.url, thumb_url: x.url, page_url: r.url, title: clean(r.title), width: x.w, height: null, display: true })) }
+  viewer.value = { start: i, title: clean(r.title), photos: pics.value[r.url].map((x) => ({ originalUrl: x.url, image_url: x.url, thumb_url: x.url, page_url: r.url, title: clean(r.title), width: x.w, height: null, display: true })) }
 }
 function saveSearchState() {
   if (route.name !== 'search' || !active.value) return

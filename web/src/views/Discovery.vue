@@ -106,7 +106,6 @@
 </template>
 
 <script setup lang="ts">
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
@@ -156,7 +155,7 @@ const perSource=computed(()=>{
   }
   return out
 })
-function open(i:number) { requestPhotoFullscreen(); changePhoto(visible.value[i],'view'); viewer.value={photos:visible.value,start:i} }
+function open(i:number) { changePhoto(visible.value[i],'view'); viewer.value={photos:visible.value,start:i} }
 function viewNext(i:number) {
   const photo=viewer.value?.photos[i]
   if (photo) changePhoto(photo,'view')

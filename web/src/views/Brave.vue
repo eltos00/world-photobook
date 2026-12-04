@@ -223,17 +223,17 @@
       <div class="muted tiny">點提示詞會放進上方輸入框，可直接增刪文字後再搜尋。</div>
       <div v-if="rel?.items?.length" class="masonry" data-photo-wall>
         <button v-for="(p, i) in rel.items" :key="p.id" class="tile" @click="openList(rel.items, i, `相關：${relQ}`)">
-          <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
-          <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}</span>
+          <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @load="thumbSize.record(p.thumb_url,$event)" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
+          <span class="res">{{ thumbSize.label(p.thumb_url) || '待確認' }}</span>
         </button>
       </div>
     </section>
 
     <div class="masonry" data-photo-wall>
       <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
-        <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
+        <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @load="thumbSize.record(p.thumb_url,$event)" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
         <span class="badge" :class="hasSr(p) ? 'sr' : p.display ? 'a' : 'c'">{{ hasSr(p) ? 'AI 超高清' : p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
-        <span class="res">{{ p.size_known ? resLabel(p) : '待確認' }}<template v-if="p.date"> · {{ p.date.slice(0, 4) }}</template></span>
+        <span class="res">{{ thumbSize.label(p.thumb_url) || '待確認' }}<template v-if="p.date"> · {{ p.date.slice(0, 4) }}</template></span>
         <span class="src">{{ engineName(p.engine) }}<template v-if="p.engines.length > 1"> +{{ p.engines.length - 1 }}</template></span>
       </button>
     </div>
@@ -246,8 +246,8 @@
 </template>
 
 <script setup lang="ts">
+import { thumbnailResolutions } from '../photo-browsing/thumbnail-resolution'
 import { imageSearchMode } from '../photo-browsing/modes'
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
@@ -404,7 +404,7 @@ const t = computed(() => res.value?.totals || {})
 const modeHint = computed(() => MODE_HINT[mode.value])
 const braveText = computed(() => !st.value.key_set ? '未設定金鑰' : !st.value.enabled ? '已停用' : st.value.key_status === 'invalid' ? '金鑰無效' : st.value.key_status === 'valid' ? '可用' : '尚未測試')
 const edge = (p: any) => Math.max(p.width || 0, p.height || 0)
-const resLabel = (p: any) => { const e = edge(p); return e >= 3840 ? '4K' : e >= 2048 ? '2K' : e >= 1080 ? '1080+' : `${e}px` }
+const thumbSize=thumbnailResolutions()
 const engineName = (k: string) => ENGINE_ZH[k] || k
 const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent((finalQ.value || themes.value[theme.value] || '泳裝') + ' -cosplay -動漫 -anime')}`)
 const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
@@ -678,7 +678,7 @@ async function openCollection(c: any) {
 const viewerList = ref<any[]>([])
 const viewerTitle = ref('')
 function open(i: number) { openList(shown.value, i, group.value ? groupTitle.value : res.value?.mode_label || '') }
-function openList(list: any[], i: number, title: string) { requestPhotoFullscreen(); viewerList.value = list; viewerTitle.value = title; viewerStart.value = i; viewerOpen.value = true }
+function openList(list: any[], i: number, title: string) { viewerList.value = list; viewerTitle.value = title; viewerStart.value = i; viewerOpen.value = true }
 
 // 相關圖片：以這張照片的標題（去掉網站名稱）再做 1 次 Brave 圖片搜尋，不額外抓取原站
 const rel = ref<any>(null)

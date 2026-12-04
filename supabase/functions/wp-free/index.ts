@@ -115,7 +115,7 @@ async function getJson(url: string, headers: Record<string, string>, engine: str
 // ── 統一的照片格式（與 wp-search 多引擎搜尋相同，前端可直接顯示）──
 interface Item {
   id: string; key: string; engine: string; engines: string[]; title: string; page_url: string; host: string; source_kind: string;
-  thumb_url: string; preview_url: string; image_url: string; large_url?: string; width: number | null; height: number | null; size_known: boolean;
+  thumb_url: string; preview_url: string; image_url: string; large_url?: string; original_url?: string; width: number | null; height: number | null; size_known: boolean;
   display: boolean; temp_display?: boolean; grade: string; license: string; author: string; author_url?: string; themes: string[]; brand: string;
   album_key: string; album_title: string; score: number; date: string;
 }
@@ -133,7 +133,7 @@ function unsplashItem(p: any, themeHint: string): Item {
     host: "unsplash.com", source_kind: "stock",
     // 只用官方提供的網址；站內大圖用 raw＋寬度參數（官方允許的動態縮放），縮圖用 small
     thumb_url: p.urls?.small || p.urls?.thumb || "", preview_url: p.urls?.regular || "", image_url: raw ? `${raw}${sep}w=2560&q=85&fm=jpg&fit=max` : p.urls?.full || "",
-    large_url: p.urls?.full || "", width: p.width || null, height: p.height || null, size_known: !!(p.width && p.height),
+    original_url: raw || p.urls?.full || "", large_url: p.urls?.full || "", width: p.width || null, height: p.height || null, size_known: !!(p.width && p.height),
     display: true, grade: "A", license: "Unsplash License（可免費使用，需標示攝影師）", author: user.name || user.username || "", author_url: user.links?.html ? `${user.links.html}?${UTM}` : "",
     themes: themesOf(`${title} ${tags} ${themeHint}`), brand: "", album_key: user.username ? "unsplash:" + user.username : "", album_title: user.name ? `Unsplash：${user.name}` : "",
     score: 50 + Math.min(Math.max(p.width || 0, p.height || 0), 6000) / 6000 * 30 + Math.min(p.likes || 0, 500) / 50, date: String(p.created_at || "").slice(0, 10),
@@ -220,7 +220,8 @@ async function pixabay(a: { q: string; lang?: string; page?: number; per_page?: 
     const title = String(h.tags || "Pixabay 照片");
     items.push({
       id: "pixabay:" + h.id, key: "pixabay:" + h.id, engine: "pixabay", engines: ["pixabay"], title, page_url: h.pageURL, host: "pixabay.com", source_kind: "stock",
-      thumb_url: h.webformatURL || h.previewURL, preview_url: h.webformatURL || "", image_url: h.largeImageURL || h.webformatURL, width: lw, height: lh, size_known: true,
+      thumb_url: h.previewURL || h.webformatURL, preview_url: h.webformatURL || "", image_url: h.largeImageURL || h.webformatURL,
+      original_url: h.imageURL || "", large_url: h.largeImageURL || "", width: h.imageWidth || lw, height: h.imageHeight || lh, size_known: !!(h.imageWidth && h.imageHeight),
       display: true, temp_display: true, grade: "A", license: `Pixabay Content License（原圖 ${h.imageWidth}×${h.imageHeight} 請至原站）`, author: h.user || "",
       author_url: h.user_id ? `https://pixabay.com/users/${encodeURIComponent(h.user)}-${h.user_id}/` : "",
       themes: themesOf(`${title} ${a.q}`), brand: "", album_key: h.user ? "pixabay:" + h.user : "", album_title: h.user ? `Pixabay：${h.user}` : "",
@@ -255,7 +256,7 @@ async function googleImages(p: { q: string; lang: string; region: string; page?:
     let host = ""; try { host = new URL(x.page_url).hostname.replace(/^www\./, ""); } catch { /* ignore */ }
     const w = Number(x.width) || null, h = Number(x.height) || null;
     return { id: `g:${x.image_url || x.thumb}`, key: `google:${x.image_url || x.thumb}`, engine: "google_images", engines: ["google_images"], title: String(x.title || host).slice(0, 200),
-      page_url: x.page_url || "", host, source_kind: "web", thumb_url: x.thumb || x.image_url, preview_url: x.image_url || x.thumb, image_url: x.image_url || x.thumb,
+      page_url: x.page_url || "", host, source_kind: "web", thumb_url: x.thumb || "", preview_url: "", image_url: x.image_url || "",
       width: w, height: h, size_known: !!(w && h), display: false, grade: "C", license: "版權屬原網站，請至原網頁瀏覽", author: host, themes: [], brand: "",
       article_title: x.article_title || "", alt_text: x.alt_text || "", description: x.desc || "", site_name: x.site_name || "",
       album_key: host, album_title: host, score: 50 - ((p.page || 1) - 1) * 2 - i * 0.1 + (Math.max(w || 0, h || 0) >= 2048 ? 20 : 0), date: "" };

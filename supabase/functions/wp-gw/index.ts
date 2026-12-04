@@ -148,7 +148,7 @@ async function serperImages(key: string, a: any): Promise<ImgHit[]> {
   if (glOf(a.country)) body.gl = glOf(a.country);
   if (LANG_HL[a.lang]) body.hl = LANG_HL[a.lang];
   const j = await fetchJson("https://google.serper.dev/images", { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, "Serper");
-  return (j.images || []).map((x: any) => ({ page_url: x.link, image_url: x.imageUrl, thumb: x.thumbnailUrl || x.imageUrl, title: x.title || "", site_name: String(x.source || "").slice(0,160), article_title: String(x.title || "").slice(0,400), width: x.imageWidth || null, height: x.imageHeight || null }));
+  return (j.images || []).map((x: any) => ({ page_url: x.link, image_url: x.imageUrl, thumb: x.thumbnailUrl || "", title: x.title || "", site_name: String(x.source || "").slice(0,160), article_title: String(x.title || "").slice(0,400), width: x.imageWidth || null, height: x.imageHeight || null }));
 }
 async function serpapiWeb(key: string, a: any): Promise<WebHit[]> {
   const p = new URLSearchParams({ engine: "google", q: a.q, api_key: key, num: "10", safe: "active" });
