@@ -3,7 +3,7 @@ import { pageInfo, SURNAMES } from '../persona'
 import { diagnostic, requestHost } from './diagnostics'
 import { sourceUrl } from './sizes'
 
-export const NAME_PARSER_VERSION = 4
+export const NAME_PARSER_VERSION = 5
 export type PhotoEvidence = Record<string, unknown>
 const text = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 500) : ''
 const staff = /(?:攝影師?|摄影师?|写真撮影|촬영|記者|记者|編輯|编辑|執筆|作者|文／|写真提供|photo(?:graphy|grapher)? by|written by|reporter|author|editor|ภาพโดย|ảnh:|©)\s*[:：／/]|\b(?:photo(?:graphy)? by|written by)\b|©/iu
@@ -35,15 +35,18 @@ function headlineNames(fragment:string) {
   const candidates = []
   for (let boundary=2; boundary<=Math.min(words.length,18); boundary++) {
     const parts = words.slice(0,boundary).trim().split(/\s*(?:、|與|与|和|＆|&)\s*/u)
-    if (parts.every(part=>hanName.test(part) && !genericName.test(part)) && headlineAction.test(fragment.replace(role,'').slice(boundary).trim()))
+    const action = fragment.replace(role,'').slice(boundary).trim()
+    if (parts.every(part=>hanName.test(part) && !genericName.test(part)) && (headlineAction.test(action) || /^(?:代言|擔任|担任|出席)(?=.{1,80})/u.test(action)))
       candidates.push(...parts)
   }
   return [...new Set(candidates)]
 }
+const clauses = (line: string) => line.match(/(?:「[^」]*」|『[^』]*』|“[^”]*”|[^。！？!?])+/gu) || []
+const articleLines = (photo: PhotoEvidence) => Array.isArray(photo.article_body_lines) ? photo.article_body_lines.map(text).filter(Boolean).slice(0,8) : []
 export function evidenceText(photo: PhotoEvidence) {
   return [photo.image_caption, photo.alt_text, photo.alt, photo.caption, photo.source_title, photo.article_title, photo.og_title,
     photo.title, photo.desc, photo.description, photo.snippet, photo.search_excerpt, photo.og_description, photo.article_excerpt,
-    photo.album_title, photo.file_name]
+    ...articleLines(photo), photo.album_title, photo.file_name]
     .map(text).filter(Boolean).map(line => line.split(staff)[0].trim()).filter(Boolean)
 }
 
@@ -94,8 +97,7 @@ export function namesFromPhoto(photo: PhotoEvidence, knownNames:string[] = [], e
     const headline = line.split(/[｜|]/)[0]
     if (score === 3) {
       // 新聞標題的前置短句可能只有主題。保留引號中的標點，並要求後段具備人名和動作。
-      const clauses = headline.match(/(?:「[^」]*」|『[^』]*』|“[^”]*”|[^。！？!?])+/gu) || []
-      for (const clause of clauses.slice(1)) {
+      for (const clause of clauses(headline).slice(1)) {
         const heading = normalizeHeading(clause.trim())
         if (credit.test(heading)) continue
         for (const name of headlineNames(heading)) add(name, method, score)
@@ -138,6 +140,12 @@ export function namesFromPhoto(photo: PhotoEvidence, knownNames:string[] = [], e
       if (score >= 2 && !explicit) for (const name of pageInfo({ title: fragment }).names) add(name, method, 2)
     }
   }
+  const body = articleLines(photo)
+  for (const line of body) for (const clause of clauses(line.split(staff)[0])) {
+    const heading = normalizeHeading(clause.trim())
+    if (credit.test(heading)) continue
+    for (const name of headlineNames(heading)) add(name,'文章正文',3)
+  }
   const ranked = [...found.values()].sort((a, b) => b.score - a.score).slice(0, 8)
   const leader = ranked[0]
   const competing = !!leader && ranked.some(item => item!==leader && item.score>=Math.min(3,leader.score) &&
@@ -145,7 +153,8 @@ export function namesFromPhoto(photo: PhotoEvidence, knownNames:string[] = [], e
   const clear = !!leader && !competing && !groupImage && (!grouped || leader.image)
   const reliable = clear && leader.score>=3
   const association:'image'|'article'|'ambiguous'|'unknown' = reliable ? (leader.image ? 'image' : 'article') : (competing || grouped) && leader ? 'ambiguous' : 'unknown'
-  return { name:reliable ? leader.name : '', candidates:ranked.map(item=>item.name), method:clear ? leader?.method || '' : '',
+  const method = clear && /標題/.test(leader.method) && checkedCandidate(leader.name,body) ? '標題與文章正文' : clear ? leader.method : ''
+  return { name:reliable ? leader.name : '', candidates:ranked.map(item=>item.name), method,
     reliable, association, version:NAME_PARSER_VERSION,
     reason:!leader ? '來源文字未標示人物' : !clear ? '來源有多人或相互衝突，請確認照片人物' : !reliable ? '來源文字的關聯不足' : '' }
 }
@@ -196,6 +205,7 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
     try {
       const data = JSON.parse(script.textContent || '')
       const nodes = [data, data?.['@graph'] || []].flat()
+      if (nodes.some(node=>node?.isAccessibleForFree===false || node?.isAccessibleForFree==='false')) return null
       const resolve = (entry: any) => (Array.isArray(entry) ? entry : [entry]).map((value) =>
         value?.['@id'] && !value?.['@type'] ? nodes.find((n) => n?.['@id'] === value['@id'] && n?.['@type']) : value)
       for (const node of nodes) {
@@ -213,13 +223,17 @@ export async function readOrigin(photo: PhotoEvidence, signal: AbortSignal): Pro
     } catch { return false }
   })
   const original = text(photo.image_url)
+  const article = fragment.content.querySelector('[itemprop=articleBody], .entry-content, article')
+  const bodyLines = Array.from((article || fragment.content.querySelector('main'))?.querySelectorAll('p') || [])
+    .filter(p=>!p.closest('aside, nav, footer, .related, .recommend, .advertisement'))
+    .map(p=>text(p.textContent)).filter(Boolean).slice(0,8)
   let filename = ''
   try { filename = decodeURIComponent(new URL(original).pathname.split('/').pop() || '') } catch { /* 原圖無檔名 */ }
   return {
     file_name: filename,
     image_caption: text(matchingImage?.closest('figure')?.querySelector('figcaption')?.textContent),
     alt_text: text(matchingImage?.getAttribute('alt')),
-    article_excerpt: text(fragment.content.querySelector('article p, main article, [itemprop=articleBody]')?.textContent),
+    article_body_lines: bodyLines,
     page_language: meta('og:locale') || text(fragment.content.querySelector('[lang]')?.getAttribute('lang')) || text(markup.match(/<html[^>]*\blang=["']([^"']+)/i)?.[1]),
     site_name: meta('og:site_name') || undefined,
     article_title: text(fragment.content.querySelector('title')?.textContent),

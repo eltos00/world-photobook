@@ -31,4 +31,11 @@ const person={id:7,name_zh:'周曉涵',name_original:'周曉涵',name_en:'Amanda
 const batch=enrichAlbumPhotos([{image_url:'https://photos.example.org/one',title:'周曉涵與林依晨同框'}],[],[person],
   {id:20,title:'周曉涵',person_id:7,trustedPersonId:7})
 assert.equal('person_confirmed' in batch[0],false)
-console.log('來源標題、跨語言、圖片署名、多人來源、舊欄位及相簿短測通過')
+const momoTitle = '自戀上癮女神款!柯以柔代言LaQueen內衣– momo好物開箱部落格'
+assert.equal(namesFromPhoto({source_title:momoTitle}).name,'柯以柔')
+assert.equal(namesFromPhoto({source_title:momoTitle,article_body_lines:['這款新品已經上市。','柯以柔代言LaQueen內衣。']}).method,'標題與文章正文')
+assert.equal(namesFromPhoto({source_title:momoTitle,article_body_lines:['這次品牌邀請柯以柔代言新系列。']}).method,'標題與文章正文')
+assert.equal(namesFromPhoto({source_title:'商品開箱',article_body_lines:['柯以柔代言LaQueen內衣。']}).method,'文章正文')
+assert.equal(namesFromPhoto({source_title:momoTitle,article_body_lines:['林依晨代言另一品牌。']}).association,'ambiguous')
+assert.equal(namesFromPhoto({source_title:'品牌活動',article_body_lines:['攝影：柯以柔']}).name,'')
+console.log('來源標題、文章正文、跨語言、圖片署名、多人來源、舊欄位及相簿短測通過')

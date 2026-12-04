@@ -1,5 +1,5 @@
 import { deepStrictEqual, equal, throws } from 'node:assert/strict'
-import { extractArticle, articleFacts } from './profile-article.ts'
+import { extractArticle, articleAllowed, articleFacts, identityText } from './profile-article.ts'
 import { articleObservation, mergeObservations } from './person-profile.ts'
 import { providerWebEvidence } from './web-search-evidence.ts'
 import { parseMeasurements } from './measurement-parser.ts'
@@ -24,6 +24,15 @@ Deno.test('供應商保留搜尋結構與公開來源線索',()=>{
 
 const source='https://www.nownews.com/news/9020'
 const article=(date:string,body:string)=>'<html><head><title>林予安 人物檔案</title><meta property="article:published_time" content="'+date+'"></head><body><main><article>'+body+'</article></main></body></html>'
+
+Deno.test('來源姓名比對只讀取公開正文段落',()=>{
+  const content=identityText(article('2025-11-11','<h1>品牌發表</h1><aside><p>推薦影片</p></aside><p>林予安代言新系列。</p><div class="related"><p>推薦文章</p></div>'))
+  deepStrictEqual(content.article_body_lines,['林予安代言新系列。'])
+  equal(content.article_title,'品牌發表')
+  equal(articleAllowed('https://www.momoshop.com.tw/blog/fashion/123/'),true)
+  equal(articleAllowed('https://www.momoshop.com.tw/goods/GoodsDetail.jsp'),false)
+  throws(()=>identityText(article('2025-11-11','<div class="paywall-overlay">登入後即可閱讀</div>')))
+})
 
 Deno.test('同頁擷取獨立欄位及有主詞的人物表格，略過推薦區與存取限制',()=>{
   const parsed=extractArticle(source,article('2025-11-11',`<nav>林予安身高188cm</nav><h1>林予安</h1><div>出生日期：1993年5月12日<br/>身高：168 cm</div>
@@ -75,7 +84,7 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
     equal(result.apiCalls,0)
     equal(saved?.result.observations[0].fields.braLabel,'34C')
     equal(saved?.result.observations[0].fields.waist,undefined)
-    equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 罩杯')
+    equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 內衣')
     history=[]
     saved=undefined
     const unverified = await researchPerson(request,unexpectedSearch)
