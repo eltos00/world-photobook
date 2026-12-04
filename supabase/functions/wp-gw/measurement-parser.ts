@@ -3,7 +3,7 @@ export type MeasureKey = 'height' | 'bust' | 'under' | 'waist' | 'hip' | 'braLab
 export type Fact = { key: MeasureKey; value: number | string; raw: string; unit?: string; standard?: string; band?: number; letter?: string; inferredUnit?: boolean }
 const amount = String.raw`\d{1,3}(?:\.\d{1,2})?`
 const unit = String.raw`cm\b|centimet(?:ers|res)\b|公分|厘米|センチ|센티미터|in(?:ch(?:es)?)?\b|英[吋寸]|インチ|인치|["″]`
-const sep = String.raw`\s*[-‐‑–—−/／、,・，]\s*|\s+`
+const sep = String.raw`\s*[-‐‑–—−/／、,・‧·，]\s*|\s+`
 const fields = {
   height: String.raw`\bheight\b|身高|身長|신장`,
   bust: String.raw`上胸圍|上胸围|胸圍|胸围|\b(?:upper bust|bust)\b|トップバスト|バスト`,

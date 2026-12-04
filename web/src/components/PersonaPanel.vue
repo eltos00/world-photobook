@@ -35,7 +35,7 @@
             <span class="lab">{{ item.label }}</span>
             <template v-if="item.key === 'cup' && F('cup').src === 'none' && historicalCup">
               <span class="value">{{ historicalCup.value }}</span>
-              <a class="muted pp-unit" :href="historicalCup.url" target="_blank" rel="noopener noreferrer">歷史報導 {{ historicalCup.updated }} ↗</a>
+              <a class="muted pp-unit" :href="historicalCup.url" target="_blank" rel="noopener noreferrer">{{ referenceLabel(historicalCup) }} {{ historicalCup.updated }} ↗</a>
             </template>
             <template v-else>
               <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
@@ -48,18 +48,18 @@
             <span class="lab">胸－腰－臀（英吋）</span>
             <span class="value">{{ shownMeasurements.inches }}</span>
             <small class="muted pp-unit">{{ shownMeasurements.cm }} cm</small>
-            <a v-if="shownMeasurements.historical" class="muted pp-unit" :href="shownMeasurements.historical.url" target="_blank" rel="noopener noreferrer">歷史報導 {{ shownMeasurements.historical.updated }} ↗</a>
+            <a v-if="shownMeasurements.historical" class="muted pp-unit" :href="shownMeasurements.historical.url" target="_blank" rel="noopener noreferrer">{{ referenceLabel(shownMeasurements.historical) }} {{ shownMeasurements.historical.updated }} ↗</a>
           </div>
           <div v-if="shownUnderbust">
             <span class="lab">下胸圍</span>
             <span class="value">{{ shownUnderbust.value }}</span>
-            <a v-if="shownUnderbust.historical" class="muted pp-unit" :href="shownUnderbust.historical.url" target="_blank" rel="noopener noreferrer">歷史報導 {{ shownUnderbust.historical.updated }} ↗</a>
+            <a v-if="shownUnderbust.historical" class="muted pp-unit" :href="shownUnderbust.historical.url" target="_blank" rel="noopener noreferrer">{{ referenceLabel(shownUnderbust.historical) }} {{ shownUnderbust.historical.updated }} ↗</a>
           </div>
         </div>
         <details v-if="historicalMeasurements.length" class="pp-more">
-          <summary>三圍／罩杯歷史報導（{{ historicalMeasurements.length }}）</summary>
+          <summary>三圍／罩杯{{ historicalMeasurements.some(row=>row.disclosure==='search-snippet') ? '參考來源' : '歷史報導' }}（{{ historicalMeasurements.length }}）</summary>
           <div v-for="report in historicalMeasurements" :key="observationKey(report)" class="pp-detail">
-            <span>{{ report.updated }} · {{ reportMeasurements(report) }}</span>
+            <span>{{ report.disclosure==='search-snippet' ? '搜尋摘要參考 · ' : '' }}{{ report.updated }} · {{ reportMeasurements(report) }}</span>
             <a :href="report.url" target="_blank" rel="noopener noreferrer">原始報導 ↗</a>
           </div>
         </details>
@@ -480,27 +480,30 @@ const heading = computed(() => profile.value ? profile.value.overrides.name || c
 const displayed = computed(() => ({ ...Object.fromEntries(sourceRows.map(({ key }) => [key, show(key) === '—' ? '' : show(key)])),
   name: heading.value === '—' ? '' : heading.value,
 }))
-const observationKey=(item:Observation)=>item.url+'|'+(item.updated || '')
+const observationKey=(item:Observation)=>item.url+'|'+(item.updated || '')+(item.disclosure==='search-snippet' ? '|snippet' : '')
+const isMeasurementReference = (item: Observation) => item.disclosure==='historical-report' || item.disclosure==='search-snippet'
+const referenceLabel = (item: Pick<Observation,'disclosure'>) => item.disclosure==='search-snippet' ? '搜尋摘要參考' : '歷史報導'
 const measurementVersions = computed(() => {
   if (minor.value || !profile.value) return []
   const rows = profile.value.person.measurements?.reference_observations
   const entries:Observation[]=[...(Array.isArray(rows) ? rows : []),...profile.value.observations,...combinedObservations.value]
-  return [...new Map(entries.filter(item=>sourceUrl(item.url) && item.disclosure!=='historical-report' &&
+  return [...new Map(entries.filter(item=>sourceUrl(item.url) && !isMeasurementReference(item) &&
     ['bust','waist','hip','under','cup','braLabel'].some(field=>item.fields?.[field])).map(item=>[observationKey(item),item])).values()]
     .sort((a,b)=>Number(b.official)-Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
 })
 const historicalMeasurements = computed(() => {
   if (minor.value) return []
   const entries = [...(profile.value?.observations || targetProfile.value?.observations || []),...combinedObservations.value]
-  return [...new Map(entries.filter(item=>item.disclosure==='historical-report' && item.updated && sourceUrl(item.url))
-    .map(item=>[observationKey(item),item])).values()].sort((a,b)=>b.updated!.localeCompare(a.updated!))
+  return [...new Map(entries.filter(item=>isMeasurementReference(item) && item.updated && sourceUrl(item.url))
+    .map(item=>[observationKey(item),item])).values()]
+    .sort((a,b)=>Number(a.disclosure==='search-snippet')-Number(b.disclosure==='search-snippet') || b.updated!.localeCompare(a.updated!))
 })
 const historicalCup = computed(() => {
   for (const report of historicalMeasurements.value) {
     const sizes = (report.facts || []).filter(fact=>fact.key==='braLabel')
       .map(fact=>fieldValue('cup',fact.value)).filter(Boolean)
     const value = sizes[sizes.length - 1] || fieldValue('cup',report.fields.braLabel || report.fields.cup)
-    if (value) return {value,url:report.url,updated:report.updated}
+    if (value) return {value,url:report.url,updated:report.updated,disclosure:report.disclosure}
   }
 })
 const shownUnderbust = computed(() => {
@@ -799,6 +802,7 @@ const measurementState = computed(() => {
   const state = busyStates.find(state=>measurementStates.value.includes(state))
   if (state) return taskLabels[state]
   if (measurementLocked.value) return taskLabels.locked
+  if (historicalMeasurements.value.some(item=>item.disclosure==='search-snippet')) return '找到搜尋摘要參考'
   if (historicalMeasurements.value.length) return '找到歷史報導'
   if (measurementStates.value.some(state=>state==='found'||state==='cached')) return '已取得部分資料'
   const issue = (['quota','api-error','missing','stopped'] as const).find(state=>measurementStates.value.includes(state))

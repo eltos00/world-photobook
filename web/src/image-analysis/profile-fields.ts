@@ -46,7 +46,7 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
     Number(b.official) - Number(a.official) || grade(b,key) - grade(a,key) ||
     String(b.updated || b.checkedAt).localeCompare(String(a.updated || a.checkedAt))
   for (const key of profileKeys) {
-    const history = entries.filter(entry => (key==='birth' || key==='height' || entry.disclosure!=='historical-report') &&
+    const history = entries.filter(entry => (key==='birth' || key==='height' || (entry.disclosure!=='historical-report' && entry.disclosure!=='search-snippet')) &&
       fieldValue(key, entry.fields[key])).sort(rank(key))
     const explicit = fieldValue(key, profile.overrides[key])
     const source = matchOriginal ? history[0] : undefined
@@ -63,7 +63,7 @@ export function profileFacts(profile: Profile, matchOriginal: boolean) {
     output.age = { field: { value: manualAge + ' 歲', src: 'user', note: '使用者修正' }, history: output.age?.history || [] }
   }
   if (matchOriginal && !output.cup) {
-    const listed = entries.filter(entry => entry.disclosure!=='historical-report' &&
+    const listed = entries.filter(entry => entry.disclosure!=='historical-report' && entry.disclosure!=='search-snippet' &&
       /^(?:\d{2,3}[A-Z]{1,3}|[A-Z]{1,3}\d{2,3}|AA|[A-Z])$/.test(String(entry.fields.braLabel ?? '')))
       .sort(rank('braLabel'))
     const best = listed[0]

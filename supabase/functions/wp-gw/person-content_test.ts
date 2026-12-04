@@ -1,6 +1,6 @@
 import { deepStrictEqual, equal, throws } from 'node:assert/strict'
 import { extractArticle, articleAllowed, articleFacts, identityText } from './profile-article.ts'
-import { articleObservation, mergeObservations } from './person-profile.ts'
+import { articleObservation, measurementSnippetObservations, mergeObservations } from './person-profile.ts'
 import { providerWebEvidence } from './web-search-evidence.ts'
 import { parseMeasurements } from './measurement-parser.ts'
 import { researchPerson, taskQuery } from './person-research.ts'
@@ -61,6 +61,14 @@ Deno.test('尺寸制度與發布版本分開保存',()=>{
   equal(facts('內衣尺碼：34C').braLabel,'34C')
   equal(facts('E罩杯').braLabel,'E')
   equal(facts('E CUP').braLabel,'E')
+  const hit = {url:'https://style.udn.com/style/story/8000/12345',title:'林予安專訪',
+    desc:'關於林予安。生日：1993.05.12，三圍：32B‧25‧34。',age:'Sep 5, 2024'}
+  const snippets = measurementSnippetObservations([hit],['林予安'],'1993-05-12','2026-12-04T00:00:00Z')
+  equal(snippets[0].disclosure,'search-snippet')
+  equal(snippets[0].updated,'2024-09-05')
+  deepStrictEqual(snippets[0].fields,{braLabel:'32B',waist:63.5,hip:86.36})
+  equal(measurementSnippetObservations([{...hit,desc:'林予安高中時，三圍：32B‧25‧34。'}],['林予安'],'1993-05-12','2026-12-04T00:00:00Z').length,0)
+  equal(measurementSnippetObservations([{...hit,url:'https://unknown.example/story',desc:hit.desc}],['林予安'],'1993-05-12','2026-12-04T00:00:00Z').length,0)
   deepStrictEqual(parseMeasurements('胸部從32E躍升至34G').facts.filter(fact=>fact.key==='braLabel').map(fact=>fact.value),['32E','34G'])
   const date='2026-12-04T00:00:00Z'
   const one=articleObservation(extractArticle(source,article('2020-01-01','<h1>林予安</h1><p>三圍：32B、24、34</p>'),['林予安'],true),'nownews.com/news/9020',date,'1993-05-12',true,new Map(),true)
@@ -132,6 +140,14 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
       equal(cited.result?.articleReads?.[0]?.status,'ok')
       equal(cited.result?.observations?.[0]?.fields.height,168)
       equal(cited.result?.observations?.[0]?.fields.braLabel,undefined)
+      const snippet = await researchPerson({...request,source:'https://example.org/photo'},async ()=>({
+        ok:true,api_calls:1,results:[{url:'https://style.udn.com/style/story/8000/12345',title:'林予安專訪',
+          desc:'關於林予安。生日：1993.05.12，三圍：32B‧25‧34。',age:'2024-09-05'}],
+      }))
+      equal(snippet.state,'found')
+      equal(snippet.result?.articleReads?.length,0)
+      equal(snippet.result?.observations?.[0]?.disclosure,'search-snippet')
+      equal(snippet.result?.observations?.[0]?.fields.braLabel,'32B')
     } finally { globalThis.fetch=oldFetch }
   } finally {
     setTestDb(null)

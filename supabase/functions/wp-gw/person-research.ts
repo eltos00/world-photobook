@@ -1,5 +1,5 @@
 import { db } from './db.ts'
-import { extractObservations, mergeObservations, articleObservation, canonical, encyclopediaObservation, wikidataObservation, type Observation, type Search } from './person-profile.ts'
+import { extractObservations, measurementSnippetObservations, mergeObservations, articleObservation, canonical, encyclopediaObservation, wikidataObservation, type Observation, type Search } from './person-profile.ts'
 import { articleAllowed, eventProfileUrl, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 import { exactPerson } from './person-data-extractor.ts'
 import type { EvidenceHit } from './web-search-evidence.ts'
@@ -97,11 +97,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const matchesBirth = (item: Observation) => !knownBirth || !item.fields.birth || item.fields.birth === knownBirth
   const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])].filter(matchesBirth))
   const has = (items: Observation[]) => items.some(item => (!measurements || confirmed ||
-    item.disclosure==='official' || item.disclosure==='event-organizer' || item.disclosure==='historical-report') &&
+    item.disclosure==='official' || item.disclosure==='event-organizer' || item.disclosure==='historical-report' || item.disclosure==='search-snippet') &&
     valuesFor(field).some(value => item.fields[value]))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
   const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
-  const cupRepair = measurements && (former.cupVersion || 0) < 4
+  const cupRepair = measurements && (former.cupVersion || 0) < 5
   if (!body.refresh && !referenceRepair && !cupRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
   if (!body.refresh && former.quota) return {state:'quota',apiCalls:0,result:former}
@@ -196,10 +196,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
       const exclude = prefer==='brave' ? ['serper','serpapi','gemini'] : ['brave','serpapi','gemini']
       const langCode=({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang
       const already=(query:string)=>allRows.some(row=>row.checks?.some(check=>check.provider===prefer &&
+        (!cupRepair || check.snippetVersion===1) &&
         String(check.query).normalize('NFKC').toLowerCase().replace(/\s+/g,' ')===query.toLowerCase() &&
         Number(check.apiCalls)>0 && Date.parse(String(check.at))>now.getTime()-30*86400000))
       const q = measurements && already(baseQuery) ? baseQuery+' '+({zh:'罩杯',ja:'カップ',ko:'컵',vi:'cỡ áo ngực',th:'คัพ'}[lang] || 'bra size') : baseQuery
-      const signature=[prefer,langCode,q.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')].join('|')
+      const signature=[prefer,langCode,q.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),...(measurements ? ['snippet-v1'] : [])].join('|')
       const receipt=already(q) ? null : await client.rpc('wp_claim_person_query',{k:key,fingerprint:signature})
       if (receipt?.error) throw new Error('query_receipt')
       if (!receipt?.data) reason='已使用相同搜尋紀錄'
@@ -227,14 +228,15 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
           leads.set(key,{url:hit.url,title:hit.title,aiCitation:hit.aiCitation || leads.get(key)?.aiCitation})
         }
         observations.push(...extractObservations(hits,names,effectiveOfficialUrl,at,matched,diagnoses))
+        if (measurements && matched) observations.push(...measurementSnippetObservations(hits,names,knownBirth,at))
         const relatedUrls=related.map((hit:EvidenceHit)=>hit.url)
-        if ((matched || measurements) && !has(observations.filter(matchesBirth)))
+        if ((matched || measurements) && !has(observations.filter(item=>item.disclosure!=='search-snippet' && matchesBirth(item))))
           await readSources(measurements ? [...relatedUrls.filter(eventProfileUrl),...relatedUrls] : relatedUrls)
         const sources=related.slice(0,10).map(hit=>({url:eventProfileUrl(hit.url) || hit.url,title:hit.title,aiCitation:hit.aiCitation,
           status:articleStatuses.get(canonical(eventProfileUrl(hit.url) || hit.url)) || (articleAllowed(hit.url) ? 'not_needed_or_limit' : 'host_not_enabled')}))
         checks.push({query:q,provider:response.provider || response.switched?.at(-1)?.provider || prefer,
           status:response.ok ? 'ok' : response.switched?.at(-1)?.reason || 'unavailable',
-          hits:hits.length,apiCalls,at,shape:response.shape,sources})
+          hits:hits.length,apiCalls,at,shape:response.shape,sources,...(measurements ? {snippetVersion:1} : {})})
         if (!response.ok) {
           const code=response.switched?.at(-1)?.reason || 'unavailable'
           if (['daily_cap','monthly_cap','total_cap'].includes(code)) {
@@ -247,7 +249,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   } catch { failure = true; reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
   const state = has(observations) ? 'found' : failure || quota || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
-  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:measurements && (apiCalls || has(observations)) ? 4 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
+  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:measurements && (apiCalls || has(observations)) ? 5 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason ||
       (state === 'stopped' ? '本次未送出搜尋' : measurements && diagnoses.has('adult_at_source_unverified') ?
         '讀到尺碼線索，仍無法核對報導中的成年時期或資料歸屬' : '未取得可靠來源'),
