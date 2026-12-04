@@ -158,7 +158,6 @@ import { useRoute } from 'vue-router'
 import AlbumCard from '../components/AlbumCard.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { aims, depths, engines, parseIntent } from '../exploration/intent'
 import { analyzeExploration, blockExploreHost, changePersonalization, exploration, explorationPersonContext, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
   removeExploration, removeExploreHost, resetExplorePreferences, saveExploreForm, selectExploration, sessionExcluded, sessionFavorites,
@@ -244,7 +243,6 @@ function deleteEntry(entry:NonNullable<typeof run.value>) {
 }
 function canView(item:Result) { return item.access!=='source' && item.thumb_url && !broken.value.has(item.key) }
 function openPhoto(photo:Result) {
-  requestPhotoFullscreen()
   const items=groupedPhotos.value
   const context=run.value ? explorationPersonContext(run.value) : undefined
   viewer.value={items:context ? items.map(item=>({...item,personSearch:photoSearchContext(item,context)})) : items,index:items.findIndex(item=>item.key===photo.key)}

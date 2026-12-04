@@ -26,7 +26,6 @@
 </template>
 
 <script setup lang="ts">
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 import { computed, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { clearSr, deleteSr, listSr, usageMB, type SrItem } from '../srstore'
@@ -39,8 +38,8 @@ const loading = ref(true)
 const usage = ref({ used: 0, quota: 0 })
 const viewerOpen = ref(false)
 const start = ref(0)
-// 檢視器用原始照片資料打開，會自動找到並顯示保存的超高清版本
-const photos = computed(() => items.value.map((it) => ({ image_url: it.image_url || it.thumb_url, thumb_url: it.thumb_url, page_url: it.page_url, title: it.title, width: null, height: null, display: false })))
+// 從 AI 超高清相簿開啟時，顯示使用者明確選擇的本機版本。
+const photos = computed(() => items.value.map((it,index) => ({ aiUrl:urls.value[index], image_url: it.image_url || it.thumb_url, thumb_url: it.thumb_url, page_url: it.page_url, title: it.title, width: null, height: null, display: false })))
 
 function revoke() { for (const u of urls.value) URL.revokeObjectURL(u); urls.value = [] }
 async function load() {
@@ -51,7 +50,7 @@ async function load() {
   usage.value = await usageMB()
   loading.value = false
 }
-function open(i: number) { requestPhotoFullscreen(); start.value = i; viewerOpen.value = true }
+function open(i: number) { start.value = i; viewerOpen.value = true }
 async function remove(it: SrItem) { if (!confirm('刪除這張超高清照片？')) return; await deleteSr(it.key); await load() }
 async function clearAll() { if (!confirm(`刪除全部 ${items.value.length} 張超高清照片？`)) return; await clearSr(); await load(); app.toast('已全部刪除') }
 onMounted(load)

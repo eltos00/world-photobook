@@ -167,7 +167,6 @@ import PhotobookCard from '../components/PhotobookCard.vue'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
-import { requestPhotoFullscreen } from '../photo-browsing/fullscreen'
 defineOptions({ name: 'Person' })
 const props = defineProps<{ id: string }>()
 const app = useApp()
@@ -182,7 +181,6 @@ const tab = ref('official')
 const photos = ref<any[]>([]); const photoTotal = ref(0)
 const viewing = ref<{ index: number; photos: any[] } | null>(null)
 function openPhoto(index: number) {
-  requestPhotoFullscreen()
   // 這個清單只含已確認且有展示授權的照片。
   viewing.value = { index, photos: photos.value.map(photo => ({ ...photo, display: true,
     author: photo.author || photo.photographer, license: photo.license || photo.license_name })) }

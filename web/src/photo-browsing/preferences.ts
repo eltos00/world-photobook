@@ -5,14 +5,11 @@ export type PhotoFit = keyof typeof photoFits
 
 export const photoToggles = {
   gallery: '照片集滑動時自動隱藏介面',
-  fullscreen: '開啟照片時自動全螢幕',
-  hideOnChange: '切換照片時隱藏所有介面',
   tap: '單擊照片切換介面',
   doubleTap: '雙擊照片放大',
-  autoPersona: '自動展開人物資訊',
 } as const
 
-const defaults = { gallery: true, fullscreen: true, hideOnChange: true, tap: true, doubleTap: true, autoPersona: false, fit: 'contain' as PhotoFit }
+const defaults = { gallery: true, tap: true, doubleTap: true, fit: 'contain' as PhotoFit }
 const key = 'wp-photo-browsing'
 function read() {
   const settings = { ...defaults }
