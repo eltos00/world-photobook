@@ -1,0 +1,1 @@
+import{d as o}from"./ImmersiveViewer-CNpj8wpY.js";import{R as s}from"./index-DOwCvdQo.js";function c(){const t=s(new Map);function r(e,i){const a=i.currentTarget,n=Math.max(a.naturalWidth,a.naturalHeight);!n||!e||(t.size>=400&&!t.has(e)&&t.delete(t.keys().next().value),t.set(e,o(a.naturalWidth,a.naturalHeight)||n+"px"))}return{record:r,label:e=>t.get(e)||""}}export{c as t};
