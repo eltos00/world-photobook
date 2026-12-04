@@ -117,6 +117,7 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
     equal(saved?.result.observations[0].fields.waist,60.96)
     equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 三圍')
     equal(taskQuery('cup',['林予安'],0,'zh-TW'),taskQuery('bust',['林予安'],0,'zh-TW'))
+    equal(taskQuery('braLabel',['林予安'],0,'zh-TW'),'"林予安" 內衣尺碼')
     history=[]
     saved=undefined
     const unverified = await researchPerson(request,unexpectedSearch)
@@ -148,6 +149,13 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
       equal(snippet.result?.articleReads?.length,0)
       equal(snippet.result?.observations?.[0]?.disclosure,'search-snippet')
       equal(snippet.result?.observations?.[0]?.fields.braLabel,'32B')
+      const cupOnly = await researchPerson({...request,field:'braLabel',source:'https://example.org/photo'},async search=>{
+        equal(search.q,'"林予安" 內衣尺碼')
+        return {ok:true,api_calls:1,results:[{url:'https://style.udn.com/style/story/8000/12345',title:'林予安專訪',
+          desc:'林予安出席活動談 B 罩杯。',age:'2024-09-05'}]}
+      })
+      equal(cupOnly.state,'missing')
+      equal(cupOnly.result?.braSizeChecked,true)
     } finally { globalThis.fetch=oldFetch }
   } finally {
     setTestDb(null)

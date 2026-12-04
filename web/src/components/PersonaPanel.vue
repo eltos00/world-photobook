@@ -34,13 +34,21 @@
           <div v-for="item in group" v-show="item.key !== 'cup' || !minor" :key="item.key">
             <span class="lab">{{ item.label }}</span>
             <template v-if="item.key === 'cup' && F('cup').src === 'none' && historicalCup">
-              <span class="value">{{ historicalCup.value }}</span>
+              <span class="value">{{ listedBraSize(historicalCup.value)?.letter || historicalCup.value }}</span>
               <a class="muted pp-unit" :href="historicalCup.url" target="_blank" rel="noopener noreferrer">{{ referenceLabel(historicalCup) }} {{ historicalCup.updated }} ↗</a>
             </template>
             <template v-else>
-              <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
+              <span class="value">{{ item.key === 'cup' ? (listedBraSize(show('cup'))?.letter || '—') : show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
               <small v-if="item.key === 'cup' && F('cup').note === '原刊尺碼'" class="muted pp-unit">{{ braStandard }}</small>
             </template>
+          </div>
+        </div>
+        <div v-if="!minor" class="pp-grid">
+          <div>
+            <span class="lab">內衣尺碼</span>
+            <span class="value">{{ fullBraSize?.value || '—' }}</span>
+            <a v-if="fullBraSize?.url" class="muted pp-unit" :href="fullBraSize.url" target="_blank" rel="noopener noreferrer">{{ fullBraSize.label }} {{ fullBraSize.updated }} ↗</a>
+            <small v-else-if="fullBraSize?.label" class="muted pp-unit">{{ fullBraSize.label }}</small>
           </div>
         </div>
         <div v-if="shownMeasurements.any || shownUnderbust" class="pp-grid">
@@ -255,7 +263,7 @@ import { namesFromLocalLanguage } from '../image-analysis/local-person-language'
 import { photoSearchContext, type PersonSearchContext } from '../image-analysis/person-search-context'
 import { rememberSourcePhoto, personName, readProfile, lookupPublicProfile, taggedKey, taggedPerson, type LookupAttempt, type Observation, type Profile } from '../image-analysis/people-store'
 import { ageFromBirth, fieldValue, profileFacts } from '../image-analysis/profile-fields'
-import { centimetres, measuredInches } from '../image-analysis/measurement-display'
+import { centimetres, listedBraSize, measuredInches } from '../image-analysis/measurement-display'
 import { compactAppearance, layerLabel, reasonLabel, standardLabel } from '../image-analysis/profile-presentation'
 import PersonTagEditor from '../image-analysis/PersonTagEditor.vue'
 import { diagnostic, requestHost } from '../image-analysis/diagnostics'
@@ -505,6 +513,21 @@ const historicalCup = computed(() => {
     const value = sizes[sizes.length - 1] || fieldValue('cup',report.fields.braLabel || report.fields.cup)
     if (value) return {value,url:report.url,updated:report.updated,disclosure:report.disclosure}
   }
+})
+const fullBraSize = computed(() => {
+  if (minor.value) return
+  const current = listedBraSize(F('cup').value)?.size
+  if (current && F('cup').src==='user') return {value:current,label:'手動修正',url:'',updated:''}
+  const sources = [...measurementVersions.value,...(candidateCup.value?.history || []),
+    ...(researchedFacts.value.cup?.history || []).filter(item=>!isMeasurementReference(item)),...historicalMeasurements.value]
+  for (const source of sources) {
+    const sizes = (source.facts || []).filter(fact=>fact.key==='braLabel')
+      .map(fact=>listedBraSize(fact.value)?.size).filter(Boolean)
+    const value = sizes[sizes.length-1] || listedBraSize(source.fields.braLabel)?.size || listedBraSize(source.fields.cup)?.size
+    if (value) return {value,label:isMeasurementReference(source) ? referenceLabel(source) : '原刊尺碼',
+      url:sourceUrl(source.url),updated:source.updated}
+  }
+  if (current) return {value:current,label:sourceLabel('cup'),url:'',updated:''}
 })
 const shownUnderbust = computed(() => {
   const current = F('under')
@@ -802,6 +825,8 @@ const measurementState = computed(() => {
   const state = busyStates.find(state=>measurementStates.value.includes(state))
   if (state) return taskLabels[state]
   if (measurementLocked.value) return taskLabels.locked
+  if (!fullBraSize.value && (F('cup').src!=='none' || historicalCup.value) &&
+      presentedResearch.states.braLabel==='missing') return '已找到罩杯，完整尺碼待查'
   if (historicalMeasurements.value.some(item=>item.disclosure==='search-snippet')) return '找到搜尋摘要參考'
   if (historicalMeasurements.value.length) return '找到歷史報導'
   if (measurementStates.value.some(state=>state==='found'||state==='cached')) return '已取得部分資料'
@@ -834,6 +859,8 @@ function runResearch(fields: ResearchField[], refresh = false, resume = false, p
           targetProfile.value?.overrides[field] || corrections.value[field] || (field==='birth' && (overrides.age || corrections.value.age))) return 'locked'
       if (field === 'name' && (profile.value?.person.aliases?.length || targetProfile.value?.person.aliases?.length || seenObservations.value.some(o=>o.fields.aliases))) return 'found'
       if (field === 'background' && [...seenObservations.value,...(profile.value?.observations || [])].some(o=>o.fields.background || o.fields.nationality)) return 'found'
+      if (field === 'braLabel' && fullBraSize.value) return 'found'
+      if (field === 'cup' && (historicalCup.value || fullBraSize.value)) return 'found'
       return F(key).src !== 'none' && F(key).src !== 'ai' ? 'found' : undefined
     },
     apply(observations, field, result) {
