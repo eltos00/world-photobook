@@ -1,4 +1,4 @@
-import { providerWebEvidence, type ProviderHits } from './web-search-evidence.ts'
+import { providerWebEvidence, type EvidenceHit, type ProviderHits } from './web-search-evidence.ts'
 import { commonsSearch } from './commons-search.ts';
 import { researchPerson } from './person-research.ts';
 import { lookupPerson } from './person-profile.ts';
@@ -109,7 +109,7 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
 // ── 各來源的實際呼叫（只取官方 API 回傳的公開資料）──
 const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", "zh-hans": "zh-cn", de: "de", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
 const glOf = (country: string) => (country && country !== "ALL" ? country.toLowerCase() : "");
-interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string; snippets?: string[]; leads?: {layer:string;text:string}[] }
+type WebHit = EvidenceHit
 interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; article_title?: string; site_name?: string; width: number | null; height: number | null }
 
 async function braveWeb(key: string, a: any): Promise<WebHit[]> {
@@ -232,7 +232,8 @@ async function search(a: any) {
           if (type === "repost") { hidden.repost = (hidden.repost || 0) + 1; continue; }
           results.push({ url, title, desc: desc.slice(0, 500), host, age: x.age || "", lang: "", thumb: x.thumb || "", type, provider: k,
             ...(a.personEvidence === true && x.snippets?.length ? { snippets: x.snippets.map(text=>text.replace(/<[^>]+>/g,"").slice(0,500)) } : {}),
-            ...(a.personEvidence===true && x.leads?.length ? {leads:x.leads} : {}) });
+            ...(a.personEvidence===true && x.leads?.length ? {leads:x.leads} : {}),
+            ...(a.personEvidence===true && x.aiCitation ? {aiCitation:true} : {}) });
         }
         return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota, ...(a.personEvidence===true ? {shape:(raw as ProviderHits).shape} : {}) };
       }

@@ -176,7 +176,15 @@ export function extractArticle(url: string, html: string, names: string[], offic
   const people = nodes.filter(node => [node['@type']].flat().some(type=>typeof type==='string' && /(?:^|\/)Person$/.test(type)))
   const person = people.find(node => exactPerson(clean(node.name),names))
   const titleMatches = relatedSubject(title,names) || exactPerson(clean(root.querySelector('h1')?.text),names)
-  if (!titleMatches && !person) throw new ReadError('identity_unconfirmed')
+  let introSubject: string | undefined
+  if (!titleMatches && !person) {
+    const intro = root.querySelectorAll(
+      '[itemprop="articleBody"] p, article p, .article-content p, .story-content p, #articleContent p, .content-article p, main p',
+    ).filter(p=>!p.closest('aside,nav,footer,.related,.recommend,[data-nosnippet]')).slice(0,5)
+      .map(p=>clean(p.text).slice(0,300))
+    introSubject = names.find(name=>intro.filter(paragraph=>relatedSubject(paragraph,[name])).length >= 2)
+    if (!introSubject) throw new ReadError('identity_unconfirmed')
+  }
   if (eventUrl) {
     const subject = (value:string) => value.normalize('NFKC').trim().toLocaleLowerCase()
     const profile = root.querySelectorAll('.box_1').filter(box=>names.some(name=>subject(name)===subject(box.querySelector('h3')?.text || '')))
@@ -190,6 +198,7 @@ export function extractArticle(url: string, html: string, names: string[], offic
   const published = [getMeta('article:published_time'),getMeta('datePublished'),clean(root.querySelector('time[itemprop=datePublished],article time')?.getAttribute('datetime')),...nodes.map(node=>clean(node.datePublished))]
     .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$)/)?.slice(1).join('-') || '')
   const profile: NonNullable<ArticleEvidence['profile']> = {}
+  if (introSubject) profile.name = introSubject
   const words = (input: unknown) => (Array.isArray(input) ? input : [input]).map(item=>clean(item?.name || item))
     .filter(item=>item.length > 1 && item.length <= 80 && /^[\p{L}\p{M} .・·’'-]+$/u.test(item)).slice(0,6)
   if (person && (people.length === 1 || official)) {

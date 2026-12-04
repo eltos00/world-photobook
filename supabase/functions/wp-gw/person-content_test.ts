@@ -12,10 +12,14 @@ Deno.test('供應商保留搜尋結構與公開來源線索',()=>{
   const google=providerWebEvidence({organic:[{title:'Jane Roe',link:url,snippet:'Height: 170 cm'}],
     answerBox:{title:'Jane Roe',link:url,answer:'170 cm'},knowledgeGraph:{title:'Jane Roe',website:url,attributes:{height:'170 cm'}},
     peopleAlsoAsk:[{question:'Jane Roe date of birth?',link:url,snippet:'2000-01-02'}],
-    aiOverview:{sources:[{title:'Jane Roe',link:lead}]}},'serper',true)
+    ai_overview:{page_token:'deferred-token',text_blocks:[{citations:[{title:'未寫姓名的原頁',link:lead}]}]}},'serper',true)
   equal(google.shape?.organicResults,1)
   deepStrictEqual(google[0].leads?.map(entry=>entry.layer),['knowledge_graph','answer_box','related_answer'])
   equal(google[1].url,lead)
+  equal(google[1].aiCitation,true)
+  equal(google[1].leads,undefined)
+  equal(google.shape?.aiCitations,1)
+  equal(google.shape?.aiSummaryDeferred,1)
   const brave=providerWebEvidence({web:{results:[{title:'Jane Roe',url,description:'Profile',extra_snippets:['Height: 170 cm']}]},
     infobox:{results:[{title:'Jane Roe',url,description:'Profile'}]},faq:{results:[{title:'Jane Roe',url,answer:'2000'}]}},'brave',true)
   equal(brave.shape?.extraSnippets,1)
@@ -40,6 +44,12 @@ Deno.test('同頁擷取獨立欄位及有主詞的人物表格，略過推薦區
     <section class="recommend"><p>林予安身高177cm</p></section>`),['林予安'])
   deepStrictEqual(Object.fromEntries(articleFacts(parsed).map(f=>[f.key,f.value])),{birth:'1993-05-12',height:168})
   equal(parsed.profile?.aliases,'Jane Roe')
+  const untitled = article('2025-11-11','<h1>品牌活動</h1><p>林予安出席活動。</p><p>林予安身高：168 cm。</p>')
+    .replace('<title>林予安 人物檔案</title>','<title>品牌活動</title>')
+  const fromBody = extractArticle(source,untitled,['林予安'])
+  equal(fromBody.profile?.name,'林予安')
+  equal(articleFacts(fromBody).some(fact=>fact.key==='height' && fact.value===168),true)
+  throws(()=>extractArticle(source,untitled,['陳小平']))
   throws(()=>extractArticle(source,article('2025-11-11','<div class="paywall-overlay">登入後即可閱讀</div>'),['林予安']))
 })
 
@@ -64,12 +74,16 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
   const reference = {url:'https://www.wikidata.org/entity/Q98765', official:false, checkedAt,
     fields:{birth:'1993-05-12',encyclopediaUrl:'https://zh.wikipedia.org/wiki/林予安',officialUrl:source}}
   const evidence = extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：34C、24、34</p>'),['林予安'],true)
-  let history = [{field:'birth',state:'found',attempted:1,result:{observations:[reference]}}]
+  const birthRecord = {field:'birth',state:'found',attempted:1,result:{observations:[reference]}}
+  let history = [birthRecord]
+  let savedArticles = [{evidence,status:'ok',url_key:'nownews.com/news/9020'}]
   let saved: {result:{observations:{fields:Record<string,unknown>}[]}} | undefined
   const stub = {
     from(table:string) {
-      const rows = table==='wp_person_research_tasks' ? history : [{evidence,status:'ok',url_key:'nownews.com/news/9020'}]
-      const chain = { select:()=>chain, eq:()=>chain, limit:()=>chain, update:(value:NonNullable<typeof saved>)=>{ saved=value; return chain },
+      const rows = table==='wp_person_research_tasks' ? history : table==='wp_person_research_articles' ?
+        (savedArticles.length ? savedArticles : [{url_key:'nownews.com/news/9020'}]) : []
+      const chain = { select:()=>chain, eq:()=>chain, limit:()=>chain, upsert:()=>chain,
+        update:(value:NonNullable<typeof saved>)=>{ if (table==='wp_person_research_tasks') saved=value; return chain },
         then: (resolve:(value:{data:unknown;error:null})=>unknown) => resolve({data:rows,error:null}) }
       return chain
     },
@@ -84,13 +98,32 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
     equal(result.apiCalls,0)
     equal(saved?.result.observations[0].fields.braLabel,'34C')
     equal(saved?.result.observations[0].fields.waist,undefined)
-    equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 內衣')
+    equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 三圍')
+    equal(taskQuery('cup',['林予安'],0,'zh-TW'),taskQuery('bust',['林予安'],0,'zh-TW'))
     history=[]
     saved=undefined
     const unverified = await researchPerson(request,unexpectedSearch)
     equal(unverified.state,'missing')
     equal(unverified.apiCalls,0)
     equal(saved,undefined)
+    // 即使摘要引用的標題沒有姓名，也應先讀取引用原頁。第三方文章尺寸維持待核實。
+    history=[{...birthRecord,result:{observations:[{...reference,fields:{...reference.fields,officialUrl:''}}]}}]
+    savedArticles=[]
+    const oldFetch=globalThis.fetch
+    try {
+      globalThis.fetch = (input) => Promise.resolve(new Response(String(input).endsWith('/robots.txt') ? 'User-agent: *' :
+        article('2024-01-01','<p>林予安出席發表會。</p><p>林予安身高168 cm，三圍：34C、24、34。</p>')
+          .replace('<title>林予安 人物檔案</title>','<title>品牌活動</title>'),{ headers:{'Content-Type':String(input).endsWith('/robots.txt')?'text/plain':'text/html'} }))
+      const cited = await researchPerson({...request,source:'https://example.org/photo',readArticles:true},async search=>{
+        equal(search.q,'"林予安" 三圍')
+        return {ok:true,api_calls:1,results:[{url:source,title:'品牌活動',desc:'',aiCitation:true}]}
+      })
+      equal(cited.state,'missing')
+      equal(cited.apiCalls,1)
+      equal(cited.result?.articleReads?.[0]?.status,'ok')
+      equal(cited.result?.observations?.[0]?.fields.height,168)
+      equal(cited.result?.observations?.[0]?.fields.braLabel,undefined)
+    } finally { globalThis.fetch=oldFetch }
   } finally {
     setTestDb(null)
   }

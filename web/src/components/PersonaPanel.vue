@@ -68,8 +68,12 @@
           <div v-for="(record, field) in displayedRecords" :key="field" class="pp-source muted tiny">
             <span v-for="check in record?.checks || []" :key="check.query + check.at"><a v-if="publicQueryUrl(check.query,check.provider)" :href="publicQueryUrl(check.query,check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
               <template v-else>{{ check.query }}</template> · {{ check.status }} · {{ check.apiCalls || 0 }} 次 API
+              <small v-if="field === 'measurements' && check.status === 'ok' && check.shape?.aiCitations !== undefined">
+                · {{ check.shape.aiCitations ? 'AI 摘要引用 ' + check.shape.aiCitations + ' 筆' : 'API 未回傳 AI 摘要引用' }}
+              </small>
               <template v-for="hit in check.sources || []" :key="hit.url">
-                <template v-if="sourceUrl(hit.url)"><br><a :href="sourceUrl(hit.url)" target="_blank" rel="noopener noreferrer">{{ hit.title }} ↗</a>
+                <template v-if="sourceUrl(hit.url)"><br><a :href="sourceUrl(hit.url)" target="_blank" rel="noopener noreferrer">{{ hit.title || '原始報導' }} ↗</a>
+                  <small v-if="hit.aiCitation"> · AI 摘要引用</small>
                   <small v-if="hit.status"> · {{ hit.status === 'ok' ? '已讀取原頁' : hit.status === 'not_needed_or_limit' ? '未讀取正文' : '原頁讀取結果（' + hit.status + '）' }}</small>
                 </template>
               </template>
@@ -726,7 +730,7 @@ const originCache = new Map<string, PhotoEvidence>()
 const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(presentedResearch.states[field] || '')).map(field=>researchLabels[field]))
 const completedResearch = computed(() => researchFields.filter(field=>['cached','found','locked'].includes(presentedResearch.states[field] || '')).length)
 function personGoogleUrl(field?: ResearchField) {
-  const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹',cup:'內衣' }
+  const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹' }
   const name = researchSubject.value?.name || candidateName.value
   return publicQueryUrl(field ? `${name} ${terms[field] || '三圍'}` : name,'serper')
 }

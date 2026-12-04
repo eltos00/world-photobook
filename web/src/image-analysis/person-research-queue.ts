@@ -11,7 +11,7 @@ export type ResearchTask = ResearchField | 'measurements'
 export type TaskState = 'waiting' | 'searching' | 'reading' | 'parsing' | 'found' | 'missing' | 'cached' | 'locked' | 'stopped' | 'api-error' | 'quota'
 export const taskLabels: Record<TaskState,string> = { waiting:'尚未查詢', searching:'正在查詢', reading:'正在讀取來源', parsing:'正在整理資料', found:'已取得資料', missing:'查無可靠資料', cached:'已使用快取', locked:'使用者已鎖定', stopped:'已停止', 'api-error':'API 請求失敗',quota:'額度已達上限，等待繼續' }
 type TaskResult = { state: TaskState; apiCalls: number; observations?: Observation[]; result?: {
-  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string; sources?: {url:string;title:string;status?:string}[]; shape?:Record<string,number> }[];
+  observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string; sources?: {url:string;title:string;status?:string;aiCitation?:boolean}[]; shape?:Record<string,number> }[];
   referenceVersion?: number; cupVersion?: number; reason?: string; reasons?: Record<string,number>; failure?:boolean; quota?:string; articleReads?:{url:string;status:string;fields:string[]}[]
 }; reason?:string }
 export type ResearchRow = { field:ResearchTask; state:TaskState; attempted:number; result:TaskResult['result'] }
@@ -124,7 +124,7 @@ export class PersonResearchQueue {
         const current = options.current(field)
         if (current) this.states[field] = current === 'found' && researchSettings.preferHistory ? 'cached' : current
         else if (!options.refresh && measurementHistory && ['found','missing'].includes(measurementHistory.state) &&
-          (field !== 'cup' || (measurementHistory.result?.cupVersion || 0) >= 2)) this.states[field] = 'missing'
+          (field !== 'cup' || (measurementHistory.result?.cupVersion || 0) >= 3)) this.states[field] = 'missing'
         else if (!options.refresh && measurementHistory) {
           if (blockedByQuota(measurementHistory)) this.states[field]='quota'
           else if (measurementHistory.result?.failure) this.states[field]='api-error'
