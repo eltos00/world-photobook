@@ -1,5 +1,5 @@
 import { db } from './db.ts'
-import { extractObservations, measurementSnippetObservations, mergeObservations, articleObservation, canonical, encyclopediaObservation, wikidataObservation, type Observation, type Search } from './person-profile.ts'
+import { extractObservations, measurementSnippetObservations, measurementSnippetPublisher, mergeObservations, articleObservation, canonical, encyclopediaObservation, wikidataObservation, type Observation, type Search } from './person-profile.ts'
 import { articleAllowed, eventProfileUrl, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 import { exactPerson } from './person-data-extractor.ts'
 import type { EvidenceHit } from './web-search-evidence.ts'
@@ -128,7 +128,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   let failure = false
   let quota = ''
   const outcomes:NonNullable<ResearchResult['articleReads']>=[]
-  const leads=new Map([...allRows.flatMap(row=>(row.leads || []).filter(item=>item.aiCitation)),...(former.leads || [])]
+  const leads=new Map([...allRows.flatMap(row=>(row.leads || []).filter(item=>item.aiCitation || measurements && measurementSnippetPublisher(item.url))),...(former.leads || [])]
     .map(item=>[canonical(item.url),item]))
   const checks = [...(former.checks || [])]
   let reason = ''
@@ -195,11 +195,16 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
       const prefer = body.provider === 'brave' || (body.provider==='dual' && pass%2===1) ? 'brave' : 'serper'
       const exclude = prefer==='brave' ? ['serper','serpapi','gemini'] : ['brave','serpapi','gemini']
       const langCode=({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang
-      const already=(query:string)=>allRows.some(row=>row.checks?.some(check=>check.provider===prefer &&
-        (!cupRepair || check.snippetVersion===1) &&
+      const already=(query:string,includeOlder=false)=>allRows.some(row=>row.checks?.some(check=>check.provider===prefer &&
+        (includeOlder || !cupRepair || check.snippetVersion===1) &&
         String(check.query).normalize('NFKC').toLowerCase().replace(/\s+/g,' ')===query.toLowerCase() &&
         Number(check.apiCalls)>0 && Date.parse(String(check.at))>now.getTime()-30*86400000))
-      const q = measurements && already(baseQuery) ? baseQuery+' '+({zh:'罩杯',ja:'カップ',ko:'컵',vi:'cỡ áo ngực',th:'คัพ'}[lang] || 'bra size') : baseQuery
+      const publisher = measurements && already(baseQuery,true) ?
+        [source,...savedLeads.filter(item=>relatedSubject(item.title,names)).map(item=>item.url)]
+          .sort((a,b)=>Number(articleAllowed(a))-Number(articleAllowed(b)))
+          .map(measurementSnippetPublisher).find(site=>site && !already(baseQuery+' site:'+site,true)) : ''
+      const q = publisher ? baseQuery+' site:'+publisher : measurements && already(baseQuery) ?
+        baseQuery+' '+({zh:'罩杯',ja:'カップ',ko:'컵',vi:'cỡ áo ngực',th:'คัพ'}[lang] || 'bra size') : baseQuery
       const signature=[prefer,langCode,q.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),...(measurements ? ['snippet-v1'] : [])].join('|')
       const receipt=already(q) ? null : await client.rpc('wp_claim_person_query',{k:key,fingerprint:signature})
       if (receipt?.error) throw new Error('query_receipt')
