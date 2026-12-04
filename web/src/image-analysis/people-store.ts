@@ -6,7 +6,7 @@ import { sourceUrl } from './sizes'
 export type Person = { id: number; name_zh: string; name_original: string; name_en: string; aliases: string[]; birth_date: string;
   measurements: Record<string, any>; intro_url?: string; profile_fetched_at?: string; merged_into?: number; age_status?: string }
 export type ObservedFact = { key: string; value: string | number; raw?: string; unit?: string; standard?: string; band?: number; letter?: string; inferredUnit?: boolean; layer: string }
-export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; note?: string; fields: Record<string, string | number>; facts?: ObservedFact[] }
+export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; disclosure?:'official'|'event-organizer'|'reference'; note?: string; fields: Record<string, string | number>; facts?: ObservedFact[] }
 export type LookupAttempt = { at: string; apiCalls: number; successful: number; hits: number; sources: number; fields: string[];
   mode?: 'reparse' | 'search'; rawHits?: number; extraSnippets?: number; filled?: string[]; reasons?: Record<string, number>;
   articles?: { attempted: number; success: number; failed: number; reused: number; outcomes: { url: string; status: string; layers: string[] }[] };

@@ -36,7 +36,7 @@
             <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
           </div>
         </div>
-        <div v-if="!minor" class="pp-grid">
+        <div v-if="!minor && (shownMeasurements.any || F('cup').src !== 'none')" class="pp-grid">
           <div>
             <span class="lab">胸－腰－臀（英吋）</span>
             <span class="value">{{ shownMeasurements.inches }}</span>
@@ -48,10 +48,6 @@
             <small v-if="F('cup').src !== 'none'" class="muted pp-unit">{{ braStandard }}</small>
           </div>
         </div>
-        <div v-if="researchedAliases || researchedBackground" class="pp-grid">
-          <div v-if="researchedAliases"><span class="lab">公開別名</span><span>{{ researchedAliases }}</span></div>
-          <div v-if="researchedBackground"><span class="lab">公開人物背景</span><a :href="researchedBackground.url" target="_blank" rel="noopener noreferrer">{{ researchedBackground.fields.background || researchedBackground.fields.nationality }} ↗</a></div>
-        </div>
         <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
         <p v-if="publicState" class="muted tiny" role="status">人物文字關聯 · {{ publicState }}</p>
         <p v-if="presentedResearch.status.value" class="muted tiny" role="status">公開資料查詢 · {{ presentedResearch.status.value }}</p>
@@ -60,10 +56,16 @@
           <span class="muted tiny">{{ activeResearchFields.join('、') || '正在準備' }} · {{ completedResearch }} 欄完成 · {{ presentedResearch.calls.value }} 次 API</span>
           <button class="chip" @click="presentedResearch.pause()">停止搜尋</button>
         </div>
+        <button v-if="presentedResearch.quota.value && !presentedResearch.running.value" class="chip" @click="runResearch(primaryFields,false,true)">繼續待查欄位</button>
+        <details v-if="researchedAliases || researchedBackground" class="pp-more"><summary>公開別名與背景</summary>
+          <div v-if="researchedAliases"><span class="lab">公開別名</span><span>{{ researchedAliases }}</span></div>
+          <div v-if="researchedBackground"><span class="lab">公開人物背景</span><a :href="researchedBackground.url" target="_blank" rel="noopener noreferrer">{{ researchedBackground.fields.background || researchedBackground.fields.nationality }} ↗</a></div>
+        </details>
         <details v-if="researchSubject" class="pp-more">
-          <summary>逐欄位調查 · {{ completedResearch }} 欄完成 · {{ presentedResearch.calls.value }} 次 API</summary>
+          <summary>逐欄位調查 · {{ completedResearch }} 欄已取得或鎖定 · {{ presentedResearch.calls.value }} 次 API</summary>
+          <p v-if="!profile && !minor" class="muted tiny">確認人物關聯後才能核對成年時公開的尺寸資料。</p>
           <div v-for="field in researchFields" :key="field" class="pp-detail">
-            <span>{{ researchLabels[field] }} · {{ taskLabels[presentedResearch.states[field] || 'waiting'] }}<small v-if="['missing','api-error'].includes(presentedResearch.states[field] || '') && displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
+            <span>{{ researchLabels[field] }} · {{ taskLabels[presentedResearch.states[field] || 'waiting'] }}<small v-if="['missing','api-error','quota'].includes(presentedResearch.states[field] || '') && displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
             <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
             <button class="chip" :disabled="presentedResearch.running.value || presentedResearch.states[field] === 'locked' || (measurementFields.includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
           </div>
@@ -72,9 +74,13 @@
               <template v-else>{{ check.query }}</template> · {{ check.status }} · {{ check.apiCalls || 0 }} 次 API
               <template v-for="hit in check.sources || []" :key="hit.url">
                 <template v-if="sourceUrl(hit.url)"><br><a :href="sourceUrl(hit.url)" target="_blank" rel="noopener noreferrer">{{ hit.title }} ↗</a>
-                  <small v-if="hit.status"> · {{ hit.status === 'ok' ? '已讀取原頁' : '原頁讀取失敗（' + hit.status + '）' }}</small>
+                  <small v-if="hit.status"> · {{ hit.status === 'ok' ? '已讀取原頁' : hit.status === 'not_needed_or_limit' ? '未讀取正文' : '原頁讀取結果（' + hit.status + '）' }}</small>
                 </template>
               </template>
+            </span>
+            <span v-for="read in record?.articleReads || []" :key="read.url">
+              <a v-if="sourceUrl(read.url)" :href="sourceUrl(read.url)" target="_blank" rel="noopener noreferrer">正文來源 ↗</a>
+              · {{ read.status === 'ok' ? '已讀取' : read.status }}<template v-if="read.fields.length"> · {{ read.fields.join('、') }}</template>
             </span>
           </div>
         </details>
@@ -159,9 +165,10 @@
           <div v-if="imageInput" class="pp-detail"><span class="lab">模型圖片輸入</span><span>{{ imageInput.kind }}</span></div>
           <p v-if="mergedPhoto.article_title || mergedPhoto.title" class="muted tiny">{{ mergedPhoto.article_title || mergedPhoto.title }}</p>
           <p v-if="mergedPhoto.brand || mergedPhoto.site_name" class="muted tiny">{{ [mergedPhoto.brand, mergedPhoto.site_name].filter(Boolean).join(' · ') }}</p>
-          <div v-for="entry in reportedSizes" :key="entry.url" class="pp-source">
-            <a :href="entry.url" target="_blank" rel="noopener noreferrer" class="gold">原文尺碼 {{ entry.fields.braLabel }} ↗</a>
-            <small v-if="entry.note">{{ entry.note }}</small>
+          <div v-for="entry in measurementVersions" :key="observationKey(entry)" class="pp-source">
+            <a :href="entry.url" target="_blank" rel="noopener noreferrer" class="gold">{{ entry.updated || '日期未載' }}・{{ entry.official ? '官方' : entry.disclosure === 'event-organizer' ? '主辦方資料' : '網路參考' }} ↗</a>
+            <small>{{ [entry.fields.bust,entry.fields.waist,entry.fields.hip].map(value=>value ?? '—').join('－') }} cm
+              <template v-if="entry.fields.braLabel"> · 原刊 {{ entry.fields.braLabel }}</template></small>
           </div>
           <p v-if="publicLinks.aliases.length" class="muted tiny">別名 {{ publicLinks.aliases.join('、') }}</p>
           <div v-if="!minor && references.length" class="pp-source">
@@ -437,8 +444,20 @@ const heading = computed(() => profile.value ? profile.value.overrides.name || c
 const displayed = computed(() => ({ ...Object.fromEntries(sourceRows.map(({ key }) => [key, show(key) === '—' ? '' : show(key)])),
   name: heading.value === '—' ? '' : heading.value,
 }))
+const observationKey=(item:Observation)=>item.url+'|'+(item.updated || '')
+const measurementVersions = computed(() => {
+  if (minor.value || !profile.value) return []
+  const rows = profile.value.person.measurements?.reference_observations
+  const entries:Observation[]=[...(Array.isArray(rows) ? rows : []),...profile.value.observations,...combinedObservations.value]
+  return [...new Map(entries.filter(item=>sourceUrl(item.url) &&
+    ['bust','waist','hip','under','cup','braLabel'].some(field=>item.fields?.[field])).map(item=>[observationKey(item),item])).values()]
+    .sort((a,b)=>Number(b.official)-Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
+})
 const shownMeasurements = computed(() => {
-  const values = ['bust','waist','hip'].map(key=>centimetres(show(key)))
+  const fields = ['bust','waist','hip']
+  const manual = fields.some(key=>F(key).src==='user')
+  const record=measurementVersions.value.find(item=>fields.some(key=>item.fields[key]))
+  const values=fields.map(key=>centimetres(manual ? (F(key).src==='user' ? show(key) : '') : (record?.fields[key] ? record.fields[key]+' cm' : '')))
   return { inches:values.map(value=>value===null?'—':measuredInches(value)).join('－'),
     cm:values.map(value=>value??'—').join('－'), any:values.some(value=>value!==null) }
 })
@@ -452,12 +471,6 @@ const braStandard = computed(() => {
 })
 const lookupAttempts = computed(() => profile.value?.lookupHistory || [])
 const populated = computed(() => ['age','height','under','bust','waist','hip','cup'].filter(key=>F(key).src!=='none').length)
-const reportedSizes = computed(() => {
-  if (minor.value || !profile.value) return []
-  const rows = profile.value.person.measurements?.reference_observations
-  return [...new Map([...combinedObservations.value,...(Array.isArray(rows) ? rows : []),...profile.value.observations]
-    .filter(row => row?.fields?.braLabel && sourceUrl(row.url)).map(row=>[row.url,row])).values()]
-})
 const relatedOpen = ref(false)
 const relatedPhotos = ref<any[]>([])
 const relatedStatus = ref('')
@@ -716,20 +729,21 @@ onBeforeUnmount(() => { window.removeEventListener('resize', syncViewport); job?
 
 const originCache = new Map<string, PhotoEvidence>()
 const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(presentedResearch.value.states[field] || '')).map(field=>researchLabels[field]))
-const completedResearch = computed(() => researchFields.filter(field=>['cached','found','missing','locked','api-error'].includes(presentedResearch.value.states[field] || '')).length)
+const completedResearch = computed(() => researchFields.filter(field=>['cached','found','locked'].includes(presentedResearch.value.states[field] || '')).length)
 function personGoogleUrl(field?: ResearchField) {
   const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹' }
   const name = researchSubject.value?.name || candidateName.value
   return publicQueryUrl(field ? `${name} ${terms[field] || '三圍'}` : name,'serper')
 }
-function runResearch(fields: ResearchField[], refresh = false) {
+const primaryFields=researchFields.filter(field=>field!=='name' && field!=='background')
+function runResearch(fields: ResearchField[], refresh = false, resume = false) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return
-  if (!refresh && liveResearch.value) { useSessionResearch.value = true; return }
+  if (!refresh && !resume && liveResearch.value) { useSessionResearch.value = true; return }
   useSessionResearch.value = false
   const required = fields.filter(field => !measurementFields.includes(field) || !!profile.value)
   void research.run(subject, required, {
-    refresh,
+    refresh,resume,
     current(field) {
       const overrides = profile.value?.overrides || {}
       const key = field
@@ -742,10 +756,10 @@ function runResearch(fields: ResearchField[], refresh = false) {
     apply(observations, field, result) {
       if (result.result || result.reason) researchRecords.value = { ...researchRecords.value, [field]: result.result || { reason:result.reason } }
       if (!observations.length) return
-      const byUrl = new Map(seenObservations.value.map(item=>[item.url,item]))
+      const byUrl = new Map(seenObservations.value.map(item=>[observationKey(item),item]))
       for (const item of observations) {
-        const previous = byUrl.get(item.url)
-        byUrl.set(item.url, previous ? { ...previous, ...item, fields:{...previous.fields,...item.fields}, facts:[...(item.facts || []),...(previous.facts || [])] } : item)
+        const previous = byUrl.get(observationKey(item))
+        byUrl.set(observationKey(item), previous ? { ...previous, ...item, fields:{...previous.fields,...item.fields}, facts:[...(item.facts || []),...(previous.facts || [])] } : item)
       }
       seenObservations.value = [...byUrl.values()]
     },
@@ -841,7 +855,7 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value, correcte
       researchSubject.value = { personId, name: !personId && matchesTarget ? context.targetPersonName : name, source:page,
         language:String(evidence.value?.page_language || photo.page_language || photo.lang || fictionLanguage.value || ''),
         provider:context?.searchProvider,targetOnly:!personId && matchesTarget }
-      if (researchSettings.auto && (userOpenedResearch.value || props.initiallyOpen)) runResearch(researchFields)
+      if (researchSettings.auto && (userOpenedResearch.value || props.initiallyOpen)) runResearch(primaryFields)
       else runResearch([])
     }
     publicState.value = profile.value ? '已載入人物檔案' : '已取得來源姓名候選'

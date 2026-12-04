@@ -1,6 +1,7 @@
 import { db } from './db.ts'
 import { extractObservations, mergeObservations, articleObservation, canonical, encyclopediaObservation, wikidataObservation, type Observation, type Search } from './person-profile.ts'
 import { articleAllowed, eventProfileUrl, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
+import type { EvidenceHit } from './web-search-evidence.ts'
 import { validDate } from './measurement-parser.ts'
 
 const terms: Record<string, Record<string, string>> = {
@@ -36,7 +37,8 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
     attempt === 1 ? (lang === 'zh' ? term + ' 人物資料' : term + ' profile') :
       (lang === 'zh' ? term + ' 官方' : term + ' official'))
 }
-type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; failure?:boolean }
+type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; failure?:boolean; quota?:string; leads?:{url:string;title:string}[] }
+const articleFactsPresent=(evidence:ArticleEvidence|undefined)=>!!(evidence?.lines?.length || evidence?.eventProfile)
 const valuesFor = (field: string) => field === 'measurements' ? [...sizes] : field === 'name' ? ['aliases'] :
   field === 'background' ? ['background','nationality'] : [field]
 
@@ -89,6 +91,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
   if (!body.refresh && !referenceRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
+  if (!body.refresh && former.quota) return {state:'quota',apiCalls:0,result:former}
   if (!body.refresh && former.failure) return {state:'api-error',apiCalls:0,result:former}
   const officialUrl = String(correction.officialUrl || history.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
   const official = canonical(officialUrl)
@@ -108,6 +111,9 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   let observations: Observation[] = []
   let apiCalls = 0
   let failure = false
+  let quota = ''
+  const outcomes:{url:string;status:string;fields:string[]}[]=[]
+  const leads=new Map((former.leads || []).map(item=>[canonical(item.url),item]))
   const checks = [...(former.checks || [])]
   let reason = ''
   try {
@@ -127,10 +133,13 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     async function readSources(sourceUrls:string[]) {
       if (body.readArticles === false) return
       const urls = [...new Map(sourceUrls.map(url=>eventProfileUrl(url) || url).filter(articleAllowed).map(url=>[canonical(url),url])).entries()]
-        .filter(([key])=>!visited.has(key)).slice(0,3)
+        .filter(([key])=>!visited.has(key) || (sharedArticles.data || []).some(row=>row.url_key===key &&
+          (row.status==='ok' && row.evidence?.readerVersion!==2 && !articleFactsPresent(row.evidence) || body.refresh===true && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(row.status)))).slice(0,3)
       const reads = await Promise.all(urls.map(async ([key,url])=>{
-        const oldStatus = sharedArticles.data?.find(row=>row.url_key===key)?.status
-        const retrySource = body.refresh === true && eventProfileUrl(url) && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(oldStatus || '')
+        const oldRow = sharedArticles.data?.find(row=>row.url_key===key)
+        const oldStatus = oldRow?.status
+        const retrySource = (body.refresh === true && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(oldStatus || '')) ||
+          (oldStatus==='ok' && oldRow?.evidence?.readerVersion!==2 && !articleFactsPresent(oldRow?.evidence))
         const claim = retrySource
           ? await client.from('wp_person_research_articles').update({status:'reading'}).eq('subject',keyForArticles).eq('url_key',key).eq('status',oldStatus).select('url_key')
           : await client.from('wp_person_research_articles').upsert({subject:keyForArticles,url_key:key},{onConflict:'subject,url_key',ignoreDuplicates:true}).select('url_key')
@@ -138,55 +147,87 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
         const result = await readArticle(url,names,key === effectiveOfficial)
         await client.from('wp_person_research_articles').update({ evidence:result.ok ? result.evidence : {}, status:result.ok ? 'ok' : result.reason })
           .eq('subject',keyForArticles).eq('url_key',key)
-        return { key,result }
+        return { key,url,result }
       }))
       for (const read of reads) {
         if (!read) continue
         const {key,result} = read
         visited.add(key)
         articleStatuses.set(key,result.ok ? 'ok' : result.reason)
-        if (!result.ok) { diagnoses.set(result.reason,(diagnoses.get(result.reason)||0)+1); continue }
+        if (!result.ok) {
+          diagnoses.set(result.reason,(diagnoses.get(result.reason)||0)+1)
+          outcomes.push({url:read.url,status:result.reason,fields:[]})
+          continue
+        }
         articles.push(result.evidence)
-        observations.push(articleObservation(result.evidence,effectiveOfficial,at,knownBirth,entry?.age_status === 'confirmed_adult',diagnoses,true))
+        const entryObservation=articleObservation(result.evidence,effectiveOfficial,at,knownBirth,entry?.age_status === 'confirmed_adult',diagnoses,true)
+        outcomes.push({url:result.evidence.url,status:'ok',fields:Object.keys(entryObservation.fields)})
+        observations.push(entryObservation)
       }
     }
     const keyForArticles = key
-    await readSources([effectiveOfficialUrl, source])
-    if ((!has(observations) || body.forceSearch === true) && body.allowSearch !== false && !referenceRepair) {
+    await readSources([effectiveOfficialUrl, source,...[...leads.values()].map(item=>item.url)])
+    if (!has(observations.filter(matchesBirth)) && body.allowSearch !== false && !referenceRepair) {
       const pass = Math.min(2,Math.max(0,Number(body.attempt)||0))
-      const q = taskQuery(field,names,pass,body.language)
+      const alias = names.slice(1).find(name=>name.toLowerCase()!==names[0].toLowerCase())
+      const q = taskQuery(field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
       const lang = q.endsWith(' 三圍') ? 'zh' : language(names[0],body.language)
       const traditional = !/hans|zh[-_]cn/i.test(String(body.language))
       const prefer = body.provider === 'brave' || (body.provider==='dual' && pass%2===1) ? 'brave' : 'serper'
       const exclude = prefer==='brave' ? ['serper','serpapi','gemini'] : ['brave','serpapi','gemini']
-      const response = await search({ kind:'web',q,prefer,exclude,count:8,maxCalls:1,personEvidence:true,
-        country:lang==='zh' && traditional ? 'TW' : undefined,
-        lang: ({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang })
-      apiCalls = response.api_calls || 0
-      const hits = response.results || []
-      const sourceHits = measurements ? hits.flatMap(hit=>{
-        const url = eventProfileUrl(hit.url)
-        return url && relatedSubject(hit.title,names) ? [{ url, title:hit.title }] : []
-      }).slice(0,3) : undefined
-      observations.push(...extractObservations(hits,names,effectiveOfficialUrl,at,matched,diagnoses))
-      const relatedUrls = hits.filter(hit=>relatedSubject(hit.title,names)).map(hit=>hit.url)
-      if (matched || measurements) await readSources(measurements ? [...relatedUrls.filter(eventProfileUrl),...relatedUrls] : relatedUrls)
-      checks.push({ query:q, provider:response.provider || response.switched?.at(-1)?.provider || '', status:response.ok ? 'ok' : response.switched?.at(-1)?.reason || 'unavailable',
-        hits:hits.length, apiCalls, at, ...(sourceHits?.length ? {
-          sources:sourceHits.map(hit=>({...hit,status:articleStatuses.get(canonical(hit.url))}))
-        } : {}) })
-      if (!response.ok) {
-        failure = true
-        reason = '搜尋來源暫不可用（' + (response.switched?.at(-1)?.reason || 'unavailable') + '）'
+      const langCode=({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang
+      const signature=[prefer,langCode,q.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')].join('|')
+      const already=allRows.some(row=>row.checks?.some(check=>check.provider===prefer &&
+        String(check.query).normalize('NFKC').toLowerCase().replace(/\s+/g,' ')===q.toLowerCase() &&
+        Number(check.apiCalls)>0 && Date.parse(String(check.at))>now.getTime()-30*86400000))
+      const receipt=already ? null : await client.rpc('wp_claim_person_query',{k:key,fingerprint:signature})
+      if (receipt?.error) throw new Error('query_receipt')
+      if (!receipt?.data) reason='已使用相同搜尋紀錄'
+      else {
+        let response:Awaited<ReturnType<Search>>
+        try {
+          response = await search({ kind:'web',q,prefer,exclude,count:8,maxCalls:1,personEvidence:true,
+            country:lang==='zh' && traditional ? 'TW' : undefined,
+            lang: ({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang })
+          const accepted=Number(response.api_calls)>0
+          const receiptRows=client.from('wp_person_query_receipts')
+          const saveReceipt=accepted ? receiptRows.update({sent:true}) : receiptRows.delete()
+          const completed=await saveReceipt.eq('subject',key).eq('signature',signature).eq('lease',receipt.data)
+          if (completed.error) diagnoses.set('receipt_save_failed',1)
+        } catch (error) {
+          await client.from('wp_person_query_receipts').update({sent:true}).eq('subject',key).eq('signature',signature).eq('lease',receipt.data)
+          throw error
+        }
+        apiCalls = response.api_calls || 0
+        const hits = response.results || []
+        const related = hits.filter(hit=>relatedSubject(hit.title,names))
+        for (const hit of related.slice(0,10)) leads.set(canonical(hit.url),{url:hit.url,title:hit.title})
+        observations.push(...extractObservations(hits,names,effectiveOfficialUrl,at,matched,diagnoses))
+        const relatedUrls=related.map((hit:EvidenceHit)=>hit.url)
+        if ((matched || measurements) && !has(observations.filter(matchesBirth)))
+          await readSources(measurements ? [...relatedUrls.filter(eventProfileUrl),...relatedUrls] : relatedUrls)
+        const sources=related.slice(0,10).map(hit=>({url:eventProfileUrl(hit.url) || hit.url,title:hit.title,
+          status:articleStatuses.get(canonical(eventProfileUrl(hit.url) || hit.url)) || (articleAllowed(hit.url) ? 'not_needed_or_limit' : 'host_not_enabled')}))
+        checks.push({query:q,provider:response.provider || response.switched?.at(-1)?.provider || prefer,
+          status:response.ok ? 'ok' : response.switched?.at(-1)?.reason || 'unavailable',
+          hits:hits.length,apiCalls,at,shape:response.shape,sources})
+        if (!response.ok) {
+          const code=response.switched?.at(-1)?.reason || 'unavailable'
+          if (['daily_cap','monthly_cap','total_cap'].includes(code)) {
+            quota=code
+            reason=code==='daily_cap' ? '搜尋引擎今日額度已達上限' : '搜尋引擎額度已達上限'
+          } else { failure=true; reason='搜尋來源暫不可用（'+code+'）' }
+        }
       }
     }
   } catch { failure = true; reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
-  const state = has(observations) ? 'found' : failure || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
+  const state = has(observations) ? 'found' : failure || quota || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
   const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'),
-    ...(failure && state!=='found' ? {failure:true} : {}),at }
+    ...(failure && state!=='found' ? {failure:true} : {}),...(quota && state!=='found' ? {quota} : {}),
+    leads:[...leads.values()].slice(0,12),articleReads:outcomes,at }
   const saved = await client.from('wp_person_research_tasks').update({ state, attempted:prior+1, result, lease:null }).eq('subject',key).eq('field',field).eq('lease',claim.data)
   if (saved.error) throw new Error('無法保存本次調查')
-  return { state:failure && state!=='found' ? 'api-error' : state, apiCalls, result }
+  return { state:state!=='found' && quota ? 'quota' : failure && state!=='found' ? 'api-error' : state, apiCalls, result }
 }

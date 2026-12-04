@@ -1,13 +1,14 @@
+import type { EvidenceHit, SearchShape } from './web-search-evidence.ts'
 import { db } from './db.ts'
 
 import { parseMeasurements, validDate, type Fact } from './measurement-parser.ts'
 import { articleAllowed, articleFacts, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 
-type Hit = { url: string; title: string; desc: string; age?: string; snippets?: string[] }
+type Hit = EvidenceHit
 export type Search = (request: { q: string; kind: 'web'; prefer: 'brave' | 'serper'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string; country?:string }) =>
-  Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; switched?: { provider: string; reason: string }[] }>
+  Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; shape?:SearchShape; switched?: { provider: string; reason: string }[] }>
 type SourcedFact = Omit<Fact,'raw'> & { raw?: string; layer: string }
-export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; fields: Record<string,string|number>; facts?: SourcedFact[] }
+export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; disclosure?:'official'|'event-organizer'|'reference'; fields: Record<string,string|number>; facts?: SourcedFact[] }
 const profileTitle = /profile|biograph|プロフィール|프로필|個人資料|个人资料|人物介紹|基本資料|明星資料|演員資料|星光大賞|官方|agency/iu
 const protectedFields = new Set(['bust','waist','hip','under','cup','braLabel'])
 const bodyFields = new Set(['height','birth',...protectedFields])
@@ -35,7 +36,7 @@ export function extractObservations(hits: Hit[], names: string[], officialUrl: s
     const profile = profileTitle.test(hit.title)
     if (!official && (!unique || (!profile && !articleAllowed(hit.url)))) { note('source_unconfirmed'); return [] }
     const facts: SourcedFact[] = []
-    const texts = [{text:hit.title,layer:'title'},{text:hit.desc,layer:'snippet'},...(hit.snippets || []).map(text=>({text,layer:'extra_snippet'}))]
+    const texts = [{text:hit.title,layer:'title'},{text:hit.desc,layer:'snippet'},...(hit.snippets || []).map(text=>({text,layer:'extra_snippet'})),...(hit.leads || [])]
     for (const {text,layer} of texts) {
       if (!official && !profile && !relatedSubject(text,names)) continue
       const parsed = parseMeasurements(text,false)
@@ -58,7 +59,7 @@ function adultAt(birth: string, when: string) {
   return date.toISOString().slice(0,10) <= when
 }
 export function articleObservation(article: ArticleEvidence, canonicalOfficial: string, checkedAt: string, birth: string, confirmedAdult: boolean, diagnoses: Map<string,number>, officialSizesOnly = false) {
-  const ranks: Record<string,number> = {structured:4,table:3,article:2,meta:1}
+  const ranks: Record<string,number> = {structured:4,table:3,article:2,caption:2,meta:1}
   const extracted = articleFacts(article).sort((a,b)=>ranks[b.layer]-ranks[a.layer])
   const official = !!canonicalOfficial && canonical(article.url)===canonicalOfficial
   const event = article.eventProfile
@@ -71,14 +72,16 @@ export function articleObservation(article: ArticleEvidence, canonicalOfficial: 
   const facts = extracted.filter(fact=>!protectedFields.has(fact.key)||(adult && (!officialSizesOnly || official || !!event)))
   if (facts.length < extracted.length) diagnoses.set('adult_at_source_unverified',(diagnoses.get('adult_at_source_unverified')||0)+1)
   const observation = makeObservation(article.url,official,checkedAt,article.published,facts)
+  observation.disclosure=official ? 'official' : event ? 'event-organizer' : 'reference'
   for (const [key,value] of Object.entries(article.profile || {})) if (value) observation.fields[key] = value
   return observation
 }
 export function mergeObservations(all: Observation[]) {
   const result = new Map<string, Observation>()
   for (const item of all) {
-    const key=canonical(item?.url)
-    if (!key || !item.fields || !Object.keys(item.fields).length) continue
+    const urlKey=canonical(item?.url)
+    const key=urlKey+'|'+(item.updated || '')
+    if (!urlKey || !item.fields || !Object.keys(item.fields).length) continue
     const old = result.get(key)
     const merged = [...(item.facts||[]),...(old?.facts||[])].filter((fact,i,items)=>items.findIndex(other=>other.key===fact.key&&other.value===fact.value&&other.standard===fact.standard)===i)
     result.set(key, old ? {...old,...item,official:old.official||item.official,updated:item.updated||old.updated,

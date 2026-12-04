@@ -1,0 +1,49 @@
+import { deepStrictEqual, equal, throws } from 'node:assert/strict'
+import { extractArticle, articleFacts } from './profile-article.ts'
+import { articleObservation, mergeObservations } from './person-profile.ts'
+import { providerWebEvidence } from './web-search-evidence.ts'
+import { parseMeasurements } from './measurement-parser.ts'
+
+Deno.test('供應商保留搜尋結構與公開來源線索',()=>{
+  const url='https://www.nownews.com/news/1'
+  const lead='https://www.elle.com/profile'
+  const google=providerWebEvidence({organic:[{title:'Jane Roe',link:url,snippet:'Height: 170 cm'}],
+    answerBox:{title:'Jane Roe',link:url,answer:'170 cm'},knowledgeGraph:{title:'Jane Roe',website:url,attributes:{height:'170 cm'}},
+    peopleAlsoAsk:[{question:'Jane Roe date of birth?',link:url,snippet:'2000-01-02'}],
+    aiOverview:{sources:[{title:'Jane Roe',link:lead}]}},'serper',true)
+  equal(google.shape?.organicResults,1)
+  deepStrictEqual(google[0].leads?.map(entry=>entry.layer),['knowledge_graph','answer_box','related_answer'])
+  equal(google[1].url,lead)
+  const brave=providerWebEvidence({web:{results:[{title:'Jane Roe',url,description:'Profile',extra_snippets:['Height: 170 cm']}]},
+    infobox:{results:[{title:'Jane Roe',url,description:'Profile'}]},faq:{results:[{title:'Jane Roe',url,answer:'2000'}]}},'brave',true)
+  equal(brave.shape?.extraSnippets,1)
+  equal(brave[0].leads?.length,2)
+})
+
+const source='https://www.nownews.com/news/9020'
+const article=(date:string,body:string)=>'<html><head><title>林予安 人物檔案</title><meta property="article:published_time" content="'+date+'"></head><body><main><article>'+body+'</article></main></body></html>'
+
+Deno.test('同頁擷取獨立欄位及有主詞的人物表格，略過推薦區與存取限制',()=>{
+  const parsed=extractArticle(source,article('2025-11-11',`<nav>林予安身高188cm</nav><h1>林予安</h1><div>出生日期：1993年5月12日<br/>身高：168 cm</div>
+    <dl><dt>英文名</dt><dd>Jane Roe</dd></dl><figure><figcaption>林予安分享拍攝心得</figcaption></figure>
+    <section class="recommend"><p>林予安身高177cm</p></section>`),['林予安'])
+  deepStrictEqual(Object.fromEntries(articleFacts(parsed).map(f=>[f.key,f.value])),{birth:'1993-05-12',height:168})
+  equal(parsed.profile?.aliases,'Jane Roe')
+  throws(()=>extractArticle(source,article('2025-11-11','<div class="paywall-overlay">登入後即可閱讀</div>'),['林予安']))
+})
+
+Deno.test('尺寸制度與發布版本分開保存',()=>{
+  const facts=(line:string)=>Object.fromEntries(parseMeasurements(line).facts.map(f=>[f.key,f.value]))
+  deepStrictEqual(facts('三圍：32B、24、34'),{braLabel:'32B',waist:60.96,hip:86.36})
+  deepStrictEqual(facts('B86/W61/H89'),{bust:86,waist:61,hip:89})
+  equal(facts('日規尺碼：B70').braLabel,'B70')
+  equal(facts('內衣尺碼：34C').braLabel,'34C')
+  const date='2026-12-04T00:00:00Z'
+  const one=articleObservation(extractArticle(source,article('2020-01-01','<h1>林予安</h1><p>三圍：32B、24、34</p>'),['林予安'],true),'nownews.com/news/9020',date,'1993-05-12',true,new Map(),true)
+  const two=articleObservation(extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：88、64、90 cm</p>'),['林予安'],true),'nownews.com/news/9020',date,'1993-05-12',true,new Map(),true)
+  equal(mergeObservations([one,two]).length,2)
+  equal(one.fields.bust,undefined)
+  equal(two.fields.braLabel,undefined)
+  const ref=articleObservation(extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：88、64、90 cm</p>'),['林予安']), '',date,'1993-05-12',true,new Map(),true)
+  equal(ref.fields.bust,undefined)
+})
