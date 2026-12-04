@@ -1,14 +1,14 @@
 import type { EvidenceHit, SearchShape } from './web-search-evidence.ts'
 import { db } from './db.ts'
 
-import { parseMeasurements, validDate, type Fact } from './measurement-parser.ts'
+import { parseMeasurements, parseBirth, validDate, type Fact } from './measurement-parser.ts'
 import { articleAllowed, articleFacts, readArticle, relatedSubject, type ArticleEvidence } from './profile-article.ts'
 
 type Hit = EvidenceHit
 export type Search = (request: { q: string; kind: 'web'; prefer: 'brave' | 'serper'; exclude: string[]; count: number; maxCalls: number; personEvidence: true; lang?: string; country?:string }) =>
   Promise<{ ok: boolean; results?: Hit[]; api_calls?: number; provider?: string; raw?: number; shape?:SearchShape; switched?: { provider: string; reason: string }[] }>
 type SourcedFact = Omit<Fact,'raw'> & { raw?: string; layer: string }
-export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; disclosure?:'official'|'event-organizer'|'historical-report'|'reference'; fields: Record<string,string|number>; facts?: SourcedFact[] }
+export type Observation = { url: string; official: boolean; checkedAt: string; updated?: string; disclosure?:'official'|'event-organizer'|'historical-report'|'search-snippet'|'reference'; fields: Record<string,string|number>; facts?: SourcedFact[] }
 const profileTitle = /profile|biograph|プロフィール|프로필|個人資料|个人资料|人物介紹|基本資料|明星資料|演員資料|星光大賞|官方|agency/iu
 const protectedFields = new Set(['bust','waist','hip','under','cup','braLabel'])
 const bodyFields = new Set(['height','birth',...protectedFields])
@@ -58,6 +58,29 @@ function adultAt(birth: string, when: string) {
   date.setUTCFullYear(date.getUTCFullYear()+18)
   return date.toISOString().slice(0,10) <= when
 }
+export function measurementSnippetObservations(hits: Hit[], names: string[], birth: string, checkedAt: string): Observation[] {
+  if (!validDate(birth)) return []
+  const publishers = new Set(['style.udn.com','news.tvbs.com.tw','news.cts.com.tw','ent.ltn.com.tw','ent.ebc.net.tw',
+    'star.ettoday.net','www.nownews.com','www.mirrormedia.mg','n.yam.com'])
+  const unsuitable = /高中|國中|初中|小學|童年|未成年|學生時|high school|childhood|(?:\bteenage)|加入購物車|商品尺碼|尺碼表|size chart|shop now/iu
+  return hits.flatMap(hit=>{
+    if (!canonical(hit.url) || !relatedSubject(hit.title,names) || unsuitable.test(hit.title)) return []
+    const url = new URL(hit.url)
+    if (url.protocol!=='https:' || url.port || !publishers.has(url.hostname) ||
+      (url.hostname==='style.udn.com' && !/^\/style\/story\/\d+\/\d+\/?$/.test(url.pathname))) return []
+    const updated = parseBirth((hit.age || '').trim())
+    if (!updated || !adultAt(birth,updated)) return []
+    const facts = [hit.desc,...hit.snippets || []].flatMap(text=>{
+      if (!text || unsuitable.test(text) || !relatedSubject(text,names)) return []
+      const parsed = parseMeasurements(text,false).facts
+      if (parsed.some(fact=>fact.key==='birth' && fact.value!==birth)) return []
+      return parsed.filter(fact=>protectedFields.has(fact.key))
+        .map(({raw: _raw,...fact})=>({...fact,layer:'snippet'}))
+    })
+    if (!facts.length) return []
+    return [{...makeObservation(hit.url,false,checkedAt,updated,facts),disclosure:'search-snippet'}]
+  })
+}
 export function articleObservation(article: ArticleEvidence, canonicalOfficial: string, checkedAt: string, birth: string, confirmedAdult: boolean, diagnoses: Map<string,number>, officialSizesOnly = false) {
   const ranks: Record<string,number> = {structured:4,table:3,article:2,caption:2,meta:1}
   const extracted = articleFacts(article).sort((a,b)=>ranks[b.layer]-ranks[a.layer])
@@ -82,7 +105,7 @@ export function mergeObservations(all: Observation[]) {
   const result = new Map<string, Observation>()
   for (const item of all) {
     const urlKey=canonical(item?.url)
-    const key=urlKey+'|'+(item.updated || '')
+    const key=urlKey+'|'+(item.updated || '')+(item.disclosure==='search-snippet' ? '|snippet' : '')
     if (!urlKey || !item.fields || !Object.keys(item.fields).length) continue
     const old = result.get(key)
     const merged = [...(item.facts||[]),...(old?.facts||[])].filter((fact,i,items)=>items.findIndex(other=>other.key===fact.key&&other.value===fact.value&&other.standard===fact.standard)===i)
