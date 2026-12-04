@@ -496,7 +496,7 @@ const historicalCup = computed(() => {
   for (const report of historicalMeasurements.value) {
     const sizes = (report.facts || []).filter(fact=>fact.key==='braLabel')
       .map(fact=>fieldValue('cup',fact.value)).filter(Boolean)
-    const value = sizes.at(-1) || fieldValue('cup',report.fields.braLabel || report.fields.cup)
+    const value = sizes[sizes.length - 1] || fieldValue('cup',report.fields.braLabel || report.fields.cup)
     if (value) return {value,url:report.url,updated:report.updated}
   }
 })
