@@ -80,12 +80,14 @@
           <summary>逐欄位調查 · {{ completedResearch }} 欄已取得或鎖定 · {{ presentedResearch.calls.value }} 次 API</summary>
           <div v-for="field in basicResearchFields" :key="field" class="pp-detail">
             <span>{{ researchLabels[field] }} · {{ taskLabels[presentedResearch.states[field] || 'waiting'] }}<small v-if="['missing','api-error','quota'].includes(presentedResearch.states[field] || '') && displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
-            <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
+            <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer"
+              @click="checkGoogleSources([field])">Google 查證 ↗</a>
             <button class="chip" :disabled="minor || presentedResearch.running.value || presentedResearch.states[field] === 'locked' || !canResearchField(field)" @click="runResearch([field],true)">補查</button>
           </div>
           <div v-if="!minor" class="pp-detail">
             <span>三圍／罩杯 · {{ measurementState }}<small v-if="displayedRecords.measurements?.reason" class="muted"> · {{ displayedRecords.measurements.reason }}</small></span>
-            <a class="chip" :href="personGoogleUrl('cup')" target="_blank" rel="noopener noreferrer">Google ↗</a>
+            <a class="chip" :href="personGoogleUrl('cup')" target="_blank" rel="noopener noreferrer"
+              @click="checkGoogleSources([...measurementFields])">Google 查證 ↗</a>
             <button class="chip" :disabled="presentedResearch.running.value || !canResearchField('cup') || measurementLocked"
               @click="runResearch([...measurementFields],true)">補查三圍</button>
           </div>
@@ -133,7 +135,8 @@
           </details>
           <div class="pp-actions">
             <button v-if="profile" class="chip gold" @click="openRelatedPhotos">瀏覽其他寫真</button>
-            <a v-if="candidateName || researchSubject" class="chip" :href="personGoogleUrl()" target="_blank" rel="noopener noreferrer">在 Google 搜尋 ↗</a>
+            <a v-if="candidateName || researchSubject" class="chip" :href="personGoogleUrl()" target="_blank" rel="noopener noreferrer"
+              @click="checkGoogleSources(primaryFields)">Google 查證 ↗</a>
             <button v-if="!minor && researchSubject" class="chip" :disabled="profile?.overrides.locked === '1' || research.running.value || publicState === '正在查詢公開資料'" @click="runResearch(researchFields,true)">搜尋公開資料</button>
             <button v-if="!minor && !profile && !candidateName && publicChecked && origin" class="chip"
               :disabled="publicState === '正在依來源查找人名'" @click="searchSource">重試來源姓名</button>
@@ -811,11 +814,14 @@ function personGoogleUrl(field?: ResearchField) {
 const primaryFields=researchFields
 const canResearchField = (field: ResearchField) => !measurementFields.includes(field) || !!profile.value ||
   !!extractedName.value?.reliable
-function runResearch(fields: ResearchField[], refresh = false, resume = false) {
+function checkGoogleSources(fields: ResearchField[]) {
+  if (!research.running.value) runResearch(fields, true, false, 'google')
+}
+function runResearch(fields: ResearchField[], refresh = false, resume = false, provider?: ResearchSubject['provider']) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return
   const required = fields.filter(canResearchField)
-  void research.run(subject, required, {
+  void research.run(provider ? {...subject,provider} : subject, required, {
     refresh,resume,
     current(field) {
       const overrides = profile.value?.overrides || {}
