@@ -156,10 +156,7 @@
 
     </div>
 
-    <div v-if="currentResearch" class="notice small gallery-chrome" data-photo-controls>
-      <span role="status">{{ currentResearch.subject.name }} · {{ currentResearch.queue.status.value }} · 人物網頁 API {{ currentResearch.queue.calls.value }} 次</span>
-      <button v-if="currentResearch.queue.running.value" class="chip" @click="currentResearch.queue.pause()">停止人物查詢</button>
-    </div>
+
     <div v-show="tab === 'results'" id="search-results-panel" role="tabpanel" aria-labelledby="search-results-tab">
     <p v-if="!resultCount && !busy && !cols && !rel" class="muted small">目前沒有照片。可開始搜尋或開啟歷史結果。</p>
     <div v-if="historyId && res" class="notice small gallery-chrome">已開啟 {{ fmtTime(historyAt) }} 的歷史照片，未發送搜尋請求。</div>
@@ -253,7 +250,7 @@ import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { hasSr } from '../srstore'
 import { saveSearch, listSearches, getSearch, deleteSearch, clearSearches, type HistoryMeta } from '../searchHistory'
-import { photoSearchContext, resolveTarget, searchContext, searchResearch, startSearchResearch, stopSearchResearch } from '../image-analysis/person-search-context'
+import { photoSearchContext, resolveTarget, searchContext } from '../image-analysis/person-search-context'
 import { freeCall, searchEngine } from '../api'
 import { useApp } from '../stores/app'
 
@@ -542,11 +539,8 @@ async function removeHistory(id: number) { await deleteSearch(id); if (historyId
 async function clearSearchLog() { if (!confirm('清除全部搜尋紀錄？（只刪除這支裝置上的紀錄）')) return; await clearSearches(); historyId.value = 0; await refreshHistory() }
 refreshHistory()
 const googleReady = computed(() => !!engineList.value.find((e: any) => e.key === 'google_images' && e.ready && e.enabled))
-const activePersonSession = ref('')
-const currentResearch = computed(() => searchResearch(busy.value ? activePersonSession.value : (res.value?.personSearch?.searchSessionId || activePersonSession.value)))
 function stopCurrentSearch() {
   stopping.value = true
-  stopSearchResearch(activePersonSession.value)
 }
 async function search(only?: string[], previous?: any) {
   const options = { ...requestOptions.value, engines: only || requestOptions.value.engines }
@@ -563,7 +557,6 @@ async function search(only?: string[], previous?: any) {
   const brave = options.engines.includes('brave_images')
   const provider = google && !brave ? 'google' : brave && !google ? 'brave' : 'dual'
   const initial = previous?.personSearch || searchContext(crypto.randomUUID(),custom.value.trim() || options.q,provider)
-  activePersonSession.value = initial.searchSessionId
   stopping.value = false
   err.value = ''
   elapsed.value = 0
@@ -603,7 +596,6 @@ async function search(only?: string[], previous?: any) {
   }
   try {
     target = await resolveTarget(initial).catch(()=>initial)
-    if (!stopping.value) void startSearchResearch(target,options.lang,all)
     const free = options.engines.filter((key) => FREE_ENGINES.includes(key))
     const stages = [free, options.engines.filter((key) => key === 'google_images'), options.engines.filter((key) => key === 'brave_images' && options.mode !== 'free')].filter((keys) => keys.length)
     const seedForRun = seed || crypto.randomUUID().slice(0, 8)
@@ -625,7 +617,6 @@ async function search(only?: string[], previous?: any) {
         if (stopping.value) break
         nextPages[stage] = Number(batch.per_engine?.google_images?.pages || page) + 1
         accept(batch)
-        void startSearchResearch(target,options.lang,all)
         if (runCount.value > startCount) {
           if (!startCount) {
             historyId.value = 0
@@ -646,7 +637,6 @@ async function search(only?: string[], previous?: any) {
       saveState()
     }
     if (stopping.value) {
-      stopSearchResearch(target.searchSessionId)
       err.value = `已停止搜尋，保留 ${runCount.value} 張新照片。已送出的請求仍可能計入額度。`
     }
     else if (!runCount.value) err.value = failure || (previous ? '這次沒有取得更多照片。' : '沒有找到符合條件的照片，可調整關鍵字、引擎或畫質。')
