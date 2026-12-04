@@ -3,16 +3,16 @@ import { gwCall } from '../api'
 import { sb } from '../sb'
 import type { Observation } from './people-store'
 
-export const researchLabels = { birth:'出生日期／年齡', height:'身高', name:'公開別名', background:'公開背景', bust:'上胸圍', under:'下胸圍', waist:'腰圍', hip:'臀圍', cup:'內衣罩杯' }
+export const researchLabels = { birth:'出生日期／年齡', height:'身高', name:'公開別名', background:'公開背景', bust:'上胸圍', under:'下胸圍', waist:'腰圍', hip:'臀圍', cup:'內衣罩杯', braLabel:'內衣尺碼' }
 export type ResearchField = keyof typeof researchLabels
 export const researchFields = Object.keys(researchLabels) as ResearchField[]
-export const measurementFields: readonly ResearchField[] = ['bust','under','waist','hip','cup']
+export const measurementFields: readonly ResearchField[] = ['bust','under','waist','hip','cup','braLabel']
 export type ResearchTask = ResearchField | 'measurements'
 export type TaskState = 'waiting' | 'searching' | 'reading' | 'parsing' | 'found' | 'missing' | 'cached' | 'locked' | 'stopped' | 'api-error' | 'quota'
 export const taskLabels: Record<TaskState,string> = { waiting:'尚未查詢', searching:'正在查詢', reading:'正在讀取來源', parsing:'正在整理資料', found:'已取得資料', missing:'查無可靠資料', cached:'已使用快取', locked:'使用者已鎖定', stopped:'已停止', 'api-error':'API 請求失敗',quota:'額度已達上限，等待繼續' }
 type TaskResult = { state: TaskState; apiCalls: number; observations?: Observation[]; result?: {
   observations?: Observation[]; checks?: { query:string; provider:string; status:string; hits:number; apiCalls?:number; at?:string; sources?: {url:string;title:string;status?:string;aiCitation?:boolean}[]; shape?:Record<string,number> }[];
-  referenceVersion?: number; cupVersion?: number; reason?: string; reasons?: Record<string,number>; failure?:boolean; quota?:string; articleReads?:{url:string;status:string;fields:string[]}[]
+  referenceVersion?: number; cupVersion?: number; braSizeChecked?: boolean; reason?: string; reasons?: Record<string,number>; failure?:boolean; quota?:string; articleReads?:{url:string;status:string;fields:string[]}[]
 }; reason?:string }
 export type ResearchRow = { field:ResearchTask; state:TaskState; attempted:number; result:TaskResult['result'] }
 export type ResearchProvider = 'google' | 'brave' | 'dual'
@@ -124,7 +124,7 @@ export class PersonResearchQueue {
         const current = options.current(field)
         if (current) this.states[field] = current === 'found' && researchSettings.preferHistory ? 'cached' : current
         else if (!options.refresh && measurementHistory && ['found','missing'].includes(measurementHistory.state) &&
-          (measurementHistory.result?.cupVersion || 0) >= 5) this.states[field] = 'missing'
+          (field==='braLabel' ? measurementHistory.result?.braSizeChecked : (measurementHistory.result?.cupVersion || 0) >= 5)) this.states[field] = 'missing'
         else if (!options.refresh && measurementHistory) {
           if (blockedByQuota(measurementHistory)) this.states[field]='quota'
           else if (measurementHistory.result?.failure) this.states[field]='api-error'
@@ -146,8 +146,11 @@ export class PersonResearchQueue {
       }
       let reserved = 0
       const provider = subject.provider || researchSettings.provider
-      async function attempt(this:PersonResearchQueue, task:ResearchTask, pass:number) {
-        const targets = (task === 'measurements' ? fields.filter(field=>measurementFields.includes(field)) : [task]).filter(field=>{
+      const needsBraSize = () => fields.includes('braLabel') && ['found','locked'].includes(options.current('cup') || '') &&
+        !options.current('braLabel') && (options.refresh || this.states.braLabel!=='missing')
+      async function attempt(this:PersonResearchQueue, task:ResearchTask, pass:number, focused=false) {
+        const targets = (focused ? ['braLabel' as const] :
+          task === 'measurements' ? fields.filter(field=>measurementFields.includes(field)) : [task]).filter(field=>{
           const current = options.current(field)
           if (current === 'locked' || (current === 'found' && (!options.refresh || pass > 0))) {
             this.states[field] = current
@@ -164,14 +167,15 @@ export class PersonResearchQueue {
         set(allowSearch ? 'searching' : 'reading')
         this.status.value = allowSearch ? '正在查詢缺少的公開資料並讀取來源' : '正在解析已取得及允許讀取的來源'
         try {
-          const result = await gwCall('person_research',{...subject,field:task,attempt:pass,refresh:options.refresh || options.resume || pass>0,readArticles:limits.articles,
+          const result = await gwCall('person_research',{...subject,field:focused ? 'braLabel' : task,attempt:pass,refresh:options.refresh || options.resume || pass>0,readArticles:limits.articles,
             provider,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
           if (!alive()) return
           this.calls.value += result.apiCalls || 0
           set('parsing')
           options.apply(result.observations || result.result?.observations || [],task,result)
           if (result.result) this.storage.value = result.state==='cached' ? '已使用保存的人物資料' : '已保存查詢結果及來源'
-          for (const field of targets) this.states[field] = options.current(field) || (task === 'measurements' && result.state === 'found' ? 'missing' : result.state)
+          for (const field of targets) this.states[field] = options.current(field) || (task === 'measurements' && result.state === 'found'
+            ? (field==='braLabel' && !focused && !measurementHistory?.result?.braSizeChecked ? 'waiting' : 'missing') : result.state)
           return result.state
         } catch (error) {
           if (alive()) {
@@ -189,13 +193,16 @@ export class PersonResearchQueue {
       let providerPass = 0
       for (const task of tasks) {
         if (!alive()) return
-        let state=await attempt.call(this,task,providerPass)
+        const focused = task==='measurements' && needsBraSize()
+        let state=await attempt.call(this,task,providerPass,focused)
         if (state==='quota' && provider==='dual' && providerPass===0 && limits.tries>1) {
           providerPass=1
-          state=await attempt.call(this,task,providerPass)
+          state=await attempt.call(this,task,providerPass,focused)
         } else if ((state==='missing' || state==='api-error') && provider==='dual' && providerPass===0 && limits.tries>1 && this.calls.value<limits.calls) {
-          state=await attempt.call(this,task,1)
+          state=await attempt.call(this,task,1,focused)
         }
+        if (task==='measurements' && !focused && state==='found' && limits.tries>1 &&
+          this.calls.value<limits.calls && alive() && needsBraSize()) state=await attempt.call(this,task,providerPass,true)
         if (state==='quota') {
           this.quota.value=true
           this.status.value='搜尋額度已達上限，已保留待查欄位'

@@ -4,6 +4,13 @@ export function centimetres(value: string) {
   return match ? Number(match[1]) : null
 }
 
+export function listedBraSize(value: unknown) {
+  const label = typeof value==='string' ? value.toUpperCase().replace(/\s+/g,'') : ''
+  const parts = /^(\d{2,3})?([A-Z]{1,3})(\d{2,3})?$/.exec(label)
+  if (!parts || (parts[1] && parts[3]) || !/^(?:AA|DD|DDD|FF|GG|HH|JJ|KK|[A-Z])$/.test(parts[2])) return
+  return {letter:parts[2],size:parts[1] || parts[3] ? label : ''}
+}
+
 export const wacoalSizeSource = 'https://wacoal.com.sg/pages/bra-size-chart'
 // Wacoal Singapore 公開尺寸表。只在表列區間內顯示其英式標法。
 const bandRanges = [[68,72,32],[73,77,34],[78,82,36],[83,87,38],[88,92,40],[93,97,42],[98,107,44]] as const

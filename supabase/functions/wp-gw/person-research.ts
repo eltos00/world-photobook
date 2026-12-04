@@ -11,6 +11,7 @@ const terms: Record<string, Record<string, string>> = {
   height: { zh: '身高', en: 'height', ja: '身長', ko: '신장', vi: 'chiều cao', th: 'ส่วนสูง' },
   background: { zh: '官方人物檔案', en: 'agency profile', ja: '所属事務所', ko: '소속사', vi: 'tiểu sử', th: 'ประวัติ' },
   measurements: { zh:'三圍', en:'body measurements', ja:'スリーサイズ', ko:'신체 사이즈', vi:'số đo ba vòng', th:'สัดส่วน' },
+  braLabel: { zh:'內衣尺碼', en:'bra size', ja:'ブラサイズ', ko:'브라 사이즈', vi:'cỡ áo ngực', th:'ขนาดเสื้อชั้นใน' },
 }
 const sizes = new Set(['bust','under','waist','hip','cup','braLabel'])
 const cleanName = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0, 70)
@@ -28,7 +29,7 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
   const alias = names.slice(1).find(name => /^[\p{Script=Latin}\p{M} .’'-]+$/u.test(name)) || names[1]
   const name = attempt === 1 && alias ? alias : first
   const lang = language(name, name === first ? hint : '')
-  const task = sizes.has(field) ? 'measurements' : field
+  const task = sizes.has(field) && field!=='braLabel' ? 'measurements' : field
   if (task === 'measurements' && attempt === 0) {
     const hanName = names.find(value => /^\p{Script=Han}{2,5}$/u.test(value))
     if (hanName && !['ja','ko'].includes(language(hanName,hint))) return '"' + hanName + '" 三圍'
@@ -38,13 +39,14 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
     attempt === 1 ? (lang === 'zh' ? term + ' 人物資料' : term + ' profile') :
       (lang === 'zh' ? term + ' 官方' : term + ' official'))
 }
-type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; cupVersion?:number; failure?:boolean; quota?:string; leads?:{url:string;title:string;aiCitation?:boolean}[]; articleReads?:{url:string;status:string;fields:string[]}[] }
+type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; cupVersion?:number; braSizeChecked?:boolean; failure?:boolean; quota?:string; leads?:{url:string;title:string;aiCitation?:boolean}[]; articleReads?:{url:string;status:string;fields:string[]}[] }
 const articleFactsPresent=(evidence:ArticleEvidence|undefined)=>!!(evidence?.lines?.length || evidence?.eventProfile)
 const valuesFor = (field: string) => field === 'measurements' ? [...sizes] : field === 'name' ? ['aliases'] :
   field === 'background' ? ['background','nationality'] : [field]
 
 export async function researchPerson(body: Record<string, unknown>, search: Search) {
   const requested = String(body.field || '')
+  const focusedBraSize = requested==='braLabel'
   const field = sizes.has(requested) ? 'measurements' : requested
   const measurements = field === 'measurements'
   if (!Object.hasOwn(terms, field)) throw new Error('無效的調查欄位')
@@ -98,10 +100,13 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])].filter(matchesBirth))
   const has = (items: Observation[]) => items.some(item => (!measurements || confirmed ||
     item.disclosure==='official' || item.disclosure==='event-organizer' || item.disclosure==='historical-report' || item.disclosure==='search-snippet') &&
-    valuesFor(field).some(value => item.fields[value]))
+    (focusedBraSize ? [item.fields.braLabel,item.fields.cup,...(item.facts || []).filter(fact=>fact.key==='braLabel').map(fact=>fact.value)]
+      .some(value=>/^(?:\d{2,3}[A-Z]{1,3}|[A-Z]{1,3}\d{2,3})$/i.test(String(value ?? '').replace(/\s/g,''))) :
+      valuesFor(field).some(value => item.fields[value])))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
   const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
-  const cupRepair = measurements && (former.cupVersion || 0) < 5
+  const cupRepair = measurements && ((former.cupVersion || 0) < 5 || focusedBraSize && !former.braSizeChecked)
+  if (focusedBraSize && !body.refresh && has(history)) return {state:'cached',apiCalls:0,observations:history}
   if (!body.refresh && !referenceRepair && !cupRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
   if (!body.refresh && former.quota) return {state:'quota',apiCalls:0,result:former}
@@ -189,7 +194,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     if ((!has(observations.filter(matchesBirth)) || measurements && body.forceSearch===true) && body.allowSearch !== false && !referenceRepair) {
       const pass = Math.min(2,Math.max(0,Number(body.attempt)||0))
       const alias = names.slice(1).find(name=>name.toLowerCase()!==names[0].toLowerCase())
-      const baseQuery = taskQuery(field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
+      const baseQuery = taskQuery(focusedBraSize ? requested : field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
       const lang = baseQuery.endsWith(' 三圍') ? 'zh' : language(names[0],body.language)
       const traditional = !/hans|zh[-_]cn/i.test(String(body.language))
       const prefer = body.provider === 'brave' || (body.provider==='dual' && pass%2===1) ? 'brave' : 'serper'
@@ -254,7 +259,8 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   } catch { failure = true; reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
   const state = has(observations) ? 'found' : failure || quota || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
-  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:measurements && (apiCalls || has(observations)) ? 5 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
+  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:measurements && (apiCalls || has(observations)) ? 5 : former.cupVersion,
+    braSizeChecked:focusedBraSize && !!apiCalls && !quota && !failure || former.braSizeChecked, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason ||
       (state === 'stopped' ? '本次未送出搜尋' : measurements && diagnoses.has('adult_at_source_unverified') ?
         '讀到尺碼線索，仍無法核對報導中的成年時期或資料歸屬' : '未取得可靠來源'),
