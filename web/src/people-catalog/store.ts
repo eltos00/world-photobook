@@ -1,10 +1,11 @@
 import { ref } from 'vue'
 import { sourceUrl } from '../image-analysis/sizes'
+import { resolvePhotoSource } from '../photo-browsing/photo-source'
 import { normalizeName, personNames, type ImportPlan, type Issue, type Person } from './import'
 
 const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history'] as const
 type Store = typeof stores[number]
-export type Photo = { id:string; image_url:string; thumb_url:string; page_url:string; title:string; license:string; artist:string; display:true; source_id?:string; hash?:string }
+export type Photo = { id:string; image_url:string; thumb_url:string; page_url:string; title:string; license:string; artist:string; display:true; source_id?:string; hash?:string; originalUrl?:string; previewUrl?:string; highResolutionUrl?:string; width?:number; height?:number; provider?:string }
 type Link = {id:string; personId:string; photoId:string; removed?:boolean}
 export type Album = {id:string; personId:string; title:string; photoIds:string[]}
 type BookLink = Link & {bookId:string}
@@ -150,18 +151,28 @@ export function matchingPeople(people:Person[], texts:string[]) {
   }))
 }
 export function eligiblePhoto(raw:Record<string,unknown>):Photo|undefined {
-  if (!(raw.display===true || raw.display_allowed===true) || raw.person_minor===true || raw.age_status==='minor') return
-  const image_url=sourceUrl(String(raw.image_url || raw.originalUrl || ''))
-  const page_url=sourceUrl(String(raw.page_url || raw.source_url || raw.sourcePageUrl || ''))
-  const thumb_url=sourceUrl(String(raw.thumb_url || raw.thumbnailUrl || '')) || image_url
-  if (!image_url || !page_url) return
+  if (raw.person_minor===true || raw.age_status==='minor') return
+  const resolved=resolvePhotoSource(raw)
+  const best=resolved.tiers.find(tier=>tier.kind==='original' || tier.kind==='high' || tier.kind==='preview')
+  // The viewer permits provider thumbnails for source links. Catalog photos require explicit display permission.
+  if (!(raw.display===true || raw.display_allowed===true || raw.display_allowed===1 || raw.access==='licensed') ||
+      raw.display===false || raw.display_allowed===false || raw.display_allowed===0 ||
+      raw.age_review==='pending' || raw.age_review==='rejected' || raw.access==='source' || raw.access==='thumbnail') return
+  const image_url=sourceUrl(best?.url || resolved.thumbnailUrl)
+  const page_url=sourceUrl(resolved.sourcePageUrl)
+  const thumb_url=sourceUrl(resolved.thumbnailUrl) || image_url
+  if (!image_url || !page_url || image_url===page_url) return
   const uri=new URL(image_url)
   uri.hash=''
   for (const q of [...uri.searchParams.keys()]) if (/^(utm_.*|fbclid|gclid)$/i.test(q)) uri.searchParams.delete(q)
   uri.searchParams.sort()
   const hash=typeof raw.content_hash==='string' && /^[a-f0-9]{32,128}$/i.test(raw.content_hash) ? raw.content_hash.toLowerCase() : undefined
   const source_id=typeof raw.source_image_id==='string' ? new URL(page_url).hostname+'|'+raw.source_image_id : undefined
-  return {id:uri.href,image_url,thumb_url,page_url,display:true,title:String(raw.title || ''),license:String(raw.license || raw.license_code || raw.license_name || ''),artist:String(raw.artist || raw.photographer || ''),hash,source_id}
+  return {id:uri.href,image_url,thumb_url,page_url,display:true,title:String(raw.title || ''),
+    license:String(raw.license || raw.license_code || raw.license_name || ''),artist:String(raw.artist || raw.photographer || raw.author || ''),
+    hash,source_id,originalUrl:resolved.originalUrl || undefined,previewUrl:resolved.previewUrl || undefined,
+    highResolutionUrl:resolved.tiers.find(tier=>tier.kind==='high')?.url,width:resolved.imageWidth,height:resolved.imageHeight,
+    provider:String(raw.provider || raw.engine || '')}
 }
 export function linkPhotos(personId:string, items:Photo[], automatic=false) {
   return transaction(['persons','photos','person_photos'],'readwrite',async tx=>{

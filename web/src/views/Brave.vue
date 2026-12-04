@@ -617,6 +617,8 @@ async function search(only?: string[], previous?: any) {
         if (stopping.value) break
         nextPages[stage] = Number(batch.per_engine?.google_images?.pages || page) + 1
         accept(batch)
+        if (Array.isArray(batch.items)) void import('../people-catalog/associate')
+          .then(({indexPersonPhotos})=>indexPersonPhotos(batch.items)).catch(error=>console.warn('人物照片索引',error))
         if (runCount.value > startCount) {
           if (!startCount) {
             historyId.value = 0

@@ -42,7 +42,7 @@ const choices = computed(() => {
 watch(() => photo.value?.id, () => { open.value=false; query.value=''; selected.value=[]; all.value=false; status.value='' })
 watch([() => photo.value?.id, () => props.confirmedCloudId], async (_, __, onCleanup) => {
   const current=photo.value
-  if (!current) return
+  if (!current || sessionStorage.getItem('wp-private')==='1') return
   let active=true
   onCleanup(()=>{active=false})
   try {

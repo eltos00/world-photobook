@@ -188,7 +188,7 @@ async function search(){
   busy.value=true;status.value='';searchHits.value=[];chooseTab('全部照片')
   try {
     const q=names.value.slice(0,5).map(name=>'"'+name.replace(/["\r\n]/g,'')+'"').join(' OR ')
-    const response=await freeCall('union',{mode:'union',theme:'custom',q,country:person.value.region,target:36,brave_calls:1})
+    const response=await freeCall('union',{mode:'union',theme:'custom',q,region:person.value.region.toLowerCase(),lang:person.value.region==='JP' ? 'ja' : 'zh-hant',target:36,brave_calls:1})
     if (token!==searchToken) return
     const results=Array.isArray(response?.items) ? response.items.slice(0,80) as Record<string,unknown>[] : []
     const byId=new Map<string,{id:string;title:string;url:string;photo?:Photo}>()
