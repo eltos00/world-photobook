@@ -3,6 +3,8 @@ import { extractArticle, articleFacts } from './profile-article.ts'
 import { articleObservation, mergeObservations } from './person-profile.ts'
 import { providerWebEvidence } from './web-search-evidence.ts'
 import { parseMeasurements } from './measurement-parser.ts'
+import { researchPerson, taskQuery } from './person-research.ts'
+import { setTestDb } from './db.ts'
 
 Deno.test('供應商保留搜尋結構與公開來源線索',()=>{
   const url='https://www.nownews.com/news/1'
@@ -46,4 +48,41 @@ Deno.test('尺寸制度與發布版本分開保存',()=>{
   equal(two.fields.braLabel,undefined)
   const ref=articleObservation(extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：88、64、90 cm</p>'),['林予安']), '',date,'1993-05-12',true,new Map(),true)
   equal(ref.fields.bust,undefined)
+})
+
+Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信原頁',async ()=>{
+  const checkedAt = '2026-12-04T00:00:00Z'
+  const reference = {url:'https://www.wikidata.org/entity/Q98765', official:false, checkedAt,
+    fields:{birth:'1993-05-12',encyclopediaUrl:'https://zh.wikipedia.org/wiki/林予安',officialUrl:source}}
+  const evidence = extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：34C、24、34</p>'),['林予安'],true)
+  let history = [{field:'birth',state:'found',attempted:1,result:{observations:[reference]}}]
+  let saved: {result:{observations:{fields:Record<string,unknown>}[]}} | undefined
+  const stub = {
+    from(table:string) {
+      const rows = table==='wp_person_research_tasks' ? history : [{evidence,status:'ok',url_key:'nownews.com/news/9020'}]
+      const chain = { select:()=>chain, eq:()=>chain, limit:()=>chain, update:(value:NonNullable<typeof saved>)=>{ saved=value; return chain },
+        then: (resolve:(value:{data:unknown;error:null})=>unknown) => resolve({data:rows,error:null}) }
+      return chain
+    },
+    rpc:()=>Promise.resolve({ data:'claim',error:null }),
+  }
+  setTestDb(stub as unknown as Parameters<typeof setTestDb>[0])
+  try {
+    const request = {field:'cup',name:'林予安',source,language:'zh-TW',readArticles:false}
+    const unexpectedSearch = () => { throw new Error('已保存原頁不應再查詢') }
+    const result = await researchPerson(request,unexpectedSearch)
+    equal(result.state,'found')
+    equal(result.apiCalls,0)
+    equal(saved?.result.observations[0].fields.braLabel,'34C')
+    equal(saved?.result.observations[0].fields.waist,undefined)
+    equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 罩杯')
+    history=[]
+    saved=undefined
+    const unverified = await researchPerson(request,unexpectedSearch)
+    equal(unverified.state,'missing')
+    equal(unverified.apiCalls,0)
+    equal(saved,undefined)
+  } finally {
+    setTestDb(null)
+  }
 })

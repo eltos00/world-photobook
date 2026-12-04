@@ -31,21 +31,17 @@
       <template v-if="!editing">
         <button v-if="!profile && candidates.length && !extractedName?.reliable && !tagRejected" class="chip" @click="editing = true">{{ candidateName ? '確認候選人物' : '選擇候選人物' }}</button>
         <div v-for="(group, i) in groups" :key="i" class="pp-grid" :class="{ four: group.length === 4 }">
-          <div v-for="item in group" :key="item.key">
-            <span class="lab">{{ item.key === 'cup' && F('cup').note === '原刊尺碼' ? '罩杯／尺碼' : item.label }}</span>
+          <div v-for="item in group" v-show="item.key !== 'cup' || !minor" :key="item.key">
+            <span class="lab">{{ item.label }}</span>
             <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
+            <small v-if="item.key === 'cup' && F('cup').note === '原刊尺碼'" class="muted pp-unit">{{ braStandard }}</small>
           </div>
         </div>
-        <div v-if="!minor && (shownMeasurements.any || F('cup').src !== 'none')" class="pp-grid">
+        <div v-if="shownMeasurements.any" class="pp-grid">
           <div>
             <span class="lab">胸－腰－臀（英吋）</span>
             <span class="value">{{ shownMeasurements.inches }}</span>
             <small v-if="shownMeasurements.any" class="muted pp-unit">{{ shownMeasurements.cm }} cm</small>
-          </div>
-          <div>
-            <span class="lab">內衣尺碼</span>
-            <span class="value">{{ show('cup') }}</span>
-            <small v-if="F('cup').src !== 'none'" class="muted pp-unit">{{ braStandard }}</small>
           </div>
         </div>
         <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
@@ -63,11 +59,11 @@
         </details>
         <details v-if="researchSubject" class="pp-more">
           <summary>逐欄位調查 · {{ completedResearch }} 欄已取得或鎖定 · {{ presentedResearch.calls.value }} 次 API</summary>
-          <p v-if="!profile && !minor" class="muted tiny">確認人物關聯後才能核對成年時公開的尺寸資料。</p>
+          <p v-if="!profile && !minor" class="muted tiny">其餘尺寸欄位需先確認照片人物。</p>
           <div v-for="field in researchFields" :key="field" class="pp-detail">
             <span>{{ researchLabels[field] }} · {{ taskLabels[presentedResearch.states[field] || 'waiting'] }}<small v-if="['missing','api-error','quota'].includes(presentedResearch.states[field] || '') && displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
             <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
-            <button class="chip" :disabled="presentedResearch.running.value || presentedResearch.states[field] === 'locked' || (measurementFields.includes(field) && !profile)" @click="runResearch([field],true)">補查</button>
+            <button class="chip" :disabled="minor || presentedResearch.running.value || presentedResearch.states[field] === 'locked' || !canResearchField(field)" @click="runResearch([field],true)">補查</button>
           </div>
           <div v-for="(record, field) in displayedRecords" :key="field" class="pp-source muted tiny">
             <span v-for="check in record?.checks || []" :key="check.query + check.at"><a v-if="publicQueryUrl(check.query,check.provider)" :href="publicQueryUrl(check.query,check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
@@ -185,11 +181,11 @@
           <div v-for="key in (['text', 'watermark'] as const)" v-show="visualLanguage[key]" :key="key" class="pp-detail">
             <span>{{ visualLabels[key] }}</span><span>{{ visualLanguage[key] }}</span>
           </div>
-          <div v-for="(entry, key) in (minor ? {} : sharedFacts)" :key="key" class="pp-source">
+          <div v-for="(entry, key) in (minor ? {} : sizeSourceFacts)" :key="key" class="pp-source">
             <span>{{ sourceRows.find(row => row.key === key)?.label }}</span>
             <div v-for="(hit, i) in entry.history" :key="hit.url">
               <a :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">
-                {{ i === 0 && entry.field.src !== 'user' ? '採用' : '參考' }} · {{ hit.official ? '官方或本人網站' : '網路參考' }} ·
+                {{ i === 0 && entry.field.src !== 'user' ? '採用' : '參考' }} · {{ hit.official ? '官方或本人網站' : hit.disclosure === 'event-organizer' ? '主辦方資料' : '網路參考' }} ·
                 {{ hit.fields[key === 'age' ? 'birth' : key] ?? (key === 'cup' ? hit.fields.braLabel : '—') }} · {{ hit.updated?.slice(0, 10) || '發布日期未知' }} ↗
               </a>
               <small v-if="hit.note"> · {{ hit.note }}</small>
@@ -250,9 +246,9 @@ import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 const props = withDefaults(defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[]; visible?: boolean; initiallyOpen?: boolean }>(), { visible: true })
 const groups = [
   [{ key: 'birth', label: '出生日期' }, { key: 'age', label: '年齡' }],
-  [{ key: 'height', label: '身高' }],
+  [{ key: 'height', label: '身高' }, { key: 'cup', label: '內衣罩杯' }],
 ]
-const bodyRows = [{ key: 'bust', label: '上胸圍' }, { key: 'under', label: '下胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }, { key: 'cup', label: '內衣尺碼' }]
+const bodyRows = [{ key: 'bust', label: '上胸圍' }, { key: 'under', label: '下胸圍' }, { key: 'waist', label: '腰圍' }, { key: 'hip', label: '臀圍' }]
 const visualRows = [{ key: 'pose', label: '人物姿勢' }, { key: 'quality', label: '照片畫質' }]
 const sourceRows = [{ key: 'name', label: '人物姓名' }, ...groups.flat(), ...bodyRows, { key: 'clothing', label: '服裝風格' }, ...visualRows]
 
@@ -363,6 +359,16 @@ const researchedFacts = computed(() => {
     overrides:p?.overrides || {}, observations:[...(p?.observations || []),...combinedObservations.value], expires:'',
   },true)
 })
+const candidateCup = computed(() => {
+  const name = researchSubject.value?.name
+  if (!name || !extractedName.value?.reliable) return undefined
+  const observations = [...(targetProfile.value?.observations || []), ...combinedObservations.value]
+    .filter(item => item.disclosure === 'official' || item.disclosure === 'event-organizer')
+  return profileFacts({
+    person: { id:0, name_zh:'', name_original:name, name_en:'', aliases:[], birth_date:'', measurements:{} },
+    overrides:{}, observations, expires:'',
+  }, true).cup
+})
 const shownQueries = ref<Partial<LookupAttempt['checks'][number]>[]>([])
 const evidence = shallowRef<PhotoEvidence | null>(null)
 const candidates = ref<string[]>([])
@@ -384,6 +390,10 @@ const corrections = computed(() => { void rev.value; return photoCorrections(pro
 const correctedName = computed(() => (corrections.value.name || getUser(props.photo)?.data.name || '').trim())
 const persona = computed(() => { void rev.value; return browsePersona(mergedPhoto.value, vision.value) })
 const sharedFacts = computed(() => profile.value ? profileFacts(profile.value, true) : {})
+const sizeSourceFacts = computed(() => {
+  const entries = sharedFacts.value
+  return !profile.value && candidateCup.value ? { ...entries, cup:candidateCup.value } : entries
+})
 const referenceFacts = computed(() => {
   if (profile.value || !candidateName.value || referenceName.value !== candidateName.value) return {}
   return Object.fromEntries(publicFactKeys.flatMap(key => {
@@ -429,6 +439,7 @@ const F = (k: string): Field => {
   if (k === 'age' && metadataAge.value != null) return { value: metadataAge.value + ' 歲', src: 'page', note: '原始網頁結構資料' }
   const schemaHeight = evidence.value?.subject_height
   if (k === 'height' && typeof schemaHeight === 'number') return { value: schemaHeight + ' cm', src: 'page', note: '原始網頁結構資料' }
+  if (k === 'cup' && !profile.value && candidateCup.value) return candidateCup.value.field
   if (current.src === 'none' && researchedFacts.value[k] && (profile.value || !size)) return researchedFacts.value[k].field
   if (current.src === 'none' && !size && referenceFacts.value[k]) return referenceFacts.value[k].field
   return current
@@ -459,7 +470,7 @@ const braStandard = computed(() => {
   const value = F('cup')
   if (value.src === 'user') return '手動修正'
   if (value.note !== '原刊尺碼') return '日規'
-  const fact = [...(researchedFacts.value.cup?.history || []),...(sharedFacts.value.cup?.history || [])]
+  const fact = [...(candidateCup.value?.history || []),...(researchedFacts.value.cup?.history || []),...(sharedFacts.value.cup?.history || [])]
     .find(hit=>hit.fields.braLabel===value.value)?.facts?.find(f=>f.key==='braLabel'&&f.value===value.value)
   return standardLabel(fact?.standard)
 })
@@ -510,6 +521,7 @@ const profileStatus = computed(() => {
 })
 function sourceLabel(key: string) {
   const field = F(key)
+  if (field === candidateCup.value?.field) return field.note === '原刊尺碼' ? '候選原刊' : '候選資料'
   if (field.note === '原刊尺碼') return '原刊'
   switch (field.src) {
     case 'official':
@@ -719,10 +731,12 @@ function personGoogleUrl(field?: ResearchField) {
   return publicQueryUrl(field ? `${name} ${terms[field] || '三圍'}` : name,'serper')
 }
 const primaryFields=researchFields
+const canResearchField = (field: ResearchField) => !measurementFields.includes(field) || !!profile.value ||
+  (field === 'cup' && !!extractedName.value?.reliable)
 function runResearch(fields: ResearchField[], refresh = false, resume = false) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return
-  const required = fields.filter(field => !measurementFields.includes(field) || !!profile.value)
+  const required = fields.filter(canResearchField)
   void research.run(subject, required, {
     refresh,resume,
     current(field) {

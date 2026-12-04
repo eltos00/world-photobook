@@ -10,6 +10,7 @@ const terms: Record<string, Record<string, string>> = {
   height: { zh: '身高', en: 'height', ja: '身長', ko: '신장', vi: 'chiều cao', th: 'ส่วนสูง' },
   background: { zh: '官方人物檔案', en: 'agency profile', ja: '所属事務所', ko: '소속사', vi: 'tiểu sử', th: 'ประวัติ' },
   measurements: { zh:'三圍', en:'body measurements', ja:'スリーサイズ', ko:'신체 사이즈', vi:'số đo ba vòng', th:'สัดส่วน' },
+  cup: { zh:'罩杯', en:'bra size', ja:'ブラサイズ', ko:'브라 사이즈', vi:'cỡ áo ngực', th:'ขนาดบรา' },
 }
 const sizes = new Set(['bust','under','waist','hip','cup','braLabel'])
 const cleanName = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0, 70)
@@ -27,7 +28,7 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
   const alias = names.slice(1).find(name => /^[\p{Script=Latin}\p{M} .’'-]+$/u.test(name)) || names[1]
   const name = attempt === 1 && alias ? alias : first
   const lang = language(name, name === first ? hint : '')
-  const task = sizes.has(field) ? 'measurements' : field
+  const task = sizes.has(field) && field !== 'cup' ? 'measurements' : field
   if (task === 'measurements' && attempt === 0) {
     const hanName = names.find(value => /^\p{Script=Han}{2,5}$/u.test(value))
     if (hanName && !['ja','ko'].includes(language(hanName,hint))) return '"' + hanName + '" 三圍'
@@ -37,7 +38,7 @@ export function taskQuery(field: string, names: string[], attempt: number, hint?
     attempt === 1 ? (lang === 'zh' ? term + ' 人物資料' : term + ' profile') :
       (lang === 'zh' ? term + ' 官方' : term + ' official'))
 }
-type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; failure?:boolean; quota?:string; leads?:{url:string;title:string}[] }
+type ResearchResult = { observations?: Observation[]; articles?: ArticleEvidence[]; visited?: string[]; checks?: Record<string,unknown>[]; referenceVersion?: number; cupVersion?:number; failure?:boolean; quota?:string; leads?:{url:string;title:string}[] }
 const articleFactsPresent=(evidence:ArticleEvidence|undefined)=>!!(evidence?.lines?.length || evidence?.eventProfile)
 const valuesFor = (field: string) => field === 'measurements' ? [...sizes] : field === 'name' ? ['aliases'] :
   field === 'background' ? ['background','nationality'] : [field]
@@ -50,6 +51,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const client = db()
   const id = Number(body.personId)
   const confirmed = Number.isSafeInteger(id) && id > 0
+  const cup = requested === 'cup'
   const source = typeof body.source === 'string' ? body.source.slice(0,1200) : ''
   const candidate = cleanName(body.name)
   let key = confirmed ? 'person:' + id : String(body.subject || '')
@@ -76,7 +78,6 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const names = [...new Set((confirmed ? (correction.name ? [correction.name,...String(correction.aliases || '').split('、')] :
     [entry?.name_zh, entry?.name_original, entry?.name_en, ...(entry?.aliases || [])]) : [candidate]).map(cleanName).filter(Boolean))].slice(0,8)
   if (!names.length) throw new Error('缺少可查詢的人名')
-  const knownBirth = validDate(correction.birth || entry?.birth_date || '')
   const now = new Date()
   const cutoff = new Date(now)
   cutoff.setUTCFullYear(now.getUTCFullYear()-18)
@@ -84,20 +85,34 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const prior = current?.attempted || 0
   const former: ResearchResult = current?.result || {}
   const allRows = cached.data.map(row=>row.result as ResearchResult)
+  const encyclopediaReferences = allRows.flatMap(row=>row.observations || [])
+    .filter(item=>{
+      const key = canonical(item.url)
+      return /^wikidata\.org\/entity\/Q[1-9]\d*$/.test(key) &&
+        (item.fields.encyclopediaUrl || key === 'wikidata.org/entity/'+entry?.wikidata_id)
+    })
+  const referenceBirths = new Set(encyclopediaReferences
+    .map(item=>validDate(String(item.fields.birth || ''))).filter(Boolean))
+  const knownBirth = validDate(correction.birth || entry?.birth_date ||
+    (cup && referenceBirths.size === 1 ? [...referenceBirths][0] : ''))
   const matchesBirth = (item: Observation) => !knownBirth || !item.fields.birth || item.fields.birth === knownBirth
   const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])].filter(matchesBirth))
-  const has = (items: Observation[]) => items.some(item => valuesFor(field).some(value => item.fields[value]))
+  const has = (items: Observation[]) => items.some(item => (!cup || confirmed || item.disclosure==='official' || item.disclosure==='event-organizer') &&
+    (cup ? ['cup','braLabel'] : valuesFor(field)).some(value => item.fields[value]))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
   const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
-  if (!body.refresh && !referenceRepair && current && ['found','missing'].includes(current.state))
+  const cupRepair = cup && !former.cupVersion && !has(history)
+  if (!body.refresh && !referenceRepair && !cupRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
   if (!body.refresh && former.quota) return {state:'quota',apiCalls:0,result:former}
   if (!body.refresh && former.failure) return {state:'api-error',apiCalls:0,result:former}
-  const officialUrl = String(correction.officialUrl || history.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
+  const officialReferences = confirmed ? history : encyclopediaReferences.filter(item=>item.fields.birth===knownBirth)
+  const officialUrl = String(correction.officialUrl || officialReferences.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
   const official = canonical(officialUrl)
-  if (knownBirth && new Date(knownBirth) > cutoff || (measurements && (!confirmed || (!knownBirth && (!official || entry?.age_status !== 'confirmed_adult')))))
+  if (knownBirth && new Date(knownBirth) > cutoff || (measurements && (confirmed ?
+    (!knownBirth && (!official || entry?.age_status !== 'confirmed_adult')) : (!cup || !knownBirth))))
     return { state:'missing', apiCalls:0, reason: measurements ? '缺少已核對的成人身分' : '已知未成年' }
-  const claim = await client.rpc('wp_claim_person_research',{ k:key, f:field, manual:body.refresh === true || referenceRepair, prior })
+  const claim = await client.rpc('wp_claim_person_research',{ k:key, f:field, manual:body.refresh === true || referenceRepair || cupRepair, prior })
   if (claim.error) throw new Error('無法排入人物調查')
   if (!claim.data) return { state:'cached', apiCalls:0 }
   const at = now.toISOString()
@@ -170,7 +185,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     if (!has(observations.filter(matchesBirth)) && body.allowSearch !== false && !referenceRepair) {
       const pass = Math.min(2,Math.max(0,Number(body.attempt)||0))
       const alias = names.slice(1).find(name=>name.toLowerCase()!==names[0].toLowerCase())
-      const q = taskQuery(field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
+      const q = taskQuery(cup ? 'cup' : field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
       const lang = q.endsWith(' 三圍') ? 'zh' : language(names[0],body.language)
       const traditional = !/hans|zh[-_]cn/i.test(String(body.language))
       const prefer = body.provider === 'brave' || (body.provider==='dual' && pass%2===1) ? 'brave' : 'serper'
@@ -222,8 +237,12 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     }
   } catch { failure = true; reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
+  if (cup && !confirmed) observations = observations.map(item=>({
+    ...item,fields:Object.fromEntries(Object.entries(item.fields).filter(([key])=>!sizes.has(key) || key==='cup' || key==='braLabel')),
+    facts:item.facts?.filter(fact=>!sizes.has(fact.key) || fact.key==='cup' || fact.key==='braLabel'),
+  })).filter(item=>Object.keys(item.fields).length)
   const state = has(observations) ? 'found' : failure || quota || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
-  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
+  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:cup && apiCalls ? 1 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'),
     ...(failure && state!=='found' ? {failure:true} : {}),...(quota && state!=='found' ? {quota} : {}),
     leads:[...leads.values()].slice(0,12),articleReads:outcomes,at }
