@@ -1,3 +1,4 @@
+import { providerWebEvidence, type ProviderHits } from './web-search-evidence.ts'
 import { commonsSearch } from './commons-search.ts';
 import { researchPerson } from './person-research.ts';
 import { lookupPerson } from './person-profile.ts';
@@ -107,7 +108,7 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
 // ── 各來源的實際呼叫（只取官方 API 回傳的公開資料）──
 const LANG_HL: Record<string, string> = { jp: "ja", ja: "ja", ko: "ko", zh: "zh-tw", "zh-hant": "zh-tw", "zh-hans": "zh-cn", de: "de", en: "en", th: "th", pt: "pt-br", "pt-br": "pt-br", es: "es", fr: "fr" };
 const glOf = (country: string) => (country && country !== "ALL" ? country.toLowerCase() : "");
-interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string; snippets?: string[] }
+interface WebHit { url: string; title: string; desc: string; age?: string; thumb?: string; snippets?: string[]; leads?: {layer:string;text:string}[] }
 interface ImgHit { page_url: string; image_url: string; thumb: string; title: string; desc?: string; alt_text?: string; article_title?: string; site_name?: string; width: number | null; height: number | null }
 
 async function braveWeb(key: string, a: any): Promise<WebHit[]> {
@@ -116,8 +117,7 @@ async function braveWeb(key: string, a: any): Promise<WebHit[]> {
   if (a.lang) p.set("search_lang", a.lang);
   if (a.personEvidence === true) p.set("extra_snippets", "true");
   const j = await fetchJson(`https://api.search.brave.com/res/v1/web/search?${p}`, { headers: { "X-Subscription-Token": key, "Accept-Encoding": "gzip" } }, "Brave");
-  return (j.web?.results || []).map((x: any) => ({ url: x.url, title: x.title, desc: x.description || "", age: x.age || x.page_age || "", thumb: x.thumbnail?.src || "",
-    snippets: Array.isArray(x.extra_snippets) ? x.extra_snippets.filter((line: unknown): line is string=>typeof line==="string").slice(0,5) : undefined }));
+  return providerWebEvidence(j,"brave",a.personEvidence===true);
 }
 async function braveImages(key: string, a: any): Promise<ImgHit[]> {
   const p = new URLSearchParams({ q: a.q, count: String(Math.min(200, a.count || 100)), safesearch: "strict" });
@@ -139,15 +139,7 @@ async function serperWeb(key: string, a: any): Promise<WebHit[]> {
   if (glOf(a.country)) body.gl = glOf(a.country);
   if (LANG_HL[a.lang]) body.hl = LANG_HL[a.lang];
   const j = await fetchJson("https://google.serper.dev/search", { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify(body) }, "Serper");
-  const graph = a.personEvidence === true ? j.knowledgeGraph : null;
-  const graphFields = Object.entries(graph?.attributes || {}).flatMap(([key,value]) =>
-    /^(?:出生(?:日期)?|生日|身高|Born|Birth date|Height)$/i.test(key) && typeof value === "string" && value.length <= 100 ? [key + ": " + value] : []);
-  const graphUrl = typeof graph?.website === "string" ? graph.website : "";
-  const graphName = typeof graph?.title === "string" ? graph.title.trim() : "";
-  return (j.organic || []).map((x: any) => ({
-    url: x.link, title: x.title, desc: x.snippet || "", age: x.date || "",
-    ...(graphName && graphUrl === x.link && graphFields.length ? { snippets: graphFields.map(field=>graphName + " " + field) } : {}),
-  }));
+  return providerWebEvidence(j,"serper",a.personEvidence===true);
 }
 async function serperImages(key: string, a: any): Promise<ImgHit[]> {
   const body: any = { q: a.q, num: 10 };
@@ -238,9 +230,10 @@ async function search(a: any) {
           const type = sourceType(host, `${title} ${desc}`);
           if (type === "repost") { hidden.repost = (hidden.repost || 0) + 1; continue; }
           results.push({ url, title, desc: desc.slice(0, 500), host, age: x.age || "", lang: "", thumb: x.thumb || "", type, provider: k,
-            ...(a.personEvidence === true && x.snippets?.length ? { snippets: x.snippets.map(text=>text.replace(/<[^>]+>/g,"").slice(0,500)) } : {}) });
+            ...(a.personEvidence === true && x.snippets?.length ? { snippets: x.snippets.map(text=>text.replace(/<[^>]+>/g,"").slice(0,500)) } : {}),
+            ...(a.personEvidence===true && x.leads?.length ? {leads:x.leads} : {}) });
         }
-        return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota };
+        return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota, ...(a.personEvidence===true ? {shape:(raw as ProviderHits).shape} : {}) };
       }
       const items = [];
       for (const x of raw as ImgHit[]) {

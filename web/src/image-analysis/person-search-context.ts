@@ -72,7 +72,7 @@ export function startSearchResearch(target:PersonSearchContext, language:string,
   const run = reactive({queue:markRaw(new PersonResearchQueue()),observations:[] as Observation[],
     records:{} as Run['records'],profile:null as Profile|null,subject})
   runs.set(target.searchSessionId,run)
-  const fields = researchFields.filter(field=>target.targetPersonId || !measurementFields.includes(field))
+  const fields = researchFields.filter(field=>field!=='name' && field!=='background' && (target.targetPersonId || !measurementFields.includes(field)))
   return run.queue.run(subject,fields,{
     maxCalls,
     current(field:ResearchField) {

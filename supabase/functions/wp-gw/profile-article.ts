@@ -1,3 +1,4 @@
+import { extractPersonBody, exactPerson } from './person-data-extractor.ts'
 import { parse, type HTMLElement } from 'npm:node-html-parser@7.0.1'
 import { parseRobots } from '../wp-engine/net.ts'
 import { parseMeasurements, parseBirth, validDate, type Fact } from './measurement-parser.ts'
@@ -11,11 +12,11 @@ const hosts = new Set([
 ])
 const headers = { 'User-Agent': 'WorldPhotobook/8.0 (+https://eltos00.github.io/world-photobook/)', Accept: 'text/html, text/plain;q=0.8' }
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
-type Layer = 'structured' | 'meta' | 'table' | 'article'
+type Layer = 'structured' | 'meta' | 'table' | 'article' | 'caption'
 export type EvidenceLine = { text: string; layer: Layer }
 export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[];
-  eventProfile?: { year:number; facts:Omit<Fact,'raw'>[] };
-  profile?: { aliases?: string; nationality?: string; background?: string } }
+  readerVersion?:number; eventProfile?: { year:number; facts:Omit<Fact,'raw'>[] };
+  profile?: { name?:string; aliases?: string; nationality?: string; background?: string } }
 const gates = /cf-challenge|challenge-platform|captcha-container|線上驗證後繼續|登入後即可閱讀|請登入後繼續閱讀|subscribe to continue reading|sign in to (?:continue reading|read this article)|paywall-overlay/i
 const subTitle = /嫩版|越南版|台版|日版|韓版|神似|撞臉|翻版|小(?=(?:昆|周|桂))|lookalike|look-alike/i
 
@@ -143,7 +144,7 @@ function linkedNodes(root: HTMLElement) {
     if (Array.isArray(value)) { for (const node of value.slice(0,40)) walk(node,depth+1); return }
     const node = value as Record<string, unknown>
     nodes.push(node)
-    for (const key of ['@graph','mainEntity','about']) walk(node[key],depth+1)
+    for (const key of ['@graph','mainEntity','about','hasPart']) walk(node[key],depth+1)
   }
   for (const el of root.querySelectorAll('script[type="application/ld+json"]').slice(0,10)) {
     try { walk(JSON.parse(el.rawText)) } catch { /* 避免解析非 JSON 指令 */ }
@@ -157,12 +158,8 @@ function heightValue(input: unknown) {
   const unit = ({ CMT:'cm', MTR:'m', INH:'in' } as Record<string,string>)[String(v.unitCode)] || clean(v.unitText)
   return typeof v.value === 'number' && unit ? `${v.value} ${unit}` : ''
 }
-const format = (node: HTMLElement) => clean(node.text)
 const dateOnly = (value: string) => validDate(value.slice(0,10)) || parseBirth(value)
 const hasData = /身高|身長|신장|height|[上下]?胸[圍围]|腰[圍围]|臀[圍围]|三[圍围]|measurements?|birth|生日|出生|生年月日|bust|waist|hips?|罩杯|尺[碼码]/iu
-const personalBlock = /^\s*(?:小檔案|小档案|個人資料|个人资料|人物檔案|人物資料|基本資料|profile|bio(?:graphy)?)[:：!！\s]*$/iu
-const subjectRow = /^(?:本名|真名|姓名|中[文國国]名|英文名|Full name|Birth name)\s*[:：]/i
-
 export function extractArticle(url: string, html: string, names: string[], official = false): ArticleEvidence {
   const root = parse(html)
   const eventUrl = eventProfileUrl(url)
@@ -174,9 +171,9 @@ export function extractArticle(url: string, html: string, names: string[], offic
   const nodes = linkedNodes(root)
   if (nodes.some(node => node.isAccessibleForFree === false || node.isAccessibleForFree === 'false' ||
       (Array.isArray(node.hasPart) && node.hasPart.some(part => part?.isAccessibleForFree === false)))) throw new ReadError('publisher_restricted')
-  const people = nodes.filter(node => [node['@type']].flat().includes('Person'))
-  const person = people.find(node => relatedSubject(clean(node.name),names))
-  const titleMatches = relatedSubject(title,names)
+  const people = nodes.filter(node => [node['@type']].flat().some(type=>typeof type==='string' && /(?:^|\/)Person$/.test(type)))
+  const person = people.find(node => exactPerson(clean(node.name),names))
+  const titleMatches = relatedSubject(title,names) || exactPerson(clean(root.querySelector('h1')?.text),names)
   if (!titleMatches && !person) throw new ReadError('identity_unconfirmed')
   if (eventUrl) {
     const subject = (value:string) => value.normalize('NFKC').trim().toLocaleLowerCase()
@@ -186,14 +183,15 @@ export function extractArticle(url: string, html: string, names: string[], offic
     const facts = profile[0].structuredText.split('\n').filter(line=>/^(?:生日|身高|三圍)\s*[:：]/u.test(line.trim()))
       .flatMap(line=>parseMeasurements(line.trim()).facts.map(({raw: _raw,...fact})=>fact))
     if (facts.filter(fact=>fact.key==='birth').length!==1) throw new ReadError('identity_unconfirmed')
-    return { url:eventUrl,title,lines:[],eventProfile:{year:2015,facts} }
+    return { url:eventUrl,title,readerVersion:2,lines:[],eventProfile:{year:2015,facts} }
   }
-  const published = [getMeta('article:published_time'),getMeta('datePublished'),...nodes.map(node=>clean(node.datePublished))]
+  const published = [getMeta('article:published_time'),getMeta('datePublished'),clean(root.querySelector('time[itemprop=datePublished],article time')?.getAttribute('datetime')),...nodes.map(node=>clean(node.datePublished))]
     .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$)/)?.slice(1).join('-') || '')
   const profile: NonNullable<ArticleEvidence['profile']> = {}
   const words = (input: unknown) => (Array.isArray(input) ? input : [input]).map(item=>clean(item?.name || item))
     .filter(item=>item.length > 1 && item.length <= 80 && /^[\p{L}\p{M} .・·’'-]+$/u.test(item)).slice(0,6)
   if (person && (people.length === 1 || official)) {
+    profile.name=clean(person.name).slice(0,80)
     const aliases = [...words(person.alternateName), ...words(person.givenName && person.familyName ? '' : person.additionalName)]
     if (aliases.length) profile.aliases = [...new Set(aliases)].join('、')
     const nationality = words(person.nationality)
@@ -235,32 +233,9 @@ export function extractArticle(url: string, html: string, names: string[], offic
       }
     }
   }
-  const articles = root.querySelectorAll('article, [itemprop="articleBody"], .article-content, #articleContent, .content-article, main').filter(el=>el.text.length > 30)
-  const scope = articles.sort((a,b)=>a.text.length-b.text.length).find(el=>subjectMention(el.text.slice(0,5500),names)) || (titleMatches ? root.querySelector('body') : undefined)
-  if (scope) {
-    for (const el of scope.querySelectorAll('nav, footer, aside, script, style, .related, .recommend, [hidden], [data-nosnippet]')) el.remove()
-    const distinct = people.filter(node=>!relatedSubject(clean(node.name),names)).length
-    const rows = scope.querySelectorAll('p, li, tr, dl, h2, h3, h4, strong').slice(0,190)
-    let profileBlock = 0
-    for (const row of rows) {
-      const text = row.tagName==='TR' ? row.querySelectorAll('td,th').map(format).join('：') : format(row)
-      if (!text || text.length>2400) continue
-      if (subjectRow.test(text)) {
-        profileBlock = titleMatches && !distinct && relatedSubject(text,names) ? 10 : 0
-        continue
-      }
-      if (titleMatches && distinct===0 && personalBlock.test(text)) { profileBlock=12; continue }
-      if (profileBlock) profileBlock--
-      const parts=text.match(/[^。！？\n]+[。！？]?/gu) || []
-      for (const part of parts) {
-        if (relatedSubject(part,names) || (profileBlock && !subTitle.test(part)) ||
-            (person && distinct===0 && row.tagName==='TR') || (official && titleMatches && distinct===0 && (row.tagName==='TR'||row.tagName==='DL'))) {
-          push(part,row.tagName==='TR'||row.tagName==='DL'?'table':'article')
-        }
-      }
-    }
-  }
-  return { url,title,published:published || undefined,lines,issues:[...issues],profile }
+  extractPersonBody(root,value=>relatedSubject(value,names),value=>exactPerson(value,names),
+    {titleMatches,unique:people.every(node=>exactPerson(clean(node.name),names)),structured:!!person,official},push,profile)
+  return { url,title,readerVersion:2,published:published || undefined,lines,issues:[...issues],profile }
 }
 
 export async function readArticle(url: string, names: string[], official: boolean) {
