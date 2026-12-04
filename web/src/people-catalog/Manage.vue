@@ -39,8 +39,13 @@
         <a :href="item.photo.page_url" target="_blank" rel="noopener noreferrer" class="gold">{{ item.photo.title || '原始照片來源' }} ↗</a>
         <p>{{ item.reason }}</p>
         <div class="row">
-          <button v-for="id in item.personIds" :key="id" class="btn small" @click="resolve(item,id)">{{ people.find(p=>p.id===id)?.name || '人物' }} · 確認加入</button>
-          <button class="btn small" @click="remove(item.id)">略過</button>
+          <button v-for="id in item.personIds.filter(id=>people.some(person=>person.id===id))" :key="id" class="btn small" :disabled="busy" @click="resolve(item,id)">{{ people.find(p=>p.id===id)?.name }} · 確認加入</button>
+          <select class="select" aria-label="為待確認照片指定其他人物" v-model="pickedPeople[item.id]">
+            <option :value="undefined">指定其他人物</option>
+            <option v-for="person in people" :key="person.id" :value="person.id">{{ person.name }} · {{ person.region }}</option>
+          </select>
+          <button class="btn small" :disabled="!pickedPeople[item.id] || busy" @click="resolve(item,pickedPeople[item.id]!)">確認指定人物</button>
+          <button class="btn small" :disabled="busy" @click="remove(item.id)">略過</button>
         </div>
       </div>
       <p v-if="!pending.length" class="muted">目前沒有待確認照片。</p>
@@ -56,7 +61,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { onMounted, ref, shallowRef } from 'vue'
+import { onMounted, reactive, ref, shallowRef } from 'vue'
 import { parseCatalog, type ImportPlan, type Person } from './import'
 import { commitImport, exportCatalog, linkPhotos, list, listPeople, mergePeople, preview, removePending, restoreCatalog, validateBackup, type Batch, type Pending } from './store'
 const files=shallowRef<File[]>([])
@@ -68,6 +73,7 @@ const status=ref('')
 const busy=ref(false)
 const people=shallowRef<Person[]>([])
 const pending=shallowRef<Pending[]>([])
+const pickedPeople=reactive<Record<string,string|undefined>>({})
 const batches=shallowRef<Batch[]>([])
 const keep=ref('')
 const old=ref('')

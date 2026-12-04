@@ -97,7 +97,9 @@ function comparePlans(plans:ImportPlan[], existing:Person[]) {
       const id=next.externalIds[0]
       const matched=external.get(id.region+'|'+id.id)
       const nameMatches = new Set(personNames(next).flatMap(name=>[...(names.get(normalizeName(name)) || [])]))
-      if ((matched && (!nameMatches.has(matched.id) || matched.birth && next.birth && matched.birth!==next.birth)) ||
+      const priorSourceName=matched?.raw.split('|')[1]?.trim()
+      const sameSourceName=!!priorSourceName && normalizeName(priorSourceName)===normalizeName(next.name)
+      if ((matched && (!(nameMatches.has(matched.id) || sameSourceName) || matched.birth && next.birth && matched.birth!==next.birth)) ||
           [...nameMatches].some(personId=>personId!==matched?.id)) {
         issues.push({row:0,externalId:id.id,name:next.name,reasons:['外部 ID 或姓名與現有資料衝突'],raw:next.raw})
         continue
