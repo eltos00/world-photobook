@@ -201,6 +201,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
         Number(check.apiCalls)>0 && Date.parse(String(check.at))>now.getTime()-30*86400000))
       const publisher = measurements && already(baseQuery,true) ?
         [source,...savedLeads.filter(item=>relatedSubject(item.title,names)).map(item=>item.url)]
+          .sort((a,b)=>Number(articleAllowed(a))-Number(articleAllowed(b)))
           .map(measurementSnippetPublisher).find(site=>site && !already(baseQuery+' site:'+site,true)) : ''
       const q = publisher ? baseQuery+' site:'+publisher : measurements && already(baseQuery) ?
         baseQuery+' '+({zh:'罩杯',ja:'カップ',ko:'컵',vi:'cỡ áo ngực',th:'คัพ'}[lang] || 'bra size') : baseQuery
