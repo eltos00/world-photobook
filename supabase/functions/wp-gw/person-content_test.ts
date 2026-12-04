@@ -59,6 +59,9 @@ Deno.test('尺寸制度與發布版本分開保存',()=>{
   deepStrictEqual(facts('B86/W61/H89'),{bust:86,waist:61,hip:89})
   equal(facts('日規尺碼：B70').braLabel,'B70')
   equal(facts('內衣尺碼：34C').braLabel,'34C')
+  equal(facts('E罩杯').braLabel,'E')
+  equal(facts('E CUP').braLabel,'E')
+  deepStrictEqual(parseMeasurements('胸部從32E躍升至34G').facts.filter(fact=>fact.key==='braLabel').map(fact=>fact.value),['32E','34G'])
   const date='2026-12-04T00:00:00Z'
   const one=articleObservation(extractArticle(source,article('2020-01-01','<h1>林予安</h1><p>三圍：32B、24、34</p>'),['林予安'],true),'nownews.com/news/9020',date,'1993-05-12',true,new Map(),true)
   const two=articleObservation(extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：88、64、90 cm</p>'),['林予安'],true),'nownews.com/news/9020',date,'1993-05-12',true,new Map(),true)
@@ -67,6 +70,12 @@ Deno.test('尺寸制度與發布版本分開保存',()=>{
   equal(two.fields.braLabel,undefined)
   const ref=articleObservation(extractArticle(source,article('2024-01-01','<h1>林予安</h1><p>三圍：88、64、90 cm</p>'),['林予安']), '',date,'1993-05-12',true,new Map(),true)
   equal(ref.fields.bust,undefined)
+  const dated = articleObservation(extractArticle(source,article('2024-01-01',
+    '<p>林予安高中時為 C CUP。</p><p>林予安產後報導記載 E罩杯。</p>'),['林予安']), '',date,'1993-05-12',false,new Map(),true)
+  equal(dated.disclosure,'historical-report')
+  equal(dated.updated,'2024-01-01')
+  equal(dated.fields.braLabel,'E')
+  equal(dated.facts?.some(fact=>fact.value==='C'),false)
 })
 
 Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信原頁',async ()=>{
@@ -91,13 +100,13 @@ Deno.test('僅來源人名的罩杯補查使用已核對的成人日期及可信
   }
   setTestDb(stub as unknown as Parameters<typeof setTestDb>[0])
   try {
-    const request = {field:'cup',name:'林予安',source,language:'zh-TW',readArticles:false}
+    const request = {field:'measurements',name:'林予安',source,language:'zh-TW',readArticles:false}
     const unexpectedSearch = () => { throw new Error('已保存原頁不應再查詢') }
     const result = await researchPerson(request,unexpectedSearch)
     equal(result.state,'found')
     equal(result.apiCalls,0)
     equal(saved?.result.observations[0].fields.braLabel,'34C')
-    equal(saved?.result.observations[0].fields.waist,undefined)
+    equal(saved?.result.observations[0].fields.waist,60.96)
     equal(taskQuery('cup',['林予安'],0,'zh-TW'),'"林予安" 三圍')
     equal(taskQuery('cup',['林予安'],0,'zh-TW'),taskQuery('bust',['林予安'],0,'zh-TW'))
     history=[]

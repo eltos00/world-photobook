@@ -124,7 +124,7 @@ export class PersonResearchQueue {
         const current = options.current(field)
         if (current) this.states[field] = current === 'found' && researchSettings.preferHistory ? 'cached' : current
         else if (!options.refresh && measurementHistory && ['found','missing'].includes(measurementHistory.state) &&
-          (field !== 'cup' || (measurementHistory.result?.cupVersion || 0) >= 3)) this.states[field] = 'missing'
+          (measurementHistory.result?.cupVersion || 0) >= 4) this.states[field] = 'missing'
         else if (!options.refresh && measurementHistory) {
           if (blockedByQuota(measurementHistory)) this.states[field]='quota'
           else if (measurementHistory.result?.failure) this.states[field]='api-error'
@@ -164,8 +164,7 @@ export class PersonResearchQueue {
         set(allowSearch ? 'searching' : 'reading')
         this.status.value = allowSearch ? '正在查詢缺少的公開資料並讀取來源' : '正在解析已取得及允許讀取的來源'
         try {
-          const requestField = task === 'measurements' && targets.includes('cup') ? 'cup' : task
-          const result = await gwCall('person_research',{...subject,field:requestField,attempt:pass,refresh:options.refresh || options.resume || pass>0,readArticles:limits.articles,
+          const result = await gwCall('person_research',{...subject,field:task,attempt:pass,refresh:options.refresh || options.resume || pass>0,readArticles:limits.articles,
             provider,allowSearch,forceSearch:options.refresh && pass===0}) as TaskResult
           if (!alive()) return
           this.calls.value += result.apiCalls || 0

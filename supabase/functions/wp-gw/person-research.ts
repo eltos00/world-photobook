@@ -51,7 +51,6 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const client = db()
   const id = Number(body.personId)
   const confirmed = Number.isSafeInteger(id) && id > 0
-  const cup = requested === 'cup'
   const source = typeof body.source === 'string' ? body.source.slice(0,1200) : ''
   const candidate = cleanName(body.name)
   let key = confirmed ? 'person:' + id : String(body.subject || '')
@@ -94,14 +93,15 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const referenceBirths = new Set(encyclopediaReferences
     .map(item=>validDate(String(item.fields.birth || ''))).filter(Boolean))
   const knownBirth = validDate(correction.birth || entry?.birth_date ||
-    (cup && referenceBirths.size === 1 ? [...referenceBirths][0] : ''))
+    (measurements && referenceBirths.size === 1 ? [...referenceBirths][0] : ''))
   const matchesBirth = (item: Observation) => !knownBirth || !item.fields.birth || item.fields.birth === knownBirth
   const history = mergeObservations([...(legacy?.data?.observations || []), ...allRows.flatMap(row=>row.observations || [])].filter(matchesBirth))
-  const has = (items: Observation[]) => items.some(item => (!cup || confirmed || item.disclosure==='official' || item.disclosure==='event-organizer') &&
-    (cup ? ['cup','braLabel'] : valuesFor(field)).some(value => item.fields[value]))
+  const has = (items: Observation[]) => items.some(item => (!measurements || confirmed ||
+    item.disclosure==='official' || item.disclosure==='event-organizer' || item.disclosure==='historical-report') &&
+    valuesFor(field).some(value => item.fields[value]))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
   const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
-  const cupRepair = cup && (former.cupVersion || 0) < 3 && !has(history)
+  const cupRepair = measurements && (former.cupVersion || 0) < 4
   if (!body.refresh && !referenceRepair && !cupRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
   if (!body.refresh && former.quota) return {state:'quota',apiCalls:0,result:former}
@@ -110,7 +110,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
   const officialUrl = String(correction.officialUrl || officialReferences.find(item=>item.fields.officialUrl)?.fields.officialUrl || '')
   const official = canonical(officialUrl)
   if (knownBirth && new Date(knownBirth) > cutoff || (measurements && (confirmed ?
-    (!knownBirth && (!official || entry?.age_status !== 'confirmed_adult')) : (!cup || !knownBirth))))
+    (!knownBirth && (!official || entry?.age_status !== 'confirmed_adult')) : !knownBirth)))
     return { state:'missing', apiCalls:0, reason: measurements ? '缺少已核對的成人身分' : '已知未成年' }
   const claim = await client.rpc('wp_claim_person_research',{ k:key, f:field, manual:body.refresh === true || referenceRepair || cupRepair, prior })
   if (claim.error) throw new Error('無法排入人物調查')
@@ -148,14 +148,16 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
       observations.push(articleObservation(article,effectiveOfficial,at,knownBirth,entry?.age_status === 'confirmed_adult',diagnoses,true))
     async function readSources(sourceUrls:string[]) {
       if (body.readArticles === false) return
+      const needsReread = (row:NonNullable<typeof sharedArticles.data>[number]) => row.status==='ok' &&
+        (row.evidence?.readerVersion || 0)<3 && (measurements || !articleFactsPresent(row.evidence))
       const urls = [...new Map(sourceUrls.map(url=>eventProfileUrl(url) || url).filter(articleAllowed).map(url=>[canonical(url),url])).entries()]
         .filter(([key])=>!visited.has(key) || (sharedArticles.data || []).some(row=>row.url_key===key &&
-          (row.status==='ok' && row.evidence?.readerVersion!==2 && !articleFactsPresent(row.evidence) || body.refresh===true && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(row.status)))).slice(0,3)
+          (needsReread(row) || body.refresh===true && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(row.status)))).slice(0,3)
       const reads = await Promise.all(urls.map(async ([key,url])=>{
         const oldRow = sharedArticles.data?.find(row=>row.url_key===key)
         const oldStatus = oldRow?.status
         const retrySource = (body.refresh === true && /^(?:robots_unavailable|robots_timeout|robots_network|robots_http_5\d\d|network_or_timeout)$/.test(oldStatus || '')) ||
-          (oldStatus==='ok' && oldRow?.evidence?.readerVersion!==2 && !articleFactsPresent(oldRow?.evidence))
+          (!!oldRow && needsReread(oldRow))
         const claim = retrySource
           ? await client.from('wp_person_research_articles').update({status:'reading'}).eq('subject',keyForArticles).eq('url_key',key).eq('status',oldStatus).select('url_key')
           : await client.from('wp_person_research_articles').upsert({subject:keyForArticles,url_key:key},{onConflict:'subject,url_key',ignoreDuplicates:true}).select('url_key')
@@ -184,20 +186,21 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     const keyForArticles = key
     const savedLeads = [...leads.values()]
     await readSources([effectiveOfficialUrl,...savedLeads.filter(item=>item.aiCitation).map(item=>item.url),source,...savedLeads.map(item=>item.url)])
-    if (!has(observations.filter(matchesBirth)) && body.allowSearch !== false && !referenceRepair) {
+    if ((!has(observations.filter(matchesBirth)) || measurements && body.forceSearch===true) && body.allowSearch !== false && !referenceRepair) {
       const pass = Math.min(2,Math.max(0,Number(body.attempt)||0))
       const alias = names.slice(1).find(name=>name.toLowerCase()!==names[0].toLowerCase())
-      const q = taskQuery(cup ? 'cup' : field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
-      const lang = q.endsWith(' 三圍') ? 'zh' : language(names[0],body.language)
+      const baseQuery = taskQuery(field,names,pass>0 && alias && body.provider!=='dual' ? 1 : 0,body.language)
+      const lang = baseQuery.endsWith(' 三圍') ? 'zh' : language(names[0],body.language)
       const traditional = !/hans|zh[-_]cn/i.test(String(body.language))
       const prefer = body.provider === 'brave' || (body.provider==='dual' && pass%2===1) ? 'brave' : 'serper'
       const exclude = prefer==='brave' ? ['serper','serpapi','gemini'] : ['brave','serpapi','gemini']
       const langCode=({ja:'jp',zh:traditional?'zh-hant':'zh-hans'} as Record<string,string>)[lang] || lang
-      const signature=[prefer,langCode,q.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')].join('|')
-      const already=allRows.some(row=>row.checks?.some(check=>check.provider===prefer &&
-        String(check.query).normalize('NFKC').toLowerCase().replace(/\s+/g,' ')===q.toLowerCase() &&
+      const already=(query:string)=>allRows.some(row=>row.checks?.some(check=>check.provider===prefer &&
+        String(check.query).normalize('NFKC').toLowerCase().replace(/\s+/g,' ')===query.toLowerCase() &&
         Number(check.apiCalls)>0 && Date.parse(String(check.at))>now.getTime()-30*86400000))
-      const receipt=already ? null : await client.rpc('wp_claim_person_query',{k:key,fingerprint:signature})
+      const q = measurements && already(baseQuery) ? baseQuery+' '+({zh:'罩杯',ja:'カップ',ko:'컵',vi:'cỡ áo ngực',th:'คัพ'}[lang] || 'bra size') : baseQuery
+      const signature=[prefer,langCode,q.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')].join('|')
+      const receipt=already(q) ? null : await client.rpc('wp_claim_person_query',{k:key,fingerprint:signature})
       if (receipt?.error) throw new Error('query_receipt')
       if (!receipt?.data) reason='已使用相同搜尋紀錄'
       else {
@@ -243,13 +246,11 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     }
   } catch { failure = true; reason = '讀取來源或搜尋服務失敗' }
   observations = mergeObservations([...(former.observations || []),...observations].filter(matchesBirth))
-  if (cup && !confirmed) observations = observations.map(item=>({
-    ...item,fields:Object.fromEntries(Object.entries(item.fields).filter(([key])=>!sizes.has(key) || key==='cup' || key==='braLabel')),
-    facts:item.facts?.filter(fact=>!sizes.has(fact.key) || fact.key==='cup' || fact.key==='braLabel'),
-  })).filter(item=>Object.keys(item.fields).length)
   const state = has(observations) ? 'found' : failure || quota || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
-  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:cup && apiCalls ? 3 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
-    reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'),
+  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:measurements && (apiCalls || has(observations)) ? 4 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
+    reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason ||
+      (state === 'stopped' ? '本次未送出搜尋' : measurements && diagnoses.has('adult_at_source_unverified') ?
+        '讀到尺碼線索，仍無法核對報導中的成年時期或資料歸屬' : '未取得可靠來源'),
     ...(failure && state!=='found' ? {failure:true} : {}),...(quota && state!=='found' ? {quota} : {}),
     leads:[...leads.values()].slice(0,12),articleReads:outcomes,at }
   const saved = await client.from('wp_person_research_tasks').update({ state, attempted:prior+1, result, lease:null }).eq('subject',key).eq('field',field).eq('lease',claim.data)

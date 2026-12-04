@@ -44,6 +44,13 @@
             <small v-if="shownMeasurements.any" class="muted pp-unit">{{ shownMeasurements.cm }} cm</small>
           </div>
         </div>
+        <details v-if="historicalMeasurements.length" class="pp-more">
+          <summary>三圍／罩杯歷史報導（{{ historicalMeasurements.length }}）</summary>
+          <div v-for="report in historicalMeasurements" :key="observationKey(report)" class="pp-detail">
+            <span>{{ report.updated }} · {{ reportMeasurements(report) }}</span>
+            <a :href="report.url" target="_blank" rel="noopener noreferrer">原始報導 ↗</a>
+          </div>
+        </details>
         <p v-if="minor" class="muted tiny">疑似未成年，身形資訊已隱藏。</p>
         <p v-if="publicState" class="muted tiny" role="status">人物文字關聯 · {{ publicState }}</p>
         <p v-if="presentedResearch.status.value" class="muted tiny" role="status">公開資料查詢 · {{ presentedResearch.status.value }}</p>
@@ -59,11 +66,16 @@
         </details>
         <details v-if="researchSubject" class="pp-more">
           <summary>逐欄位調查 · {{ completedResearch }} 欄已取得或鎖定 · {{ presentedResearch.calls.value }} 次 API</summary>
-          <p v-if="!profile && !minor" class="muted tiny">其餘尺寸欄位需先確認照片人物。</p>
-          <div v-for="field in researchFields" :key="field" class="pp-detail">
+          <div v-for="field in basicResearchFields" :key="field" class="pp-detail">
             <span>{{ researchLabels[field] }} · {{ taskLabels[presentedResearch.states[field] || 'waiting'] }}<small v-if="['missing','api-error','quota'].includes(presentedResearch.states[field] || '') && displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason" class="muted"> · {{ displayedRecords[measurementFields.includes(field) ? 'measurements' : field]?.reason }}</small></span>
             <a class="chip" :href="personGoogleUrl(field)" target="_blank" rel="noopener noreferrer">Google ↗</a>
             <button class="chip" :disabled="minor || presentedResearch.running.value || presentedResearch.states[field] === 'locked' || !canResearchField(field)" @click="runResearch([field],true)">補查</button>
+          </div>
+          <div v-if="!minor" class="pp-detail">
+            <span>三圍／罩杯 · {{ measurementState }}<small v-if="displayedRecords.measurements?.reason" class="muted"> · {{ displayedRecords.measurements.reason }}</small></span>
+            <a class="chip" :href="personGoogleUrl('cup')" target="_blank" rel="noopener noreferrer">Google ↗</a>
+            <button class="chip" :disabled="presentedResearch.running.value || !canResearchField('cup') || measurementLocked"
+              @click="runResearch([...measurementFields],true)">補查三圍</button>
           </div>
           <div v-for="(record, field) in displayedRecords" :key="field" class="pp-source muted tiny">
             <span v-for="check in record?.checks || []" :key="check.query + check.at"><a v-if="publicQueryUrl(check.query,check.provider)" :href="publicQueryUrl(check.query,check.provider)" target="_blank" rel="noopener noreferrer">{{ check.query }} ↗</a>
@@ -458,10 +470,20 @@ const measurementVersions = computed(() => {
   if (minor.value || !profile.value) return []
   const rows = profile.value.person.measurements?.reference_observations
   const entries:Observation[]=[...(Array.isArray(rows) ? rows : []),...profile.value.observations,...combinedObservations.value]
-  return [...new Map(entries.filter(item=>sourceUrl(item.url) &&
+  return [...new Map(entries.filter(item=>sourceUrl(item.url) && item.disclosure!=='historical-report' &&
     ['bust','waist','hip','under','cup','braLabel'].some(field=>item.fields?.[field])).map(item=>[observationKey(item),item])).values()]
     .sort((a,b)=>Number(b.official)-Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
 })
+const historicalMeasurements = computed(() => minor.value ? [] : combinedObservations.value
+  .filter(item=>item.disclosure==='historical-report' && item.updated && sourceUrl(item.url))
+  .sort((a,b)=>b.updated!.localeCompare(a.updated!)))
+function reportMeasurements(item: Observation) {
+  const labels = { bust:'胸圍', under:'下胸圍', waist:'腰圍', hip:'臀圍' }
+  const lines = Object.entries(labels).flatMap(([key,label])=>item.fields[key] ? [label+' '+item.fields[key]+' cm'] : [])
+  const sizes = [...new Set((item.facts || []).filter(fact=>fact.key==='braLabel').map(fact=>fact.value))]
+  const cup = sizes.length ? sizes.join('、') : item.fields.braLabel || item.fields.cup
+  return [...lines,...(cup ? ['原刊罩杯／尺碼 '+cup] : [])].join(' · ')
+}
 const shownMeasurements = computed(() => {
   const fields = ['bust','waist','hip']
   const manual = fields.some(key=>F(key).src==='user')
@@ -727,8 +749,26 @@ watch(() => [props.photo, props.src, open.value, capState.model, capState.auto] 
 onBeforeUnmount(() => { window.removeEventListener('resize', syncViewport); job?.abort(); stopCaption(); clearTimeout(capTimer); clearAppearance() })
 
 const originCache = new Map<string, PhotoEvidence>()
-const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(presentedResearch.states[field] || '')).map(field=>researchLabels[field]))
-const completedResearch = computed(() => researchFields.filter(field=>['cached','found','locked'].includes(presentedResearch.states[field] || '')).length)
+const basicResearchFields = researchFields.filter(field=>!measurementFields.includes(field))
+const measurementStates = computed(() => measurementFields.map(field=>presentedResearch.states[field]))
+const measurementLocked = computed(() => profile.value?.overrides.locked==='1' || targetProfile.value?.overrides.locked==='1' ||
+  measurementStates.value.every(state=>state==='locked'))
+const busyStates = ['searching','reading','parsing'] as const
+const activeResearchFields = computed(() => [
+  ...basicResearchFields.filter(field=>busyStates.some(state=>state===presentedResearch.states[field])).map(field=>researchLabels[field]),
+  ...(busyStates.some(state=>measurementStates.value.includes(state)) ? ['三圍／罩杯'] : []),
+])
+const measurementState = computed(() => {
+  const state = busyStates.find(state=>measurementStates.value.includes(state))
+  if (state) return taskLabels[state]
+  if (measurementLocked.value) return taskLabels.locked
+  if (historicalMeasurements.value.length) return '找到歷史報導'
+  if (measurementStates.value.some(state=>state==='found'||state==='cached')) return '已取得部分資料'
+  const issue = (['quota','api-error','missing','stopped'] as const).find(state=>measurementStates.value.includes(state))
+  return taskLabels[issue || 'waiting']
+})
+const completedResearch = computed(() => basicResearchFields.filter(field=>['cached','found','locked'].includes(presentedResearch.states[field] || '')).length +
+  Number(measurementLocked.value || historicalMeasurements.value.length>0 || measurementStates.value.some(state=>state==='found'||state==='cached')))
 function personGoogleUrl(field?: ResearchField) {
   const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹' }
   const name = researchSubject.value?.name || candidateName.value
@@ -736,7 +776,7 @@ function personGoogleUrl(field?: ResearchField) {
 }
 const primaryFields=researchFields
 const canResearchField = (field: ResearchField) => !measurementFields.includes(field) || !!profile.value ||
-  (field === 'cup' && !!extractedName.value?.reliable)
+  !!extractedName.value?.reliable
 function runResearch(fields: ResearchField[], refresh = false, resume = false) {
   const subject = researchSubject.value
   if (!subject || !open.value || !props.visible || minor.value) return

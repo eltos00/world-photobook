@@ -10,11 +10,12 @@ const hosts = new Set([
   'www.zaobao.com.sg', 'www.elle.com', 'www.vogue.com.tw', 'www.gq.com.tw', 'www.ntdtv.com', 'twice.jype.com',
   'www.mirrormedia.mg', 'v3-lb.mirrormedia.mg', 'xuan.com.my', 'www.nownews.com',
   'www.momoshop.com.tw',
+  'news.cts.com.tw', 'n.yam.com',
 ])
 const headers = { 'User-Agent': 'WorldPhotobook/8.0 (+https://eltos00.github.io/world-photobook/)', Accept: 'text/html, text/plain;q=0.8' }
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 type Layer = 'structured' | 'meta' | 'table' | 'article' | 'caption'
-export type EvidenceLine = { text: string; layer: Layer }
+export type EvidenceLine = { text: string; layer: Layer; adultContext?: boolean }
 export type ArticleEvidence = { url: string; title: string; published?: string; lines: EvidenceLine[]; issues?: string[];
   readerVersion?:number; eventProfile?: { year:number; facts:Omit<Fact,'raw'>[] };
   profile?: { name?:string; aliases?: string; nationality?: string; background?: string } }
@@ -39,7 +40,8 @@ function allowed(url: string) {
   try {
     const current = new URL(url)
     if (current.protocol === 'https:' && !current.port && !current.username && !current.password && hosts.has(current.hostname) &&
-      (current.hostname !== 'www.momoshop.com.tw' || current.pathname.startsWith('/blog/'))) return current
+      (current.hostname !== 'www.momoshop.com.tw' || current.pathname.startsWith('/blog/')) &&
+      (current.hostname !== 'n.yam.com' || /^\/Article\/\d+\/?$/i.test(current.pathname))) return current
   } catch { /* 非網頁網址 */ }
   return null
 }
@@ -161,7 +163,9 @@ function heightValue(input: unknown) {
   return typeof v.value === 'number' && unit ? `${v.value} ${unit}` : ''
 }
 const dateOnly = (value: string) => validDate(value.slice(0,10)) || parseBirth(value)
-const hasData = /身高|身長|신장|height|[上下]?胸[圍围]|腰[圍围]|臀[圍围]|三[圍围]|measurements?|birth|生日|出生|生年月日|bust|waist|hips?|罩杯|尺[碼码]/iu
+const hasData = /身高|身長|신장|height|[上下]?胸[圍围]|腰[圍围]|臀[圍围]|三[圍围]|measurements?|birth|生日|出生|生年月日|bust|waist|hips?|罩杯|尺[碼码]|[A-Z]\s*CUP\b|胸部(?=.{0,12}\d{2,3}[A-Z])/iu
+const adultStage = /成年|產後|产后|哺乳|生下|生完|婚後|婚后|現年|现年|年逾|(?:現年|年約)?(?:[2-9]\d)歲|postpartum|after giving birth/iu
+const youngerStage = /未成年|兒時|儿时|童年|中學|中学|高中|國中|初中|小學|小学|青少年|未滿|學生時|学生时|teenage|high school|childhood/iu
 export function extractArticle(url: string, html: string, names: string[], official = false): ArticleEvidence {
   const root = parse(html)
   const eventUrl = eventProfileUrl(url)
@@ -193,10 +197,10 @@ export function extractArticle(url: string, html: string, names: string[], offic
     const facts = profile[0].structuredText.split('\n').filter(line=>/^(?:生日|身高|三圍)\s*[:：]/u.test(line.trim()))
       .flatMap(line=>parseMeasurements(line.trim()).facts.map(({raw: _raw,...fact})=>fact))
     if (facts.filter(fact=>fact.key==='birth').length!==1) throw new ReadError('identity_unconfirmed')
-    return { url:eventUrl,title,readerVersion:2,lines:[],eventProfile:{year:2015,facts} }
+    return { url:eventUrl,title,readerVersion:3,lines:[],eventProfile:{year:2015,facts} }
   }
   const published = [getMeta('article:published_time'),getMeta('datePublished'),clean(root.querySelector('time[itemprop=datePublished],article time')?.getAttribute('datetime')),...nodes.map(node=>clean(node.datePublished))]
-    .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$)/)?.slice(1).join('-') || '')
+    .map(dateOnly).find(Boolean) || validDate(new URL(url).pathname.match(/(?:^|\/)((?:19|20)\d{2})(\d{2})(\d{2})(?:\/|$|\d{4,8}(?:\/|$))/)?.slice(1).join('-') || '')
   const profile: NonNullable<ArticleEvidence['profile']> = {}
   if (introSubject) profile.name = introSubject
   const words = (input: unknown) => (Array.isArray(input) ? input : [input]).map(item=>clean(item?.name || item))
@@ -221,8 +225,9 @@ export function extractArticle(url: string, html: string, names: string[], offic
     for (const fact of facts) {
       const clip = fact.raw.trim().slice(0,66)
       const count = clip.split(/\s+/).length
-      if (count > budget || !clip || lines.some(line=>line.text===clip)) continue
-      lines.push({text:clip,layer}); budget-=count
+      const adultContext = layer==='article' && relatedSubject(text,names) && adultStage.test(text) && !youngerStage.test(text)
+      if (count > budget || !clip || lines.some(line=>line.text===clip && line.adultContext===adultContext)) continue
+      lines.push({text:clip,layer,adultContext}); budget-=count
       if (lines.length >= 12) break
     }
   }
@@ -246,7 +251,7 @@ export function extractArticle(url: string, html: string, names: string[], offic
   }
   extractPersonBody(root,value=>relatedSubject(value,names),value=>exactPerson(value,names),
     {titleMatches,unique:people.every(node=>exactPerson(clean(node.name),names)),structured:!!person,official},push,profile)
-  return { url,title,readerVersion:2,published:published || undefined,lines,issues:[...issues],profile }
+  return { url,title,readerVersion:3,published:published || undefined,lines,issues:[...issues],profile }
 }
 
 export async function readArticle(url: string, names: string[], official: boolean) {
@@ -283,8 +288,8 @@ export async function readSourceIdentity(url: string) {
     return { ok:false, reason:error instanceof ReadError ? error.message : 'network_or_timeout' }
   }
 }
-export function articleFacts(article: ArticleEvidence): (Fact & {layer:Layer})[] {
+export function articleFacts(article: ArticleEvidence): (Fact & {layer:Layer;adultContext?:boolean})[] {
   if (article.eventProfile) return article.eventProfile.facts.map(fact=>({...fact,layer:'table',raw:''}))
-  return article.lines.flatMap(line=>parseMeasurements(line.text,false).facts.map(fact=>({...fact,layer:line.layer})))
+  return article.lines.flatMap(line=>parseMeasurements(line.text,false).facts.map(fact=>({...fact,layer:line.layer,adultContext:line.adultContext})))
     .filter((fact,i,items)=>items.findIndex(value=>value.key===fact.key && value.value===fact.value && value.standard===fact.standard)===i)
 }

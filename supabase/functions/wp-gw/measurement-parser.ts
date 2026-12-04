@@ -96,6 +96,11 @@ export function parseMeasurements(input: string, allowBare = true) {
   const code = String.raw`(?:\d{2,3}\s*[A-Z]{1,3}|[A-Z]{1,3}\s*\d{2,3}|AA|[A-Z])`
   const labeled = new RegExp(`(?:\\b(?:bra size|cup size)\\b|胸罩尺[碼码]|[內内]衣尺[碼码]|日[規规](?:罩杯|尺[碼码])?|英[規规]|美[規规]|歐[規规]|法[規规]|罩杯|\\b(?:UK|US|EU|JP|FR|JIS)\\b)\\s*[:：=]?\\s*(${code})(?![A-Z0-9])`,'giu')
   for (const match of text.matchAll(labeled)) bra(match[1], match[0], match[0])
+  for (const match of text.matchAll(/(?<![A-Z0-9])(AA|[A-Z])\s*(?:罩杯|\bCUP\b)/giu)) bra(match[1],match[0],'')
+  for (const match of text.matchAll(/(?:胸部|胸圍|胸围|罩杯|內衣尺碼)(?:尺寸|尺碼)?\s*(?:從|从|由)\s*(\d{2,3}[A-Z]{1,3})\s*(?:躍升|跃升|升|增|縮|缩|降|換|换|變|变)?[到至為为]\s*(\d{2,3}[A-Z]{1,3})(?![A-Z0-9])/giu)) {
+    bra(match[1],match[0],'')
+    bra(match[2],match[0],'')
+  }
   for (const match of text.matchAll(/\b(AA|[A-Z])\s*カップ/giu)) bra(match[1],match[0],'JP')
   const standalone = allowBare && text.trim().match(new RegExp(`^(${code})$`,'i'))
   if (standalone) bra(standalone[1],standalone[0],'')
