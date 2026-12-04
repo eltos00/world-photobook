@@ -3,7 +3,7 @@ import { pageInfo, SURNAMES } from '../persona'
 import { diagnostic, requestHost } from './diagnostics'
 import { sourceUrl } from './sizes'
 
-export const NAME_PARSER_VERSION = 3
+export const NAME_PARSER_VERSION = 4
 export type PhotoEvidence = Record<string, unknown>
 const text = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 500) : ''
 const staff = /(?:攝影師?|摄影师?|写真撮影|촬영|記者|记者|編輯|编辑|執筆|作者|文／|写真提供|photo(?:graphy|grapher)? by|written by|reporter|author|editor|ภาพโดย|ảnh:|©)\s*[:：／/]|\b(?:photo(?:graphy)? by|written by)\b|©/iu
@@ -13,7 +13,7 @@ const credit = /^(?:\s*[（(【\[])?\s*(?:攝影師?|摄影师?|記者|记者|�
 const role = /^(?:主角|人物|台灣女星|臺灣女星|女星|藝人|艺人|演員|演员|模特兒|模特儿|姓名|本名|出演|モデル|모델|배우|model|featuring|starring|in this photo|người mẫu|chân dung|นางแบบ|นักแสดง)\s*[:：]?\s*/iu
 export const normalizedPersonName = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
 const normalized = normalizedPersonName
-const headlineAction = /^(?:同框|合照|合影|被(?:要求|問|问|批|指|拍到|傳出|传出|質疑|质疑|邀請|邀请|嫌|封為|封为)|遭(?:要求|批|指|質疑|质疑|邀請|邀请)|性感(?=.{0,14}(?:放送|亮相|登場|現身))|罕見|首度|宣布|現身|亮相|登場|透露|曬出|晒出|分享|公開|大方|受訪|接受|談及|談起|走上|奪下|獲頒|主演|演出|穿著|身穿|在(?=.{1,20}(?:活動|劇中|片中)))/u
+const headlineAction = /^(?:同框|合照|合影|被(?:要求|問|问|批|指|拍到|傳出|传出|質疑|质疑|邀請|邀请|嫌|封為|封为)|遭(?:要求|批|指|質疑|质疑|邀請|邀请)|成(?:為|为)?[^，,。！？!?：「」]{0,12}(?:代言人|代言大使|品牌大使)|性感(?=.{0,14}(?:放送|亮相|登場|現身))|罕見|首度|宣布|現身|亮相|登場|透露|曬出|晒出|分享|公開|大方|受訪|接受|談及|談起|走上|奪下|獲頒|主演|演出|穿著|身穿|在(?=.{1,20}(?:活動|劇中|片中)))/u
 const groupHint=/合照|同框|合影|群像|群照|多人|group (?:photo|portrait)|集合写真|단체 사진/iu
 const attribution=/^(?:圖中(?:人物)?|照片中(?:的)?(?:人物)?|入鏡人物|图中(?:人物)?|图为|圖為|pictured(?: is)?|pictured here|photo subject|写真の人物|사진 속 인물)\s*[:：]?\s*/iu
 const roleQuote = /^[「『【“"]([^」』】”"]{2,20})[」』】”"]\s*/u
@@ -91,7 +91,17 @@ export function namesFromPhoto(photo: PhotoEvidence, knownNames:string[] = [], e
     const line = normalizeHeading(text(input).split(staff)[0].trim()).replace(/[\s，,–—/・－-]+$/u,'')
     if (!line || credit.test(line)) continue
     if (score>=3 && groupHint.test(line)) { grouped=true; if (score>=4) groupImage=true }
-    for (const segment of line.split(/[｜|]/).slice(0, 1)) {
+    const headline = line.split(/[｜|]/)[0]
+    if (score === 3) {
+      // 新聞標題的前置短句可能只有主題。保留引號中的標點，並要求後段具備人名和動作。
+      const clauses = headline.match(/(?:「[^」]*」|『[^』]*』|“[^”]*”|[^。！？!?])+/gu) || []
+      for (const clause of clauses.slice(1)) {
+        const heading = normalizeHeading(clause.trim())
+        if (credit.test(heading)) continue
+        for (const name of headlineNames(heading)) add(name, method, score)
+      }
+    }
+    for (const segment of [headline]) {
       const imageEvidence=score>=4 && attribution.test(segment)
       const fragment=segment.replace(attribution,'')
       if (score>=3) for (const value of knownNames) {
