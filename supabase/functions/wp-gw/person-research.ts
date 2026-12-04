@@ -10,7 +10,7 @@ const terms: Record<string, Record<string, string>> = {
   height: { zh: '身高', en: 'height', ja: '身長', ko: '신장', vi: 'chiều cao', th: 'ส่วนสูง' },
   background: { zh: '官方人物檔案', en: 'agency profile', ja: '所属事務所', ko: '소속사', vi: 'tiểu sử', th: 'ประวัติ' },
   measurements: { zh:'三圍', en:'body measurements', ja:'スリーサイズ', ko:'신체 사이즈', vi:'số đo ba vòng', th:'สัดส่วน' },
-  cup: { zh:'罩杯', en:'bra size', ja:'ブラサイズ', ko:'브라 사이즈', vi:'cỡ áo ngực', th:'ขนาดบรา' },
+  cup: { zh:'內衣', en:'bra size', ja:'ブラサイズ', ko:'브라 사이즈', vi:'cỡ áo ngực', th:'ขนาดบรา' },
 }
 const sizes = new Set(['bust','under','waist','hip','cup','braLabel'])
 const cleanName = (value: unknown) => String(value ?? '').normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} .・·’'-]/gu, '').trim().slice(0, 70)
@@ -101,7 +101,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     (cup ? ['cup','braLabel'] : valuesFor(field)).some(value => item.fields[value]))
   if (!body.refresh && ((!measurements && has(history)) || (field === 'birth' && knownBirth))) return { state:'cached', apiCalls:0, observations:history }
   const referenceRepair = !body.refresh && field === 'birth' && current?.state === 'missing' && !former.referenceVersion
-  const cupRepair = cup && !former.cupVersion && !has(history)
+  const cupRepair = cup && (former.cupVersion || 0) < 2 && !has(history)
   if (!body.refresh && !referenceRepair && !cupRepair && current && ['found','missing'].includes(current.state))
     return { state:current.state, apiCalls:0, result:{...former,observations:former.observations?.filter(matchesBirth)} }
   if (!body.refresh && former.quota) return {state:'quota',apiCalls:0,result:former}
@@ -242,7 +242,7 @@ export async function researchPerson(body: Record<string, unknown>, search: Sear
     facts:item.facts?.filter(fact=>!sizes.has(fact.key) || fact.key==='cup' || fact.key==='braLabel'),
   })).filter(item=>Object.keys(item.fields).length)
   const state = has(observations) ? 'found' : failure || quota || (!apiCalls && (measurements || body.allowSearch===false && !referenceRepair)) ? 'stopped' : 'missing'
-  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:cup && apiCalls ? 1 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
+  const result = { observations, referenceVersion:field === 'birth' ? 1 : former.referenceVersion, cupVersion:cup && apiCalls ? 2 : former.cupVersion, visited:[...visited].slice(-100), checks:checks.slice(-24),
     reasons:Object.fromEntries(diagnoses), reason:state === 'found' ? '' : reason || (state === 'stopped' ? '本次未送出搜尋' : '未取得可靠來源'),
     ...(failure && state!=='found' ? {failure:true} : {}),...(quota && state!=='found' ? {quota} : {}),
     leads:[...leads.values()].slice(0,12),articleReads:outcomes,at }

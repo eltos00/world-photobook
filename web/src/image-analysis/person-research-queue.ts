@@ -124,7 +124,7 @@ export class PersonResearchQueue {
         const current = options.current(field)
         if (current) this.states[field] = current === 'found' && researchSettings.preferHistory ? 'cached' : current
         else if (!options.refresh && measurementHistory && ['found','missing'].includes(measurementHistory.state) &&
-          (field !== 'cup' || measurementHistory.result?.cupVersion)) this.states[field] = 'missing'
+          (field !== 'cup' || (measurementHistory.result?.cupVersion || 0) >= 2)) this.states[field] = 'missing'
         else if (!options.refresh && measurementHistory) {
           if (blockedByQuota(measurementHistory)) this.states[field]='quota'
           else if (measurementHistory.result?.failure) this.states[field]='api-error'

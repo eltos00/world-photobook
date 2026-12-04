@@ -240,7 +240,7 @@ import { captionClothing, readVisualDescription, visualLabels, type VisualKey } 
 import { sourceLanguage } from '../image-analysis/fiction/names'
 import { buildStylePrompt, cleanImageDescription, originalPose } from '../image-analysis/style-prompt'
 import Modal from './Modal.vue'
-import { get } from '../api'
+import { get, gwCall } from '../api'
 import FictionCard from '../image-analysis/fiction/FictionCard.vue'
 
 const props = withDefaults(defineProps<{ photo: any; src: string; loaded: boolean; albumPhotos?: any[]; visible?: boolean; initiallyOpen?: boolean }>(), { visible: true })
@@ -726,7 +726,7 @@ const originCache = new Map<string, PhotoEvidence>()
 const activeResearchFields = computed(() => researchFields.filter(field => ['searching','reading','parsing'].includes(presentedResearch.states[field] || '')).map(field=>researchLabels[field]))
 const completedResearch = computed(() => researchFields.filter(field=>['cached','found','locked'].includes(presentedResearch.states[field] || '')).length)
 function personGoogleUrl(field?: ResearchField) {
-  const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹' }
+  const terms: Partial<Record<ResearchField,string>> = { birth:'出生日期',height:'身高',name:'本名',background:'人物介紹',cup:'內衣' }
   const name = researchSubject.value?.name || candidateName.value
   return publicQueryUrl(field ? `${name} ${terms[field] || '三圍'}` : name,'serper')
 }
@@ -787,7 +787,8 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value, correcte
   const auto=researchSettings.auto && (userOpenedResearch.value || props.initiallyOpen)
   const retry=previous?.[5]!==undefined && previous[5]!==nameRetry.value
   const page=origin.value
-  const base=mergePhotoEvidence(photo,{...preservedPhotoText(photo),source_title:photo.source_title || context?.sourceTitle})
+  const originalText=preservedPhotoText(photo)
+  const base=mergePhotoEvidence(photo,{...originalText,source_title:originalText.source_title || context?.sourceTitle || originalText.article_title})
   let effective=base
   function assignNames(names:ReturnType<typeof namesFromPhoto>) {
     extractedName.value=names
@@ -812,10 +813,14 @@ watch(() => [props.photo, open.value, props.visible, tagRevision.value, correcte
     if (tag!==undefined) profile.value=await readProfile(tag)
     if (ctl.signal.aborted) return
 
-    if (!profile.value && names.association==='unknown' && page) {
+    if (!profile.value && !savedName && page && researchSettings.readArticles) {
       const limit=AbortSignal.any([ctl.signal,AbortSignal.timeout(3200)])
       const originKey=JSON.stringify([NAME_PARSER_VERSION,page,photo.image_url,photo.thumb_url])
-      const result=originCache.get(originKey) || await readOrigin({...photo,page_url:page},limit).catch(()=>null)
+      let result=originCache.get(originKey) || await readOrigin({...photo,page_url:page},limit).catch(()=>null)
+      if ((!Array.isArray(result?.article_body_lines) || !result.article_body_lines.length) && !ctl.signal.aborted) {
+        const source = await gwCall('person_source_text',{url:page}).catch(()=>null)
+        if (source?.ok) result=mergePhotoEvidence(result || {},source.evidence as PhotoEvidence)
+      }
       if (ctl.signal.aborted) return
       if (result) {
         if (originCache.size>=40) originCache.delete(originCache.keys().next().value!)

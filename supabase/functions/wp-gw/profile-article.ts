@@ -9,6 +9,7 @@ const hosts = new Set([
   'features.ltn.com.tw', 'ent.ltn.com.tw', 'istyle.ltn.com.tw', 'news.tvbs.com.tw', 'ent.ebc.net.tw',
   'www.zaobao.com.sg', 'www.elle.com', 'www.vogue.com.tw', 'www.gq.com.tw', 'www.ntdtv.com', 'twice.jype.com',
   'www.mirrormedia.mg', 'v3-lb.mirrormedia.mg', 'xuan.com.my', 'www.nownews.com',
+  'www.momoshop.com.tw',
 ])
 const headers = { 'User-Agent': 'WorldPhotobook/8.0 (+https://eltos00.github.io/world-photobook/)', Accept: 'text/html, text/plain;q=0.8' }
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
@@ -37,7 +38,8 @@ export function relatedSubject(text: string, names: string[]) {
 function allowed(url: string) {
   try {
     const current = new URL(url)
-    if (current.protocol === 'https:' && !current.port && !current.username && !current.password && hosts.has(current.hostname)) return current
+    if (current.protocol === 'https:' && !current.port && !current.username && !current.password && hosts.has(current.hostname) &&
+      (current.hostname !== 'www.momoshop.com.tw' || current.pathname.startsWith('/blog/'))) return current
   } catch { /* 非網頁網址 */ }
   return null
 }
@@ -245,6 +247,31 @@ export async function readArticle(url: string, names: string[], official: boolea
     return { ok:true as const,evidence }
   } catch (error) {
     return { ok:false as const,reason:error instanceof ReadError ? error.message : 'network_or_timeout' }
+  }
+}
+export function identityText(html: string) {
+  const root = parse(html)
+  const meta = (name: string) => clean(root.querySelector(`meta[property="${name}"],meta[name="${name}"]`)?.getAttribute('content'))
+  if (gates.test(html.slice(0,400_000)) || /nosnippet|noarchive/i.test(meta('robots')) ||
+      linkedNodes(root).some(node=>node.isAccessibleForFree===false || node.isAccessibleForFree==='false'))
+    throw new ReadError('publisher_restricted')
+  const article = root.querySelector('[itemprop=articleBody], .entry-content, article')
+  const article_body_lines = (article?.querySelectorAll('p') || [])
+    .filter(p=>!p.closest('aside, nav, footer, .related, .recommend, .advertisement'))
+    .map(p=>clean(p.text).split(/\s+/).slice(0,8).join(' ').slice(0,80)).filter(Boolean).slice(0,3)
+  return {
+    article_title:clean(root.querySelector('h1')?.text || root.querySelector('title')?.text).slice(0,180),
+    og_title:meta('og:title').slice(0,180),
+    article_body_lines,
+  }
+}
+export async function readSourceIdentity(url: string) {
+  if (!articleAllowed(url)) return { ok:false, reason:'host_not_enabled' }
+  try {
+    const source = await articleHtml(url)
+    return { ok:true, evidence:identityText(source.html) }
+  } catch (error) {
+    return { ok:false, reason:error instanceof ReadError ? error.message : 'network_or_timeout' }
   }
 }
 export function articleFacts(article: ArticleEvidence): (Fact & {layer:Layer})[] {
