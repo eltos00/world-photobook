@@ -33,15 +33,27 @@
         <div v-for="(group, i) in groups" :key="i" class="pp-grid" :class="{ four: group.length === 4 }">
           <div v-for="item in group" v-show="item.key !== 'cup' || !minor" :key="item.key">
             <span class="lab">{{ item.label }}</span>
-            <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
-            <small v-if="item.key === 'cup' && F('cup').note === '原刊尺碼'" class="muted pp-unit">{{ braStandard }}</small>
+            <template v-if="item.key === 'cup' && F('cup').src === 'none' && historicalCup">
+              <span class="value">{{ historicalCup.value }}</span>
+              <a class="muted pp-unit" :href="historicalCup.url" target="_blank" rel="noopener noreferrer">歷史報導 {{ historicalCup.updated }} ↗</a>
+            </template>
+            <template v-else>
+              <span class="value">{{ show(item.key) }} <small v-if="F(item.key).src !== 'none'" :class="'source-' + F(item.key).src">{{ sourceLabel(item.key) }}</small></span>
+              <small v-if="item.key === 'cup' && F('cup').note === '原刊尺碼'" class="muted pp-unit">{{ braStandard }}</small>
+            </template>
           </div>
         </div>
-        <div v-if="shownMeasurements.any" class="pp-grid">
-          <div>
+        <div v-if="shownMeasurements.any || shownUnderbust" class="pp-grid">
+          <div v-if="shownMeasurements.any">
             <span class="lab">胸－腰－臀（英吋）</span>
             <span class="value">{{ shownMeasurements.inches }}</span>
-            <small v-if="shownMeasurements.any" class="muted pp-unit">{{ shownMeasurements.cm }} cm</small>
+            <small class="muted pp-unit">{{ shownMeasurements.cm }} cm</small>
+            <a v-if="shownMeasurements.historical" class="muted pp-unit" :href="shownMeasurements.historical.url" target="_blank" rel="noopener noreferrer">歷史報導 {{ shownMeasurements.historical.updated }} ↗</a>
+          </div>
+          <div v-if="shownUnderbust">
+            <span class="lab">下胸圍</span>
+            <span class="value">{{ shownUnderbust.value }}</span>
+            <a v-if="shownUnderbust.historical" class="muted pp-unit" :href="shownUnderbust.historical.url" target="_blank" rel="noopener noreferrer">歷史報導 {{ shownUnderbust.historical.updated }} ↗</a>
           </div>
         </div>
         <details v-if="historicalMeasurements.length" class="pp-more">
@@ -474,9 +486,26 @@ const measurementVersions = computed(() => {
     ['bust','waist','hip','under','cup','braLabel'].some(field=>item.fields?.[field])).map(item=>[observationKey(item),item])).values()]
     .sort((a,b)=>Number(b.official)-Number(a.official) || (b.updated || b.checkedAt).localeCompare(a.updated || a.checkedAt))
 })
-const historicalMeasurements = computed(() => minor.value ? [] : combinedObservations.value
-  .filter(item=>item.disclosure==='historical-report' && item.updated && sourceUrl(item.url))
-  .sort((a,b)=>b.updated!.localeCompare(a.updated!)))
+const historicalMeasurements = computed(() => {
+  if (minor.value) return []
+  const entries = [...(profile.value?.observations || targetProfile.value?.observations || []),...combinedObservations.value]
+  return [...new Map(entries.filter(item=>item.disclosure==='historical-report' && item.updated && sourceUrl(item.url))
+    .map(item=>[observationKey(item),item])).values()].sort((a,b)=>b.updated!.localeCompare(a.updated!))
+})
+const historicalCup = computed(() => {
+  for (const report of historicalMeasurements.value) {
+    const sizes = (report.facts || []).filter(fact=>fact.key==='braLabel')
+      .map(fact=>fieldValue('cup',fact.value)).filter(Boolean)
+    const value = sizes.at(-1) || fieldValue('cup',report.fields.braLabel || report.fields.cup)
+    if (value) return {value,url:report.url,updated:report.updated}
+  }
+})
+const shownUnderbust = computed(() => {
+  const current = F('under')
+  if (current.src!=='none') return {value:current.value,historical:undefined}
+  const historical = historicalMeasurements.value.find(item=>fieldValue('under',item.fields.under))
+  return historical ? {value:historical.fields.under+' cm',historical} : undefined
+})
 function reportMeasurements(item: Observation) {
   const labels = { bust:'胸圍', under:'下胸圍', waist:'腰圍', hip:'臀圍' }
   const lines = Object.entries(labels).flatMap(([key,label])=>item.fields[key] ? [label+' '+item.fields[key]+' cm'] : [])
@@ -487,10 +516,15 @@ function reportMeasurements(item: Observation) {
 const shownMeasurements = computed(() => {
   const fields = ['bust','waist','hip']
   const manual = fields.some(key=>F(key).src==='user')
-  const record=measurementVersions.value.find(item=>fields.some(key=>item.fields[key]))
-  const values=fields.map(key=>centimetres(manual ? (F(key).src==='user' ? show(key) : '') : (record?.fields[key] ? record.fields[key]+' cm' : '')))
+  const record=measurementVersions.value.find(item=>fields.some(key=>fieldValue(key,item.fields[key])))
+  const historical = !manual && !record ? historicalMeasurements.value.find(item=>fields.some(key=>fieldValue(key,item.fields[key]))) : undefined
+  const values=fields.map(key=>{
+    if (manual) return F(key).src==='user' ? centimetres(show(key)) : null
+    const value=fieldValue(key,(record || historical)?.fields[key])
+    return value ? Number(value) : null
+  })
   return { inches:values.map(value=>value===null?'—':measuredInches(value)).join('－'),
-    cm:values.map(value=>value??'—').join('－'), any:values.some(value=>value!==null) }
+    cm:values.map(value=>value??'—').join('－'), any:values.some(value=>value!==null), historical }
 })
 const braStandard = computed(() => {
   const value = F('cup')
