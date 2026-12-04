@@ -72,7 +72,7 @@ export function parseMeasurements(input: string, allowBare = true) {
   }
   const threePatterns = [
     new RegExp(`\\bB\\s*[:=]?\\s*(${amount})\\s*[-/・, ]*W\\s*[:=]?\\s*(${amount})\\s*[-/・, ]*H\\s*[:=]?\\s*(${amount})\\s*(${unit})?`,'giu'),
-    new RegExp(`(?<![\\d.])(${amount}(?:[A-Z]{1,3})?)(?:${sep})(${amount})(?:${sep})(${amount})(?![\\d.])\\s*[（(]?\\s*(${unit})?`,'giu'),
+    new RegExp(`(?<![\\d.])(${amount}(?:[A-Z]{1,3})?)(?:${sep})(${amount})(?:${sep})(${amount})(?!\\d|\\.\\d)\\s*[（(]?\\s*(${unit})?`,'giu'),
   ]
   for (const [i,re] of threePatterns.entries()) for (const match of text.matchAll(re)) {
     const before = text.slice(Math.max(0,match.index! - 35), match.index)
