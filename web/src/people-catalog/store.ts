@@ -1,18 +1,22 @@
 import { ref } from 'vue'
 import { sourceUrl } from '../image-analysis/sizes'
 import { resolvePhotoSource } from '../photo-browsing/photo-source'
+import type { CollectionRun } from './collection'
+import { editablePersonFields, mergeSeedRows, seedManifest, seedPeople } from './seed'
 import { normalizeName, personNames, type ImportPlan, type Issue, type Person } from './import'
 
-const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history'] as const
+const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history','catalog_meta','collection_runs'] as const
 type Store = typeof stores[number]
-export type Photo = { id:string; image_url:string; thumb_url:string; page_url:string; title:string; license:string; artist:string; display:true; source_id?:string; hash?:string; originalUrl?:string; previewUrl?:string; highResolutionUrl?:string; width?:number; height?:number; provider?:string }
-type Link = {id:string; personId:string; photoId:string; removed?:boolean}
+export type Photo = { id:string; image_url:string; thumb_url:string; page_url:string; title:string; license:string; artist:string; display:true; source_id?:string; hash?:string; originalUrl?:string; previewUrl?:string; highResolutionUrl?:string; width?:number; height?:number; provider?:string; acquiredAt?:string }
+type Link = {id:string; personId:string; photoId:string; removed?:boolean; favorite?:boolean}
 export type Album = {id:string; personId:string; title:string; photoIds:string[]}
 type BookLink = Link & {bookId:string}
 export type Pending = {id:string; photo:Photo; personIds:string[]; reason:string}
 export type Batch = {id:string; name:string; version:string; imported:string; rows:number; added:number; updated:number; issues:Issue[]; duplicateWorks:number}
 export const catalogChanged = ref(0)
-let connection: {owner:string;db:Promise<IDBDatabase>}|undefined
+export const catalogOwner=ref('guest')
+const connections=new Map<string,Promise<IDBDatabase>>()
+let manifestRequest:ReturnType<typeof seedManifest>|undefined
 const ownerKey = 'wp-catalog-owner'
 export function allowLocalCatalog(verified = false) {
   try {
@@ -23,23 +27,51 @@ export function allowLocalCatalog(verified = false) {
   } catch { return '' }
 }
 function open() {
-  const owner=allowLocalCatalog()
-  if (!owner) return Promise.reject(new Error('請登入原帳號以開啟本機人物資料庫'))
-  if (connection && connection.owner===owner) return connection.db
-  const request=indexedDB.open('wp-people-catalog-'+owner,2)
+  const owner=catalogOwner.value
+  const existing=connections.get(owner)
+  if (existing) return existing
+  const request=indexedDB.open('wp-people-catalog-'+owner,3)
   request.onupgradeneeded=()=>{
     for (const name of stores) {
       if (request.result.objectStoreNames.contains(name)) continue
       const store=request.result.createObjectStore(name,{keyPath:'id'})
-      if (['person_photos','person_albums','photobook_photos','person_field_history'].includes(name)) store.createIndex('person','personId')
+      if (['person_photos','person_albums','photobook_photos','person_field_history','collection_runs'].includes(name)) store.createIndex('person','personId')
     }
-    const photos=request.transaction!.objectStore('photos')
-    photos.createIndex('source','source_id')
-    photos.createIndex('hash','hash')
+    const tx=request.transaction!
+    const photos=tx.objectStore('photos')
+    if (!photos.indexNames.contains('source')) photos.createIndex('source','source_id')
+    if (!photos.indexNames.contains('hash')) photos.createIndex('hash','hash')
+    const people=tx.objectStore('persons')
+    if (!people.indexNames.contains('seed')) people.createIndex('seed','seedId')
   }
-  const db=result(request)
-  connection={owner,db}
-  return db
+  const ready=result(request).then(async db=>{
+    db.onversionchange=()=>{db.close();connections.delete(owner)}
+    try { await initialize(db) }
+    catch (error) { db.close();throw error }
+    return db
+  }).catch(error=>{connections.delete(owner);throw error})
+  connections.set(owner,ready)
+  return ready
+}
+async function initialize(db:IDBDatabase) {
+  const meta=await execute(db,['catalog_meta'],'readonly',tx=>result(tx.objectStore('catalog_meta').get('seed'))) as {version:number}|undefined
+  try {
+    manifestRequest ||= seedManifest().catch(error=>{manifestRequest=undefined;throw error})
+    const manifest=await manifestRequest
+    if (meta && meta.version>=manifest.version) return
+    const incoming=await seedPeople(manifest)
+    await execute(db,['persons','catalog_meta'],'readwrite',async tx=>{
+      const data=tx.objectStore('catalog_meta')
+      const latest=await result(data.get('seed'))
+      if (latest?.version>=manifest.version) return
+      const people=tx.objectStore('persons')
+      const merged=mergeSeedRows(incoming,await result(people.getAll()))
+      for (const person of merged.records) people.put(person)
+      data.put({id:'seed',version:manifest.version,conflicts:merged.conflicts})
+    })
+  } catch (error) {
+    if (!meta) throw error
+  }
 }
 function result<T>(request:IDBRequest<T>):Promise<T> {
   return new Promise((resolve,reject)=>{
@@ -48,7 +80,9 @@ function result<T>(request:IDBRequest<T>):Promise<T> {
   })
 }
 async function transaction<T>(names:Store[], mode:IDBTransactionMode, work:(tx:IDBTransaction)=>Promise<T>) {
-  const db=await open()
+  return execute(await open(),names,mode,work)
+}
+async function execute<T>(db:IDBDatabase,names:Store[],mode:IDBTransactionMode,work:(tx:IDBTransaction)=>Promise<T>) {
   const tx=db.transaction(names,mode)
   const completion=new Promise<void>((resolve,reject)=>{
     tx.oncomplete=()=>resolve()
@@ -58,7 +92,7 @@ async function transaction<T>(names:Store[], mode:IDBTransactionMode, work:(tx:I
   try {
     const value=await work(tx)
     await completion
-    if (mode==='readwrite') catalogChanged.value++
+    if (mode==='readwrite' && !names.includes('catalog_meta')) catalogChanged.value++
     return value
   } catch (error) {
     try { tx.abort() } catch { /* 交易已結束 */ }
@@ -70,8 +104,11 @@ export function list<T>(name:Store) {
   return transaction([name],'readonly',tx=>result(tx.objectStore(name).getAll()) as Promise<T[]>)
 }
 export function listPeople() {return list<Person>('persons')}
+export function catalogInitialization(){
+  return transaction(['catalog_meta'],'readonly',tx=>result(tx.objectStore('catalog_meta').get('seed')) as Promise<{version:number;conflicts:string[]}|undefined>)
+}
 export function getPerson(id:string) {
-  return transaction(['persons'],'readonly',tx=>result(tx.objectStore('persons').get(id)) as Promise<Person|undefined>)
+  return transaction(['persons'],'readonly',async tx=>{const people=tx.objectStore('persons');return (await result(people.get(id)) || await result(people.index('seed').get(id))) as Person|undefined})
 }
 export async function personCounts() {
   const links=await list<Link>('person_photos')
@@ -97,7 +134,7 @@ function comparePlans(plans:ImportPlan[], existing:Person[]) {
       const id=next.externalIds[0]
       const matched=external.get(id.region+'|'+id.id)
       const nameMatches = new Set(personNames(next).flatMap(name=>[...(names.get(normalizeName(name)) || [])]))
-      const priorSourceName=matched?.raw.split('|')[1]?.trim()
+      const priorSourceName=(matched?.seedName || matched?.raw.split('|')[1]?.trim())
       const sameSourceName=!!priorSourceName && normalizeName(priorSourceName)===normalizeName(next.name)
       if ((matched && (!(nameMatches.has(matched.id) || sameSourceName) || matched.birth && next.birth && matched.birth!==next.birth)) ||
           [...nameMatches].some(personId=>personId!==matched?.id)) {
@@ -129,13 +166,14 @@ export function commitImport(plans:ImportPlan[]) {
     return changes
   })
 }
-export function updatePerson(id:string, patch:Partial<Pick<Person,'name'|'original'|'english'|'aliases'|'birth'|'height'|'locked'|'cover'|'favorite'|'visited'|'cloudId'>>) {
+export function updatePerson(id:string, patch:Partial<Pick<Person,'name'|'original'|'english'|'aliases'|'birth'|'height'|'locked'|'cover'|'coverLocked'|'favorite'|'visited'|'cloudId'>>) {
   return transaction(['persons','person_field_history'],'readwrite',async tx=>{
     const store=tx.objectStore('persons')
     const before=await result(store.get(id)) as Person|undefined
     if (!before || before.mergedInto) throw new Error('找不到人物')
     const visitedOnly=Object.keys(patch).length===1 && patch.visited
-    const after={...before,...patch,updated:visitedOnly ? before.updated : new Date().toISOString()}
+    const edited=[...new Set([...(before.edited || []),...editablePersonFields.filter(key=>Object.prototype.hasOwnProperty.call(patch,key) && JSON.stringify(patch[key])!==JSON.stringify(before[key]))])]
+    const after={...before,...patch,edited,updated:visitedOnly ? before.updated : new Date().toISOString()}
     if (!visitedOnly) tx.objectStore('person_field_history').put({id:crypto.randomUUID(),personId:id,at:after.updated,before})
     store.put(after)
     return after
@@ -187,7 +225,7 @@ export function linkPhotos(personId:string, items:Photo[], automatic=false) {
         (photo.hash && await result(photos.index('hash').getKey(photo.hash))) ||
         (photo.source_id && await result(photos.index('source').getKey(photo.source_id)))
       const photoId=String(existingKey || photo.id)
-      if (!existingKey) photos.add(photo)
+      if (!existingKey) photos.add({...photo,acquiredAt:photo.acquiredAt || new Date().toISOString()})
       const id=JSON.stringify([personId,photoId])
       const prior=await result(links.get(id)) as Link|undefined
       if (!prior || (prior.removed && !automatic)) links.put({id,personId,photoId} satisfies Link)
@@ -221,7 +259,7 @@ export function personPhotos(personId:string) {
     return photos.filter((photo):photo is Photo=>!!photo)
   })
 }
-export function byPerson<T>(name:'person_albums'|'photobook_photos'|'person_field_history',id:string) {
+export function byPerson<T>(name:'person_albums'|'photobook_photos'|'person_field_history'|'collection_runs',id:string) {
   return transaction([name],'readonly',tx=>result(tx.objectStore(name).index('person').getAll(id)) as Promise<T[]>)
 }
 export function saveAlbum(personId:string,title:string,photoIds:string[]) {
@@ -234,6 +272,25 @@ export function addBookPhotos(personId:string,bookId:string,photoIds:string[]) {
     for (const photoId of photoIds) tx.objectStore('photobook_photos').put({id:JSON.stringify([personId,bookId,photoId]),personId,bookId,photoId} satisfies BookLink)
   })
 }
+
+export function saveCollection(run:CollectionRun) {
+  return transaction(['collection_runs'],'readwrite',async tx=>{
+    await result(tx.objectStore('collection_runs').put(run))
+  })
+}
+export function favoritePhoto(personId:string,photoId:string,favorite:boolean) {
+  return transaction(['person_photos'],'readwrite',async tx=>{
+    const store=tx.objectStore('person_photos')
+    const link=await result(store.get(JSON.stringify([personId,photoId]))) as Link|undefined
+    if (link && !link.removed) store.put({...link,favorite})
+  })
+}
+export function favoritePhotoIds(personId:string) {
+  return transaction(['person_photos'],'readonly',async tx=>{
+    const links=await result(tx.objectStore('person_photos').index('person').getAll(personId)) as Link[]
+    return links.filter(link=>!link.removed && link.favorite).map(link=>link.photoId)
+  })
+}
 export function savePending(photo:Photo,personIds:string[],reason:string) {
   return transaction(['pending_matches'],'readwrite',async tx=>{tx.objectStore('pending_matches').put({id:photo.id,photo,personIds,reason} satisfies Pending)})
 }
@@ -241,17 +298,18 @@ export function removePending(id:string) {
   return transaction(['pending_matches'],'readwrite',async tx=>{tx.objectStore('pending_matches').delete(id)})
 }
 export async function exportCatalog() {
-  const rows=await Promise.all(stores.map(name=>list<Record<string,unknown>>(name)))
+  const rows=await Promise.all(stores.map(name=>name==='catalog_meta' ? Promise.resolve([]) : list<Record<string,unknown>>(name)))
   return {format:'wp-people-catalog',version:1,stores:Object.fromEntries(stores.map((name,i)=>[name,rows[i]]))}
 }
 export function validateBackup(value:unknown) {
   if (!value || typeof value!=='object') throw new Error('備份格式無效')
-  const backup=value as Awaited<ReturnType<typeof exportCatalog>>
+  const input=value as Awaited<ReturnType<typeof exportCatalog>>
+  const backup:Awaited<ReturnType<typeof exportCatalog>>={...input,stores:{catalog_meta:[],collection_runs:[],...input.stores}}
   if (backup.format!=='wp-people-catalog' || backup.version!==1 || !backup.stores ||
       stores.some(name=>!Array.isArray(backup.stores[name]) || backup.stores[name].some(row=>!row || typeof row.id!=='string')))
     throw new Error('請選擇由人物資料庫匯出的完整 JSON 備份')
   for (const row of backup.stores.persons) {
-    if (typeof row.name!=='string' || !['TW','JP'].includes(String(row.region)) ||
+    if (typeof row.name!=='string' || !/^[A-Z]{2}$/.test(String(row.region)) ||
         !Array.isArray(row.aliases) || !row.aliases.every(alias=>typeof alias==='string') ||
         !Array.isArray(row.works) || !Array.isArray(row.externalIds) || !Array.isArray(row.categories))
       throw new Error('備份包含無效人物資料')
@@ -260,18 +318,35 @@ export function validateBackup(value:unknown) {
   return backup
 }
 export function restoreCatalog(backup:Awaited<ReturnType<typeof exportCatalog>>) {
-  return transaction([...stores],'readwrite',async tx=>{
+  return transaction(stores.filter(name=>name!=='catalog_meta'),'readwrite',async tx=>{
     const stored=new Map<string,Set<IDBValidKey>>()
-    for (const name of stores) stored.set(name,new Set(await result(tx.objectStore(name).getAllKeys())))
+    for (const name of stores.filter(name=>name!=='catalog_meta')) stored.set(name,new Set(await result(tx.objectStore(name).getAllKeys())))
     const people=await result(tx.objectStore('persons').getAll()) as Person[]
-    const ids=new Set(people.flatMap(p=>p.externalIds.map(x=>x.region+'|'+x.id)))
+    const byExternal=new Map(people.flatMap(p=>p.externalIds.map(key=>[key.region+'|'+key.id,p] as const)))
     const rejected=new Set<string>()
+    const remapped=new Map<string,string>()
+    const persons=tx.objectStore('persons')
     for (const p of backup.stores.persons as Person[]) {
-      if (!stored.get('persons')!.has(p.id) && p.externalIds.some(x=>ids.has(x.region+'|'+x.id))) rejected.add(p.id)
+      const prior=people.find(item=>item.id===p.id)
+      const candidates=new Set(p.externalIds.map(key=>byExternal.get(key.region+'|'+key.id)).filter(Boolean))
+      const match=prior || (candidates.size===1 ? [...candidates][0] : undefined)
+      if (!match) { if (candidates.size) rejected.add(p.id);continue }
+      const sourceName=p.seedName || p.raw?.split('|')[1]?.trim() || p.name
+      if (!prior && normalizeName(sourceName)!==normalizeName(match.seedName || match.name)) {rejected.add(p.id);continue}
+      remapped.set(p.id,match.id)
+      if (match.id===match.seedId && match.created===match.updated && !match.favorite && !match.locked && !match.cover) {
+        persons.put({...match,...p,id:match.id,seedId:match.seedId,seedName:match.seedName})
+      }
     }
-    for (const name of stores) for (const row of backup.stores[name]) {
-      if (stored.get(name)!.has(row.id as string) || name==='persons' && rejected.has(row.id as string) ||
-          rejected.has(String(row.personId || ''))) continue
+    for (const name of stores.filter(name=>name!=='catalog_meta')) for (const entry of backup.stores[name]) {
+      const personId=String(entry.personId || '')
+      if (rejected.has(String(entry.id)) || rejected.has(personId) || name==='persons' && remapped.has(String(entry.id))) continue
+      const row={...entry}
+      if (remapped.has(personId)) row.personId=remapped.get(personId)
+      if (Array.isArray(row.personIds)) row.personIds=row.personIds.filter(id=>!rejected.has(id)).map(id=>remapped.get(id) || id)
+      if (name==='person_photos') row.id=JSON.stringify([row.personId,row.photoId])
+      if (name==='photobook_photos') row.id=JSON.stringify([row.personId,row.bookId,row.photoId])
+      if (stored.get(name)!.has(row.id as string)) continue
       tx.objectStore(name).put(row)
       stored.get(name)!.add(row.id as string)
     }

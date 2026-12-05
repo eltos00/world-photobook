@@ -2,6 +2,10 @@
   <div class="page">
     <router-link class="gold" to="/people">← 人物圖鑑</router-link>
     <h1 class="page-title">人物資料庫管理</h1>
+    <p v-if="seed" class="muted">內建資料版本 {{ seed.version }} · {{ people.length }} 名人物</p>
+    <details v-if="seed?.conflicts.length"><summary>內建更新待確認（{{ seed.conflicts.length }}）</summary>
+      <p v-for="id in seed.conflicts" :key="id">{{ id }} · 與本機人物姓名或來源不一致</p>
+    </details>
     <section class="panel">
       <h2 class="serif">匯入或還原</h2>
       <label class="field">匯入 TXT 或 JSON<input type="file" accept=".txt,.json" multiple @change="selectFiles" /></label>
@@ -63,7 +67,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, shallowRef } from 'vue'
 import { parseCatalog, type ImportPlan, type Person } from './import'
-import { commitImport, exportCatalog, linkPhotos, list, listPeople, mergePeople, preview, removePending, restoreCatalog, validateBackup, type Batch, type Pending } from './store'
+import { catalogInitialization, commitImport, exportCatalog, linkPhotos, list, listPeople, mergePeople, preview, removePending, restoreCatalog, validateBackup, type Batch, type Pending } from './store'
 const files=shallowRef<File[]>([])
 const version=ref('')
 const changes=shallowRef<Awaited<ReturnType<typeof preview>>>([])
@@ -72,6 +76,7 @@ const backup=shallowRef<ReturnType<typeof validateBackup>>()
 const status=ref('')
 const busy=ref(false)
 const people=shallowRef<Person[]>([])
+const seed=shallowRef<Awaited<ReturnType<typeof catalogInitialization>>>()
 const pending=shallowRef<Pending[]>([])
 const pickedPeople=reactive<Record<string,string|undefined>>({})
 const batches=shallowRef<Batch[]>([])
@@ -82,7 +87,8 @@ async function run(action:()=>Promise<void>) {
   try {await action()} catch(error) {status.value=(error as Error).message} finally {busy.value=false}
 }
 async function load() {
-  const [persons,queued,imports]=await Promise.all([listPeople(),list<Pending>('pending_matches'),list<Batch>('import_batches')])
+  const [persons,queued,imports,initialized]=await Promise.all([listPeople(),list<Pending>('pending_matches'),list<Batch>('import_batches'),catalogInitialization()])
+  seed.value=initialized
   people.value=persons.filter(p=>!p.mergedInto).sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant'))
   pending.value=queued
   batches.value=imports.sort((a,b)=>b.imported.localeCompare(a.imported))

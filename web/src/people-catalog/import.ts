@@ -7,13 +7,13 @@ const categoryRules: [RegExp,string][] = [
   [/主持|主播/u,occupations[6]], [/網紅|創作者|實況主/u,occupations[7]], [/cosplayer|cosplay/iu,occupations[8]],
   [/\bAV|成人演藝/u,occupations[9]],
 ]
-export type Region = 'TW'|'JP'
+export type Region = string
 export type ExternalId = { region:Region; id:string; version:string }
 export type Work = { id:string; title:string; original:string|null; year:number|null; publisher:string|null; type:string; isbn:string|null; verification:string }
 export type Person = {
   id:string; externalIds:ExternalId[]; region:Region; name:string; original:string|null; english:string|null;
   aliases:string[]; categories:string[]; birth:string|null; height:number|null; verification:string; reference:Record<string,string|null>;
-  raw:string; works:Work[]; updated:string; visited?:string; favorite?:boolean; cover?:string; cloudId?:number;
+  raw:string; works:Work[]; updated:string; visited?:string; favorite?:boolean; cover?:string|null; coverLocked?:boolean; created?:string; seedId?:string; seedName?:string; edited?:string[]; cloudId?:number;
   locked?:boolean; mergedInto?:string
 }
 export type Issue = { row:number; externalId:string; name:string; reasons:string[]; raw:string }
@@ -64,7 +64,7 @@ function japan(c:string[]) {
 export function parseCatalog(text:string, name:string, version:string, now=new Date()):ImportPlan {
   const lines = text.replace(/^\uFEFF/u,'').split(/\r?\n/u)
   const key = (s:string) => s.split('|').map(x=>x.trim()).join('|')
-  const region=(Object.keys(headers) as Region[]).find(region=>key(headers[region])===key(lines[0] || ''))
+  const region=(Object.keys(headers) as (keyof typeof headers)[]).find(region=>key(headers[region])===key(lines[0] || ''))
   if (!region) throw new Error('標題與台灣或日本 TXT 欄位不相符')
   const plan:ImportPlan={region,version,name,rows:0,issues:[],entries:[],duplicateWorks:0}
   const input = lines.slice(1).flatMap((raw,i)=>raw.trim() ? [{raw,row:i+2,c:raw.split('|').map(x=>x.trim())}] : [])
