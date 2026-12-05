@@ -1,51 +1,91 @@
 <template>
   <div class="page">
-    <h1 class="page-title">人物圖鑑</h1>
-    <div class="row actions">
-      <router-link to="/people/manage" class="btn small">資料庫管理</router-link>
-      <router-link to="/cloud-people" class="btn small">雲端人物</router-link>
+    <header class="row catalog-head">
+      <h1 class="page-title">人物圖鑑</h1>
+      <router-link to="/people/manage" class="icon-btn" aria-label="人物資料庫管理"><Icon name="settings" /></router-link>
+    </header>
+    <input v-model.trim="query" class="input name-search" aria-label="搜尋姓名或別名" placeholder="搜尋姓名、藝名、原文姓名" />
+    <div class="region-tabs" aria-label="人物分類">
+      <button v-for="entry in regions" :key="entry.id" class="chip" :class="{on:!favoriteOnly && region===entry.id}" :aria-pressed="!favoriteOnly && region===entry.id"
+        @click="region=entry.id;favoriteOnly=false">{{ entry.name }}</button>
+      <button class="chip" :class="{on:favoriteOnly}" :aria-pressed="favoriteOnly" @click="region='';favoriteOnly=!favoriteOnly">我的收藏</button>
     </div>
-    <div class="filters">
-      <input v-model.trim="query" class="input" aria-label="搜尋姓名或別名" placeholder="搜尋姓名或別名" />
-      <select v-model="region" class="select" aria-label="地區"><option value="">全部地區</option><option value="TW">台灣</option><option value="JP">日本</option></select>
-      <select v-model="occupation" class="select" aria-label="職業"><option value="">全部職業</option><option v-for="job in occupations" :key="job">{{ job }}</option></select>
-      <select v-model="sort" class="select" aria-label="排序"><option v-for="(label,key) in sortLabels" :key="key" :value="key">{{ label }}</option></select>
-      <select v-model="photoFilter" class="select" aria-label="照片篩選"><option value="">全部人物</option><option value="has">已有照片</option><option value="empty">尚無照片</option></select>
-      <label><input v-model="favoriteOnly" type="checkbox" /> 只看已收藏</label>
-    </div>
-    <div class="row actions">
-      <span class="muted">共 {{ filtered.length }} 名</span>
-      <label class="only-mobile">手機欄數
-        <select v-model.number="columns" class="select" aria-label="手機欄數"><option :value="2">2 欄</option><option :value="3">3 欄</option><option :value="4">4 欄</option></select>
-      </label>
-    </div>
-    <div v-if="error" class="empty" role="alert">{{ error }}</div>
-    <div v-else-if="!filtered.length" class="empty">{{ people.length ? '沒有符合條件的人物。' : '尚無本機人物，請到資料庫管理匯入 TXT 或 JSON。' }}</div>
+    <details class="advanced">
+      <summary><span><span>共 {{ filtered.length }} 名</span> <span class="muted">· {{ sortLabels[sort] }}</span></span><span class="gold">進階篩選</span></summary>
+      <div class="filters">
+        <select v-model="occupation" class="select" aria-label="職業"><option value="">全部職業</option><option v-for="job in occupations" :key="job">{{ job }}</option></select>
+        <select v-model="sort" class="select" aria-label="排序"><option v-for="(label,key) in sortLabels" :key="key" :value="key">{{ label }}</option></select>
+        <select v-model="photoFilter" class="select" aria-label="照片篩選"><option value="">全部人物</option><option value="has">已有照片</option><option value="empty">尚無照片</option></select>
+        <select v-model.number="columns" class="select only-mobile" aria-label="手機欄數"><option :value="2">2 欄</option><option :value="3">3 欄</option><option :value="4">4 欄</option></select>
+        <router-link v-if="authState.isOwner" to="/cloud-people" class="btn small">雲端人物</router-link>
+      </div>
+    </details>
+    <div v-if="error" class="empty" role="alert">{{ error }} <button class="btn small" @click="load">重試</button></div>
+    <div v-else-if="!filtered.length" class="empty">{{ loading ? '載入內建人物資料…' : '沒有符合條件的人物。' }}</div>
     <div v-else ref="grid" class="catalog-grid" :style="{ '--columns': gridColumns, '--row-height': rowHeight+'px', '--grid-gap': gap+'px' }">
       <div v-if="windowRows.start" class="space" :style="{ height: spacer(windowRows.start)+'px' }" aria-hidden="true"></div>
-      <router-link v-for="{person, count} in displayed" :key="person.id" :to="{name:'catalog-person',params:{id:person.id}}" class="person-card">
-        <div class="cover">
-          <img v-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" />
-          <span v-else class="serif" aria-hidden="true">{{ person.name.charAt(0) }}</span>
+      <article v-for="{person, count} in displayed" :key="person.id" class="person-card"
+        @pointerdown="beginHold($event,person)" @pointerup="clearHold" @pointercancel="clearHold" @pointermove="moveHold"
+        @contextmenu.prevent="menuPerson=person">
+        <router-link class="card-link" :to="{name:'catalog-person',params:{id:person.id}}" @click="guardClick">
+          <div class="cover">
+            <img v-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" />
+            <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
+          </div>
+          <b>{{ person.name }} <small v-if="person.favorite" class="gold" aria-label="已收藏">♥</small></b>
+          <small class="muted" :title="person.categories.join('、')">{{ person.categories.join('、') }}</small>
+        </router-link>
+        <div class="card-actions"><small class="muted">{{ count }} 張</small>
+          <router-link class="icon-btn" :aria-label="'蒐集 '+person.name+' 的照片'" :to="{name:'catalog-person',params:{id:person.id},query:{collect:'1'}}">
+            <Icon name="search" :size="16" />
+          </router-link>
         </div>
-        <b>{{ person.name }} <small v-if="person.favorite" class="gold" aria-label="已收藏">♥</small></b>
-        <small v-if="nativeName(person)" class="muted">{{ nativeName(person) }}</small>
-        <small class="muted">{{ person.region === 'TW' ? '台灣' : '日本' }} · {{ person.categories.join('、') }}</small>
-        <small>{{ count }} 張 · {{ person.works.length }} 本</small>
-      </router-link>
+      </article>
       <div v-if="windowRows.after" class="space" :style="{ height: spacer(windowRows.after)+'px' }" aria-hidden="true"></div>
     </div>
+    <Modal :open="!!menuPerson" :title="menuPerson?.name || '人物操作'" @close="menuPerson=undefined">
+      <div v-if="menuPerson" class="row">
+        <router-link class="btn" :to="{name:'catalog-person',params:{id:menuPerson.id},query:{collect:'1'}}" @click="menuPerson=undefined">蒐集照片</router-link>
+        <button class="btn" @click="toggleFavorite">{{ menuPerson.favorite ? '取消收藏人物' : '收藏人物' }}</button>
+      </div>
+    </Modal>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import Icon from '../components/Icon.vue'
+import Modal from '../components/Modal.vue'
+import { authState } from '../api'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 import { normalizeName, occupations, personNames, type Person } from './import'
-import { catalogChanged, listPeople, personCounts, getPhoto } from './store'
+import { catalogChanged, listPeople, personCounts, getPhoto, updatePerson } from './store'
 defineOptions({name:'CatalogDirectory'})
 const people=shallowRef<Person[]>([])
 const counts=shallowRef(new Map<string,number>())
 const error=ref('')
+const loading=ref(true)
+const regionNames=new Intl.DisplayNames(['zh-Hant'],{type:'region'})
+const regions=computed(()=>[
+  {id:'',name:'全部'},{id:'TW',name:'台灣'},{id:'JP',name:'日本'},
+  ...[...new Set(people.value.map(person=>person.region))].filter(id=>/^[A-Z]{2}$/.test(id) && id!=='TW' && id!=='JP')
+    .map(id=>({id,name:regionNames.of(id) || id})),
+])
+const menuPerson=shallowRef<Person>()
+let hold=0, x=0, y=0, suppressClick=0
+function clearHold(){window.clearTimeout(hold)}
+function beginHold(event:PointerEvent,person:Person){
+  clearHold()
+  if (event.button!==0) return
+  x=event.clientX;y=event.clientY
+  hold=window.setTimeout(()=>{menuPerson.value=person;suppressClick=Date.now()+1000},520)
+}
+function moveHold(event:PointerEvent){if(Math.hypot(event.clientX-x,event.clientY-y)>10) clearHold()}
+function guardClick(event:MouseEvent){if(Date.now()<suppressClick) event.preventDefault()}
+async function toggleFavorite(){
+  const person=menuPerson.value
+  if (!person) return
+  try {await updatePerson(person.id,{favorite:!person.favorite});menuPerson.value=undefined} catch(e){error.value=(e as Error).message}
+}
 const query=ref(''),region=ref(''),occupation=ref(''),photoFilter=ref('')
 const sortLabels={name:'姓名排序',young:'年齡由小至大',old:'年齡由大至小',visited:'最近瀏覽',updated:'最近更新',photos:'照片數量',works:'寫真作品數量',favorite:'收藏優先'}
 const sort=ref<keyof typeof sortLabels>('name')
@@ -62,7 +102,6 @@ const gap=computed(()=>mobile.value ? 10 : 18)
 const rowHeight=computed(()=>Math.ceil((width.value-gap.value*(gridColumns.value-1))/gridColumns.value*4/3)+87)
 const rowPitch=computed(()=>rowHeight.value+gap.value)
 const covers=shallowRef<Record<string,string>>({})
-const nativeName=(p:Person)=>p.original!==p.name && p.original || p.english || ''
 const indexed=computed(()=>people.value.map(person=>({person,names:personNames(person).map(normalizeName),
  count:counts.value.get(person.id) || 0,age:person.birth ? ageFromBirth(person.birth) : null})))
 const filtered=computed(()=>{
@@ -112,6 +151,7 @@ function detach() {
   window.removeEventListener('scroll',measure)
   window.removeEventListener('resize',measure)
   cancelAnimationFrame(frame)
+  clearHold()
 }
 async function load() {
   try {
@@ -119,7 +159,7 @@ async function load() {
     people.value=records.filter(p=>!p.mergedInto)
     counts.value=photoCounts
     error.value=''
-  } catch (e) {error.value=(e as Error).message}
+  } catch (e) {error.value=(e as Error).message} finally {loading.value=false}
 }
 onMounted(attach)
 onActivated(()=>{attach();void load()})
@@ -146,7 +186,12 @@ watch(displayed,async(items,_,cleanup)=>{
 })
 </script>
 <style scoped>
-.actions { margin:12px 0 }
+.catalog-head {justify-content:space-between;align-items:center}.catalog-head h1{margin-bottom:12px}
+.name-search {width:100%}.region-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:12px 0}
+.region-tabs .chip{min-width:0;padding-inline:4px;justify-content:center}.advanced{margin:8px 0}.advanced summary{display:flex;justify-content:space-between;gap:6px;cursor:pointer;font-size:.9rem}
+.advanced .filters{margin-top:7px}.card-link{display:grid;gap:4px;min-width:0}
+.card-actions{display:flex;justify-content:space-between;align-items:center;padding:0 4px}.card-actions .icon-btn{width:32px;height:32px;min-height:32px}
+.placeholder{display:grid;place-items:center;gap:5px}.placeholder small{font-size:11px;color:var(--muted)}
 .filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:center}
 .catalog-grid {display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr));gap:var(--grid-gap); margin-top:12px}
 .space {grid-column:1/-1}

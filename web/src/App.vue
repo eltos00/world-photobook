@@ -3,9 +3,13 @@
     <div v-if="!route.meta.immersive && authState.isOwner" class="top-space">
       <div ref="top" class="gallery-top" :inert="gallery.hidden.value || activePhotoViewers > 0"><TopNav /></div>
     </div>
+    <header v-else-if="localAccess" class="guest-header">
+      <router-link to="/people" class="gold serif">世界寫真館</router-link>
+      <router-link :to="{path:'/',query:{login:'1'}}" class="btn small">登入</router-link>
+    </header>
     <main v-if="authState.isOwner || localAccess" ref="main" class="main" @click="gallery.wake" @touchstart.passive="gallery.begin" @touchmove.passive="gallery.move" @wheel.passive="gallery.wheel">
       <router-view v-slot="{ Component }">
-        <keep-alive :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery', 'Person', 'History', 'Photobooks', 'CatalogDirectory']" :max="16">
+        <keep-alive :key="catalogOwner" :include="['Home', 'Browse', 'Search', 'Explore', 'Favorites', 'People', 'Photos', 'Brave', 'Agent', 'Discovery', 'Person', 'History', 'Photobooks', 'CatalogDirectory']" :max="16">
           <component :is="Component" :key="keyFor(route)" />
         </keep-alive>
       </router-view>
@@ -26,6 +30,7 @@
       <form class="login-card panel" @submit.prevent="recovering ? setNewPassword() : submit()">
         <img :src="'icons/logo.svg'" width="64" height="64" alt="" />
         <h1 class="serif">世界寫真館</h1>
+        <router-link v-if="!recovering" to="/people" class="btn small">瀏覽人物圖鑑</router-link>
         <template v-if="recovering">
           <p class="muted">請設定新密碼{{ authState.email ? `（${authState.email}）` : '' }}</p>
           <input v-model="pw" class="input" type="password" autocomplete="new-password" placeholder="新密碼（至少 8 字元）" required minlength="8" />
@@ -94,7 +99,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
 import InstallPrompt from './components/InstallPrompt.vue'
@@ -106,20 +111,20 @@ import { sb } from './sb'
 import { authHash } from './authhash'
 import { activePhotoViewers } from './photo-browsing/fullscreen'
 import { useGalleryChrome } from './photo-browsing/gallery'
-import { allowLocalCatalog } from './people-catalog/store'
+import { allowLocalCatalog, catalogOwner } from './people-catalog/store'
 
 const app = useApp()
 const route = useRoute()
 const offline = ref(!navigator.onLine)
-const localOwner = ref(!!allowLocalCatalog())
-const localAccess = computed(() => offline.value && localOwner.value &&
-  ['people', 'catalog-person', 'catalog-manage'].includes(String(route.name)))
-watch(() => authState.isOwner, verified => {
-  if (verified) localOwner.value = !!allowLocalCatalog(true)
-}, { immediate: true, flush: 'sync' })
+const router = useRouter()
+const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage'].includes(String(route.name)))
+function syncCatalogScope() {
+  catalogOwner.value = (authState.isOwner || offline.value ? allowLocalCatalog(authState.isOwner) : '') || 'guest'
+}
+watch(() => authState.isOwner,syncCatalogScope,{immediate:true,flush:'sync'})
 function syncNetwork() {
   offline.value = !navigator.onLine
-  localOwner.value = !!allowLocalCatalog()
+  syncCatalogScope()
 }
 const main = ref<HTMLElement>()
 const top = ref<HTMLElement>()
@@ -255,8 +260,12 @@ onMounted(async () => {
   window.addEventListener('offline', syncNetwork)
   await handleAuthLink()
   if (await refreshAuth()) await boot()
+  else {
+    await router.isReady()
+    if (route.name==='home' && !route.query.login && !authState.email && !recovering.value) await router.replace('/people')
+  }
   sb.auth.onAuthStateChange((ev) => {
-    if (ev === 'SIGNED_OUT') { localOwner.value = false; authState.needLogin = true; authState.email = ''; recovering.value = false }
+    if (ev === 'SIGNED_OUT') { authState.isOwner = false; catalogOwner.value = 'guest'; authState.needLogin = true; authState.email = ''; recovering.value = false }
     if (ev === 'PASSWORD_RECOVERY') recovering.value = true
   })
 })
@@ -269,6 +278,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .shell { min-height: 100vh; min-height: 100dvh; }
 .main { padding-top: 0; }
+.guest-header {display:flex; align-items:center;justify-content:space-between;padding:10px max(16px,env(safe-area-inset-left));border-bottom:1px solid var(--line)}
 .top-space { position: sticky; top: 0; z-index: 30; }
 .bottom {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
