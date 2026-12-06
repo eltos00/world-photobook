@@ -7,14 +7,15 @@
     <input v-model.trim="query" class="input name-search" aria-label="搜尋姓名或別名" placeholder="搜尋姓名、藝名、原文姓名" />
     <div class="region-tabs" aria-label="人物分類">
       <button v-for="entry in regions" :key="entry.id" class="chip" :class="{on:!favoriteOnly && region===entry.id}" :aria-pressed="!favoriteOnly && region===entry.id"
-        @click="region=entry.id;favoriteOnly=false">{{ entry.name }}</button>
-      <button class="chip" :class="{on:favoriteOnly}" :aria-pressed="favoriteOnly" @click="region='';favoriteOnly=!favoriteOnly">我的收藏</button>
+        @click="selectScope(entry.id,false)">{{ entry.name }}</button>
+      <button class="chip" :class="{on:favoriteOnly}" :aria-pressed="favoriteOnly" @click="selectScope(region,!favoriteOnly)">我的收藏</button>
     </div>
-    <details class="advanced">
+    <details class="advanced" :open="expanded" @toggle="updateExpanded">
       <summary><span><span>共 {{ filtered.length }} 名</span> <span class="muted">· {{ sortLabels[sort] }}</span></span><span class="gold">進階篩選</span></summary>
       <div class="filters">
         <select v-model="occupation" class="select" aria-label="職業"><option value="">全部職業</option><option v-for="job in occupations" :key="job">{{ job }}</option></select>
         <select v-model="sort" class="select" aria-label="排序"><option v-for="(label,key) in sortLabels" :key="key" :value="key">{{ label }}</option></select>
+        <select v-model="direction" class="select" aria-label="排序方向"><option value="asc">預設方向</option><option value="desc">反向排序</option></select>
         <select v-model="photoFilter" class="select" aria-label="照片篩選"><option value="">全部人物</option><option value="has">已有照片</option><option value="empty">尚無照片</option></select>
         <select v-model.number="columns" class="select only-mobile" aria-label="手機欄數"><option :value="2">2 欄</option><option :value="3">3 欄</option><option :value="4">4 欄</option></select>
         <router-link v-if="authState.isOwner" to="/cloud-people" class="btn small">雲端人物</router-link>
@@ -24,10 +25,10 @@
     <div v-else-if="!filtered.length" class="empty">{{ loading ? '載入內建人物資料…' : '沒有符合條件的人物。' }}</div>
     <div v-else ref="grid" class="catalog-grid" :style="{ '--columns': gridColumns, '--row-height': rowHeight+'px', '--grid-gap': gap+'px' }">
       <div v-if="windowRows.start" class="space" :style="{ height: spacer(windowRows.start)+'px' }" aria-hidden="true"></div>
-      <article v-for="{person, count} in displayed" :key="person.id" class="person-card"
+      <article v-for="{person, count} in displayed" :key="person.id" class="person-card" :data-person-id="person.id"
         @pointerdown="beginHold($event,person)" @pointerup="clearHold" @pointercancel="clearHold" @pointermove="moveHold"
         @contextmenu.prevent="menuPerson=person">
-        <router-link class="card-link" :to="{name:'catalog-person',params:{id:person.id}}" @click="guardClick">
+        <router-link class="card-link" :to="{name:'catalog-person',params:{id:person.id}}" @click="guardClick($event,person.id)">
           <div class="cover">
             <img v-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" />
             <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
@@ -36,7 +37,7 @@
           <small class="muted" :title="person.categories.join('、')">{{ person.categories.join('、') }}</small>
         </router-link>
         <div class="card-actions"><small class="muted">{{ count }} 張</small>
-          <router-link class="icon-btn" :aria-label="'蒐集 '+person.name+' 的照片'" :to="{name:'catalog-person',params:{id:person.id},query:{collect:'1'}}">
+          <router-link class="icon-btn" :aria-label="'蒐集 '+person.name+' 的照片'" @click="rememberPosition(person.id)" :to="{name:'catalog-person',params:{id:person.id},query:{collect:'1'}}">
             <Icon name="search" :size="16" />
           </router-link>
         </div>
@@ -52,13 +53,15 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import { authState } from '../api'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 import { normalizeName, occupations, personNames, type Person } from './import'
-import { catalogChanged, listPeople, personCounts, getPhoto, updatePerson } from './store'
+import { galleryPreferences, galleryScope, saveGalleryPreferences, type GallerySort } from './preferences'
+import { catalogChanged, listPeople, personCounts, getPhoto, personPhotos, updatePerson } from './store'
 defineOptions({name:'CatalogDirectory'})
 const people=shallowRef<Person[]>([])
 const counts=shallowRef(new Map<string,number>())
@@ -80,18 +83,66 @@ function beginHold(event:PointerEvent,person:Person){
   hold=window.setTimeout(()=>{menuPerson.value=person;suppressClick=Date.now()+1000},520)
 }
 function moveHold(event:PointerEvent){if(Math.hypot(event.clientX-x,event.clientY-y)>10) clearHold()}
-function guardClick(event:MouseEvent){if(Date.now()<suppressClick) event.preventDefault()}
+function guardClick(event:MouseEvent,id:string){if(Date.now()<suppressClick) event.preventDefault();else rememberPosition(id)}
 async function toggleFavorite(){
   const person=menuPerson.value
   if (!person) return
   try {await updatePerson(person.id,{favorite:!person.favorite});menuPerson.value=undefined} catch(e){error.value=(e as Error).message}
 }
-const query=ref(''),region=ref(''),occupation=ref(''),photoFilter=ref('')
+const scope=galleryScope()
+let current=galleryPreferences(scope.region,scope.favorites)
+const query=ref(current.searchText),region=ref(scope.region),occupation=ref(current.selectedCategory),photoFilter=ref(current.photoFilter)
 const sortLabels={name:'姓名排序',young:'年齡由小至大',old:'年齡由大至小',visited:'最近瀏覽',updated:'最近更新',photos:'照片數量',works:'寫真作品數量',favorite:'收藏優先'}
-const sort=ref<keyof typeof sortLabels>('name')
-const favoriteOnly=ref(false)
-const savedColumns=Number(localStorage.getItem('wp-people-columns'))
-const columns=ref([2,3,4].includes(savedColumns) ? savedColumns : 3)
+const sort=ref<GallerySort>(current.sortBy)
+const direction=ref(current.sortDirection)
+const favoriteOnly=ref(scope.favorites)
+const columns=ref(current.columnCount)
+const expanded=ref(current.advancedFilterExpanded)
+let restoring=false
+let active=false
+let restoreToken=0
+function updateExpanded(event:Event){
+  const open=(event.target as HTMLDetailsElement).open
+  if (open!==expanded.value) expanded.value=open
+}
+function rememberPosition(personId?:string,force=false) {
+  if (!active || restoring && !force) return
+  const node=grid.value
+  const top=grid.value?.getBoundingClientRect().top || 0
+  const row=Math.max(0,Math.floor(-top/rowPitch.value))
+  const anchor=filtered.value[row*gridColumns.value]?.person.id
+  current={...current,selectedRegion:region.value,selectedCategory:occupation.value,sortBy:sort.value,sortDirection:direction.value,
+    photoFilter:photoFilter.value,favoritesOnly:favoriteOnly.value,columnCount:columns.value,searchText:query.value,
+    advancedFilterExpanded:expanded.value,scrollPosition:window.scrollY,anchorId:anchor,anchorOffset:-top-row*rowPitch.value,
+    lastPersonId:personId || current.lastPersonId}
+  if (node || !loading.value) saveGalleryPreferences(current)
+}
+function selectScope(id:string,favorites:boolean) {
+  if (id===region.value && favorites===favoriteOnly.value) return
+  rememberPosition()
+  restoring=true
+  current={...galleryPreferences(id,favorites),selectedRegion:id,favoritesOnly:favorites}
+  region.value=id;favoriteOnly.value=favorites;query.value=current.searchText;occupation.value=current.selectedCategory
+  sort.value=current.sortBy;direction.value=current.sortDirection;photoFilter.value=current.photoFilter
+  columns.value=current.columnCount;expanded.value=current.advancedFilterExpanded
+  saveGalleryPreferences(current)
+  void restorePosition(false)
+}
+async function restorePosition(routeChange=true){
+  const token=++restoreToken
+  const saved=current
+  restoring=true
+  await nextTick()
+  // 先讓路由本身完成返回捲動，再依人物錨點校正虛擬列表位置。
+  if (routeChange) await new Promise(resolve=>window.setTimeout(resolve,100))
+  if (token!==restoreToken || !active) return
+  const node=grid.value
+  const index=saved.anchorId ? filtered.value.findIndex(item=>item.person.id===saved.anchorId) : -1
+  const top=index>=0 && node ? node.getBoundingClientRect().top+window.scrollY+Math.floor(index/gridColumns.value)*rowPitch.value+(saved.anchorOffset || 0) : saved.scrollPosition
+  window.scrollTo({top,behavior:'instant'})
+  restoring=false
+  measure()
+}
 const grid=ref<HTMLElement>()
 const screenWidth=ref(window.innerWidth)
 const width=ref(Math.max(260,window.innerWidth-32))
@@ -120,7 +171,8 @@ const filtered=computed(()=>{
       if (sort.value==='favorite') delta=Number(!!b.person.favorite)-Number(!!a.person.favorite)
       if (sort.value==='visited') delta=(b.person.visited || '').localeCompare(a.person.visited || '')
       if (sort.value==='updated') delta=b.person.updated.localeCompare(a.person.updated)
-      return delta || a.person.name.localeCompare(b.person.name,'zh-Hant')
+      if ((sort.value==='young' || sort.value==='old') && (a.age===null || b.age===null) && a.age!==b.age) return a.age===null ? 1 : -1
+      return (direction.value==='desc' ? -1 : 1)*(delta || a.person.name.localeCompare(b.person.name,'zh-Hant'))
     })
 })
 const windowRows=computed(()=>{
@@ -140,14 +192,21 @@ function measure() {
     if (!rect?.width) return
     width.value=rect.width
     viewport.value={top:Math.max(0,-rect.top),height:window.innerHeight}
+    rememberPosition()
   })
 }
+function flushPosition(){rememberPosition(undefined,true)}
 function attach() {
+  active=true
+  window.addEventListener('pagehide',flushPosition)
   window.addEventListener('scroll',measure,{passive:true})
   window.addEventListener('resize',measure,{passive:true})
   measure()
 }
 function detach() {
+  active=false
+  restoreToken++
+  window.removeEventListener('pagehide',flushPosition)
   window.removeEventListener('scroll',measure)
   window.removeEventListener('resize',measure)
   cancelAnimationFrame(frame)
@@ -161,25 +220,26 @@ async function load() {
     error.value=''
   } catch (e) {error.value=(e as Error).message} finally {loading.value=false}
 }
-onMounted(attach)
-onActivated(()=>{attach();void load()})
+onActivated(async()=>{restoring=true;attach();await load();await restorePosition()})
+onBeforeRouteLeave(()=>rememberPosition())
 onDeactivated(detach)
 onBeforeUnmount(detach)
 watch(catalogChanged,load)
 watch(grid,measure,{flush:'post'})
-watch([query,region,occupation,photoFilter,sort,favoriteOnly],async()=>{
+watch([query,occupation,photoFilter,sort,direction],async()=>{
+  if (restoring) return
   window.scrollTo({top:0,behavior:'instant'})
   viewport.value={top:0,height:window.innerHeight}
   await nextTick()
   measure()
 })
-watch(columns,n=>localStorage.setItem('wp-people-columns',String(n)))
+watch([columns,expanded],()=>rememberPosition(),{flush:'post'})
 watch(displayed,async(items,_,cleanup)=>{
   let live=true
   cleanup(()=>{live=false})
   covers.value={}
-  const entries=await Promise.all(items.filter(({person,count})=>person.cover && count).map(async({person})=>{
-    const cover=await getPhoto(person.cover!).catch(()=>undefined)
+  const entries=await Promise.all(items.filter(({count})=>count>0).map(async({person})=>{
+    const cover=await (person.cover ? getPhoto(person.cover) : personPhotos(person.id).then(photos=>photos[0])).catch(()=>undefined)
     return [person.id,cover?.thumb_url || ''] as const
   }))
   if (live) covers.value=Object.fromEntries(entries)

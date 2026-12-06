@@ -1,11 +1,12 @@
 import { ref } from 'vue'
 import { sourceUrl } from '../image-analysis/sizes'
+import { normalizeSearchImage, searchViewerPhoto } from '../photo-browsing/search-result'
 import { resolvePhotoSource } from '../photo-browsing/photo-source'
 import type { CollectionRun } from './collection'
 import { editablePersonFields, mergeSeedRows, seedManifest, seedPeople } from './seed'
 import { normalizeName, personNames, type ImportPlan, type Issue, type Person } from './import'
 
-const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history','catalog_meta','collection_runs'] as const
+const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history','catalog_meta','collection_runs','photo_favorites','favorite_albums','photo_associations'] as const
 type Store = typeof stores[number]
 export type Photo = { id:string; image_url:string; thumb_url:string; page_url:string; title:string; license:string; artist:string; display:true; source_id?:string; hash?:string; originalUrl?:string; previewUrl?:string; highResolutionUrl?:string; width?:number; height?:number; provider?:string; acquiredAt?:string }
 type Link = {id:string; personId:string; photoId:string; removed?:boolean; favorite?:boolean}
@@ -30,8 +31,8 @@ function open() {
   const owner=catalogOwner.value
   const existing=connections.get(owner)
   if (existing) return existing
-  const request=indexedDB.open('wp-people-catalog-'+owner,3)
-  request.onupgradeneeded=()=>{
+  const request=indexedDB.open('wp-people-catalog-'+owner,4)
+  request.onupgradeneeded=event=>{
     for (const name of stores) {
       if (request.result.objectStoreNames.contains(name)) continue
       const store=request.result.createObjectStore(name,{keyPath:'id'})
@@ -41,8 +42,11 @@ function open() {
     const photos=tx.objectStore('photos')
     if (!photos.indexNames.contains('source')) photos.createIndex('source','source_id')
     if (!photos.indexNames.contains('hash')) photos.createIndex('hash','hash')
+    const links=tx.objectStore('person_photos')
+    if (!links.indexNames.contains('photo')) links.createIndex('photo','photoId')
     const people=tx.objectStore('persons')
     if (!people.indexNames.contains('seed')) people.createIndex('seed','seedId')
+    if (event.oldVersion>0 && event.oldVersion<4) migrateSearchFavorites(tx)
   }
   const ready=result(request).then(async db=>{
     db.onversionchange=()=>{db.close();connections.delete(owner)}
@@ -111,9 +115,11 @@ export function getPerson(id:string) {
   return transaction(['persons'],'readonly',async tx=>{const people=tx.objectStore('persons');return (await result(people.get(id)) || await result(people.index('seed').get(id))) as Person|undefined})
 }
 export async function personCounts() {
-  const links=await list<Link>('person_photos')
+  const [links,previews]=await Promise.all([list<Link>('person_photos'),linkedPreviewFavorites()])
   const counts=new Map<string,number>()
-  for (const link of links) if (!link.removed) counts.set(link.personId,(counts.get(link.personId) || 0)+1)
+  function add(id:string){counts.set(id,(counts.get(id) || 0)+1)}
+  for (const link of links) if (!link.removed) add(link.personId)
+  for (const match of previews) for (const personId of match.personIds) add(personId)
   return counts
 }
 function comparePlans(plans:ImportPlan[], existing:Person[]) {
@@ -214,30 +220,38 @@ export function eligiblePhoto(raw:Record<string,unknown>):Photo|undefined {
     highResolutionUrl:resolved.tiers.find(tier=>tier.kind==='high')?.url,width:resolved.imageWidth,height:resolved.imageHeight,
     provider:String(raw.provider || raw.engine || '')}
 }
-export function linkPhotos(personId:string, items:Photo[], automatic=false) {
-  return transaction(['persons','photos','person_photos'],'readwrite',async tx=>{
-    const p=await result(tx.objectStore('persons').get(personId)) as Person|undefined
-    if (!p || p.mergedInto) throw new Error('請選擇有效的人物')
-    const photos=tx.objectStore('photos')
-    const links=tx.objectStore('person_photos')
-    for (const photo of items) {
-      const existingKey=await result(photos.getKey(photo.id)) ||
-        (photo.hash && await result(photos.index('hash').getKey(photo.hash))) ||
-        (photo.source_id && await result(photos.index('source').getKey(photo.source_id)))
-      const photoId=String(existingKey || photo.id)
-      if (!existingKey) photos.add({...photo,acquiredAt:photo.acquiredAt || new Date().toISOString()})
-      const id=JSON.stringify([personId,photoId])
-      const prior=await result(links.get(id)) as Link|undefined
-      if (!prior || (prior.removed && !automatic)) links.put({id,personId,photoId} satisfies Link)
-    }
-  })
+export function linkPhotos(personId:string,items:Photo[],automatic=false) {
+  return transaction(['persons','photos','person_photos'],'readwrite',tx=>writePhotoLinks(tx,personId,items,automatic))
+}
+async function writePhotoLinks(tx:IDBTransaction,personId:string,items:Photo[],automatic:boolean) {
+  const p=await result(tx.objectStore('persons').get(personId)) as Person|undefined
+  if (!p || p.mergedInto) throw new Error('請選擇有效的人物')
+  const photos=tx.objectStore('photos')
+  const links=tx.objectStore('person_photos')
+  for (const photo of items) {
+    const existingKey=await result(photos.getKey(photo.id)) ||
+      (photo.hash && await result(photos.index('hash').getKey(photo.hash))) ||
+      (photo.source_id && await result(photos.index('source').getKey(photo.source_id)))
+    const photoId=String(existingKey || photo.id)
+    if (!existingKey) photos.add({...photo,acquiredAt:photo.acquiredAt || new Date().toISOString()})
+    const id=JSON.stringify([personId,photoId])
+    const prior=await result(links.get(id)) as Link|undefined
+    if (!prior || (prior.removed && !automatic)) links.put({id,personId,photoId} satisfies Link)
+  }
 }
 export function unlinkPhoto(personId:string,photoId:string) {
-  return transaction(['person_photos','person_albums','photobook_photos','persons'],'readwrite',async tx=>{
+  return transaction(['person_photos','person_albums','photobook_photos','persons','photos','photo_associations'],'readwrite',async tx=>{
     const id=JSON.stringify([personId,photoId])
     const links=tx.objectStore('person_photos')
     const current=await result(links.get(id)) as Link|undefined
     if (current) links.put({...current,removed:true})
+    const raw=await result(tx.objectStore('photos').get(photoId))
+    const photo=raw && favoritePicture(raw)
+    if (photo) {
+      const associations=tx.objectStore('photo_associations')
+      const manual=await result(associations.get(photo.id)) as {personIds:string[]}|undefined
+      if (manual) associations.put({id:photo.id,personIds:manual.personIds.filter(id=>id!==personId)})
+    }
     const albums=tx.objectStore('person_albums')
     for (const album of await result(albums.index('person').getAll(personId)) as Album[]) {
       if (album.photoIds.includes(photoId)) albums.put({...album,photoIds:album.photoIds.filter(x=>x!==photoId)})
@@ -293,17 +307,157 @@ export function saveCollection(run:CollectionRun) {
     await result(tx.objectStore('collection_runs').put(run))
   })
 }
-export function favoritePhoto(personId:string,photoId:string,favorite:boolean) {
-  return transaction(['person_photos'],'readwrite',async tx=>{
-    const store=tx.objectStore('person_photos')
-    const link=await result(store.get(JSON.stringify([personId,photoId]))) as Link|undefined
-    if (link && !link.removed) store.put({...link,favorite})
+export type FavoritePicture=ReturnType<typeof searchViewerPhoto> & {
+  targetPersonId?:string;searchSessionId?:string;matchedPersonId?:string;matchStatus?:string;license?:string
+}
+export type PhotoFavorite={id:string;photo:FavoritePicture;at:string}
+export type FavoriteAlbum={id:string;name:string;pictures:PhotoFavorite[]}
+const text=(value:unknown)=>typeof value==='string' ? value : undefined
+export function favoritePicture(raw:Record<string,unknown>):FavoritePicture|undefined {
+  if (raw.temp_display) return
+  const image=normalizeSearchImage(raw)
+  if (!image) return
+  const assetId=text(raw.assetId) || image.assetId
+  return {...searchViewerPhoto(image),id:assetId,assetId,targetPersonId:text(raw.targetPersonId),
+    searchSessionId:text(raw.searchSessionId),license:text(raw.license)}
+}
+function migrateSearchFavorites(tx:IDBTransaction) {
+  const metadata=tx.objectStore('catalog_meta')
+  const history=tx.objectStore('collection_runs')
+  const favorites=tx.objectStore('photo_favorites')
+  const scan=metadata.openCursor(IDBKeyRange.bound('results:','results:\uffff'))
+  scan.onsuccess=()=>{
+    const cursor=scan.result
+    if (!cursor) return
+    const flags=cursor.value.items as Record<string,ResultDisposition>|undefined
+    if (flags && Object.values(flags).some(item=>item.favorite)) {
+      const saved=history.get(String(cursor.primaryKey).slice('results:'.length))
+      saved.onsuccess=()=>{
+        const run=saved.result as CollectionRun|undefined
+        for (const hit of run?.hits || []) {
+          if (!flags[hit.id]?.favorite || hit.temporary) continue
+          const old=hit.image ? searchViewerPhoto(hit.image) : hit.photo
+          const photo=old && favoritePicture({...old,targetPersonId:run?.personId,searchSessionId:run?.id})
+          if (photo) favorites.put({id:photo.id,photo,at:run?.updated || ''} satisfies PhotoFavorite)
+        }
+      }
+    }
+    cursor.continue()
+  }
+}
+export async function confirmedPhotoPeople(raw:Record<string,unknown>) {
+  const picture=favoritePicture(raw)
+  const photo=eligiblePhoto(raw)
+  if (!picture && !photo) return []
+  return transaction(['persons','person_photos','photos','photo_associations'],'readonly',async tx=>{
+    const manual=picture ? await result(tx.objectStore('photo_associations').get(picture.id)) as {personIds:string[]}|undefined : undefined
+    const stored=tx.objectStore('photos')
+    const photoId=photo && ((photo.hash && await result(stored.index('hash').getKey(photo.hash))) ||
+      (photo.source_id && await result(stored.index('source').getKey(photo.source_id))) || photo.id)
+    const links=photoId ? await result(tx.objectStore('person_photos').index('photo').getAll(photoId)) as Link[] : []
+    const ids=new Set([...(manual?.personIds || []),...links.filter(link=>!link.removed).map(link=>link.personId)])
+    if (raw.person_confirmed===true && Number(raw.person_id)>0) {
+      const records=await result(tx.objectStore('persons').getAll()) as Person[]
+      const matched=records.filter(person=>!person.mergedInto && person.cloudId===Number(raw.person_id))
+      if (matched.length===1) ids.add(matched[0].id)
+    }
+    const records=await Promise.all([...ids].map(id=>result(tx.objectStore('persons').get(id)) as Promise<Person|undefined>))
+    return records.filter((person):person is Person=>!!person && !person.mergedInto)
   })
 }
-export function favoritePhotoIds(personId:string) {
-  return transaction(['person_photos'],'readonly',async tx=>{
-    const links=await result(tx.objectStore('person_photos').index('person').getAll(personId)) as Link[]
-    return links.filter(link=>!link.removed && link.favorite).map(link=>link.photoId)
+export async function confirmPhotoPerson(raw:Record<string,unknown>,personId:string) {
+  const picture=favoritePicture(raw)
+  if (!picture || !await getPerson(personId)) throw new Error('照片或人物資料已失效')
+  const photo=eligiblePhoto(raw)
+  if (photo) await linkPhotos(personId,[photo])
+  await transaction(['photo_associations'],'readwrite',async tx=>{
+    const store=tx.objectStore('photo_associations')
+    const previous=await result(store.get(picture.id)) as {personIds:string[]}|undefined
+    await result(store.put({id:picture.id,personIds:[...new Set([...(previous?.personIds || []),personId])]}))
+  })
+}
+export async function setPictureFavorite(raw:Record<string,unknown>,on:boolean) {
+  const photo=favoritePicture(raw)
+  if (!photo) throw new Error('這張照片的來源目前無法保存')
+  const confirmed=on ? await confirmedPhotoPeople(raw) : []
+  const candidate=eligiblePhoto(raw)
+  if (on) {
+    photo.matchedPersonId=confirmed[0]?.id
+    photo.matchStatus=confirmed.length ? 'confirmed' : photo.targetPersonId ? 'pending' : undefined
+  }
+  await transaction(['photo_favorites','person_photos','persons','photos'],'readwrite',async tx=>{
+    const store=tx.objectStore('photo_favorites')
+    if (on) {
+      if (candidate) for (const person of confirmed) await writePhotoLinks(tx,person.id,[candidate],true)
+      await result(store.put({id:photo.id,photo,at:new Date().toISOString()} satisfies PhotoFavorite))
+    } else {
+      await result(store.delete(photo.id))
+      if (candidate) {
+        const links=tx.objectStore('person_photos')
+        for (const link of await result(links.index('photo').getAll(candidate.id)) as Link[]) {
+          if (link.favorite) links.put({...link,favorite:false})
+        }
+      }
+    }
+  })
+}
+export async function photoFavorites(){
+  return transaction(['photo_favorites','person_photos','photos'],'readonly',async tx=>{
+    const saved=await result(tx.objectStore('photo_favorites').getAll()) as PhotoFavorite[]
+    const favorites=new Map(saved.map(item=>[item.id,item]))
+    const photos=tx.objectStore('photos')
+    for (const link of await result(tx.objectStore('person_photos').getAll()) as Link[]) {
+      if (!link.favorite || link.removed) continue
+      const raw=await result(photos.get(link.photoId))
+      const photo=raw && favoritePicture(raw)
+      if (photo && !favorites.has(photo.id)) favorites.set(photo.id,{id:photo.id,photo,at:raw.acquiredAt || ''})
+    }
+    return [...favorites.values()].sort((a,b)=>b.at.localeCompare(a.at))
+  })
+}
+export async function favoritePhoto(personId:string,photoId:string,favorite:boolean) {
+  const photo=await getPhoto(photoId)
+  if (!photo) throw new Error('找不到相簿照片')
+  await setPictureFavorite({...photo,matchedPersonId:personId,matchStatus:'confirmed'},favorite)
+}
+export async function favoritePhotoIds(personId:string) {
+  const [photos,favorites]=await Promise.all([personPhotos(personId),photoFavorites()])
+  const ids=new Set(favorites.map(item=>item.id))
+  return photos.filter(photo=>{const favorite=favoritePicture(photo);return favorite && ids.has(favorite.id)}).map(photo=>photo.id)
+}
+async function linkedPreviewFavorites(){
+  return transaction(['photo_favorites','photo_associations'],'readonly',async tx=>{
+    const found=await result(tx.objectStore('photo_favorites').getAll()) as PhotoFavorite[]
+    const associations=tx.objectStore('photo_associations')
+    const previews=found.filter(item=>!item.photo.display)
+    return Promise.all(previews.map(async item=>{
+      const relation=await result(associations.get(item.id)) as {personIds:string[]}|undefined
+      return {photo:item.photo,personIds:relation?.personIds || []}
+    }))
+  })
+}
+export async function personPreviewFavorites(personId:string) {
+  return (await linkedPreviewFavorites()).filter(item=>item.personIds.includes(personId)).map(item=>item.photo)
+}
+export function favoriteAlbums(){return list<FavoriteAlbum>('favorite_albums')}
+export async function addPictureToAlbum(raw:Record<string,unknown>,albumId:string,name:string){
+  const photo=favoritePicture(raw)
+  if (!photo || (!albumId && !name.trim())) throw new Error('請選擇相簿或輸入相簿名稱')
+  await transaction(['favorite_albums'],'readwrite',async tx=>{
+    const store=tx.objectStore('favorite_albums')
+    const previous=albumId ? await result(store.get(albumId)) as FavoriteAlbum|undefined : undefined
+    if (albumId && !previous) throw new Error('相簿已不存在')
+    const item={id:photo.id,photo,at:new Date().toISOString()}
+    const updated=previous ? {...previous,pictures:[...previous.pictures.filter(entry=>entry.id!==photo.id),item]} :
+      {id:crypto.randomUUID(),name:name.trim(),pictures:[item]}
+    await result(store.put(updated))
+  })
+}
+export async function removePictureFromAlbum(albumId:string,photoId:string) {
+  await transaction(['favorite_albums'],'readwrite',async tx=>{
+    const store=tx.objectStore('favorite_albums')
+    const album=await result(store.get(albumId)) as FavoriteAlbum|undefined
+    if (album) await result(store.put({...album,pictures:album.pictures.filter(item=>item.id!==photoId)}))
   })
 }
 export function savePending(photo:Photo,personIds:string[],reason:string) {
@@ -319,7 +473,7 @@ export async function exportCatalog() {
 export function validateBackup(value:unknown) {
   if (!value || typeof value!=='object') throw new Error('備份格式無效')
   const input=value as Awaited<ReturnType<typeof exportCatalog>>
-  const backup:Awaited<ReturnType<typeof exportCatalog>>={...input,stores:{catalog_meta:[],collection_runs:[],...input.stores}}
+  const backup:Awaited<ReturnType<typeof exportCatalog>>={...input,stores:{catalog_meta:[],collection_runs:[],photo_favorites:[],favorite_albums:[],photo_associations:[],...input.stores}}
   if (backup.format!=='wp-people-catalog' || backup.version!==1 || !backup.stores ||
       stores.some(name=>!Array.isArray(backup.stores[name]) || backup.stores[name].some(row=>!row || typeof row.id!=='string')))
     throw new Error('請選擇由人物資料庫匯出的完整 JSON 備份')

@@ -27,7 +27,7 @@
       </aside>
 
       <section>
-        <div class="row bar gallery-chrome">
+        <div v-if="type!=='photo'" class="row bar gallery-chrome">
           <input v-model="q" class="input" style="max-width:260px" placeholder="搜尋收藏" @keyup.enter="load" />
           <div class="chips">
             <button v-if="tags.length" class="chip" :class="{ on: !tag }" @click="tag = ''; load()">全部標籤</button>
@@ -50,7 +50,18 @@
           <button v-if="folder" class="btn small" :disabled="picked.length !== 1" @click="setCover">設為資料夾封面</button>
         </div>
 
-        <div v-if="type === 'album'">
+        <div v-if="type==='photo'">
+          <div class="row gallery-chrome">
+            <label class="field">照片相簿<select class="select" v-model="photoAlbum"><option value="">預設收藏</option><option v-for="album in localAlbums" :key="album.id" :value="album.id">{{ album.name }}</option></select></label>
+            <span>{{ shownPhotos.length }} 張</span>
+          </div>
+          <div v-if="!shownPhotos.length" class="empty">尚未收藏照片。</div>
+          <div v-else class="photo-wall" data-photo-wall>
+            <SearchPhotoTile v-for="(item,i) in shownPhotos" :key="item.id" :image="item.photo"
+              @open="photoViewer={items:shownPhotos.map(item=>item.photo),start:i}" />
+          </div>
+        </div>
+        <div v-else-if="type === 'album'">
           <div v-if="selecting" class="sel-grid">
             <label v-for="it in items" :key="it.favorite.id" class="sel" :class="{ on: picked.includes(it.favorite.id) }">
               <input v-model="picked" type="checkbox" :value="it.favorite.id" hidden />
@@ -76,24 +87,40 @@
         </div>
       </section>
     </div>
+    <ImmersiveViewer v-if="photoViewer" :photos="photoViewer.items" :start="photoViewer.start" title="收藏照片" @close="photoViewer=undefined" />
   </div>
 </template>
 <script setup lang="ts">
 import { srIndex } from '../srstore'
-import { onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref, shallowRef, watch } from 'vue'
 import AlbumGrid from '../components/AlbumGrid.vue'
 import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
-import { api, del, get, patch, post } from '../api'
+import SearchPhotoTile from '../components/SearchPhotoTile.vue'
+import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { catalogChanged, favoriteAlbums, photoFavorites, type FavoriteAlbum, type FavoritePicture, type PhotoFavorite } from '../people-catalog/store'
+import { authState, api, del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
 defineOptions({ name: 'Favorites' })
 const app = useApp()
-const types = [{ key: 'album', label: '寫真集' }, { key: 'person', label: '女星' }, { key: 'source', label: '來源網站' }]
-const type = ref('album')
+const types = computed(()=>[{key:'photo',label:'照片'},...(authState.isOwner ? [{ key: 'album', label: '寫真集' }, { key: 'person', label: '女星' }, { key: 'source', label: '來源網站' }] : [])])
+const type = ref('photo')
+const photoAlbum=ref('')
+const localPhotos=shallowRef<PhotoFavorite[]>([])
+const localAlbums=shallowRef<FavoriteAlbum[]>([])
+const photoViewer=shallowRef<{items:FavoritePicture[];start:number}>()
+const shownPhotos=computed(()=>photoAlbum.value ? localAlbums.value.find(album=>album.id===photoAlbum.value)?.pictures || [] : localPhotos.value)
+async function loadPhotos(){
+  try {const [photos,albums]=await Promise.all([photoFavorites(),favoriteAlbums()]);localPhotos.value=photos;localAlbums.value=albums}
+  catch(error){app.toast((error as Error).message,'error')}
+}
+watch(catalogChanged,loadPhotos)
+onActivated(loadPhotos)
 const items = ref<any[]>([]); const tags = ref<string[]>([]); const folders = ref<any[]>([]); const unfiled = ref(0)
 const folder = ref<number | null>(null); const tag = ref(''); const q = ref(''); const loading = ref(false)
 const selecting = ref(false); const picked = ref<number[]>([]); const moveTo = ref<number | null>(null); const batchTag = ref(''); const newFolder = ref('')
 async function load() {
+  if (type.value==='photo') {await loadPhotos();return}
   loading.value = true
   try {
     const r = await get('/favorites', { type: type.value, folder_id: folder.value ?? undefined, tag: tag.value, q: q.value })
@@ -165,4 +192,5 @@ onMounted(load)
   .fops { display: none !important; }
   .newf { min-width: 220px; }
 }
+.photo-wall{columns:2 150px;column-gap:8px}@media(min-width:900px){.photo-wall{columns:4 160px}}
 </style>

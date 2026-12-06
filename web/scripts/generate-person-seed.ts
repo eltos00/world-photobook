@@ -23,9 +23,9 @@ for (const file of files) {
     const id='builtin-'+external.region.toLowerCase()+'-'+external.id
     if (identities.has(id)) throw new Error('Duplicate ID: '+id)
     identities.add(id)
-    const {來源,資料性質}=person.reference
+    const {來源,資料性質,三圍,罩杯}=person.reference
     return {...person,id,created:date.toISOString(),raw:'',seedName:person.name,
-      reference:{來源,資料性質},favorite:false,cover:null}
+      reference:{來源,資料性質,三圍,罩杯},favorite:false,cover:null}
   })
   save(file.name,persons)
   reports.push({region:plan.region,rows:plan.rows,persons:persons.length,works:persons.reduce((n,p)=>n+p.works.length,0),
