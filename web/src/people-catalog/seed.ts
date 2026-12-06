@@ -55,8 +55,9 @@ export function mergeSeedRows(incoming:Person[], existing:Person[]) {
     const edited=matched.edited || (matched.seedId ? [] : editablePersonFields.filter(key=>JSON.stringify(matched[key])!==JSON.stringify(seed[key])))
     const fixed=Object.fromEntries(edited.filter(key=>editablePersonFields.some(field=>field===key)).map(key=>[key,matched[key as typeof editablePersonFields[number]]]))
     const {name,original,english,aliases,birth,height,categories,verification,reference}=seed
-    const provided=matched.locked ? {} : {name,original,english,aliases,birth,height,categories,verification,reference:{...matched.reference,...reference}}
-    records.push({...matched,...provided,...fixed,id:matched.id,seedId:seed.id,seedName:seed.name,edited,
+    const provided=matched.locked ? {} : {name,original,english,aliases,birth,height,categories,verification}
+    const publicReferences={...reference,...Object.fromEntries(Object.entries(matched.reference).filter(([,value])=>!!value))}
+    records.push({...matched,...provided,...fixed,reference:publicReferences,id:matched.id,seedId:seed.id,seedName:seed.name,edited,
       created:matched.created || seed.created,externalIds:[...mappings.values()],works:[...works.values()]})
   }
   return {records,conflicts}

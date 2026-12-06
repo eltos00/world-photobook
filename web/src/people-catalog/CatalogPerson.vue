@@ -49,8 +49,8 @@
             <button type="button" class="photo" :aria-label="'檢視照片 '+(photo.title || '')" @click="openPhoto(shownPhotos,photo.id)">
               <img :src="photo.thumb_url" loading="lazy" referrerpolicy="no-referrer" :alt="photo.title" />
             </button>
-            <button class="btn small" :aria-label="(favorites.includes(photo.id) ? '取消收藏 ' : '收藏 ')+photo.title" :aria-pressed="favorites.includes(photo.id)" @click="toggleFavoritePhoto(photo.id)">{{ favorites.includes(photo.id) ? '♥' : '♡' }}</button>
-            <button v-if="pickMode" class="btn small" :disabled="person.coverLocked" @click="save({cover:photo.id})">設為人物封面</button>
+            <button class="btn small" :aria-label="(isFavorite(photo.id) ? '取消收藏 ' : '收藏 ')+photo.title" :aria-pressed="isFavorite(photo.id)" @click="toggleFavoritePhoto(photo)">{{ isFavorite(photo.id) ? '♥' : '♡' }}</button>
+            <button v-if="pickMode" class="btn small" :disabled="person.coverLocked" @click="save({cover:photo.id,coverLocked:true})">設為人物封面</button>
           </div>
         </div>
         <button v-if="shownPhotos.length>visibleCount" class="btn" @click="visibleCount+=48">載入更多照片</button>
@@ -129,11 +129,12 @@ import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import Modal from '../components/Modal.vue'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 import PersonCollection from './PersonCollection.vue'
+import { personTab, savePersonTab } from './preferences'
 import CollectionResults from './CollectionResults.vue'
 import { collectionStats, type CollectionHit, type CollectionRun } from './collection'
 import type { searchViewerPhoto } from '../photo-browsing/search-result'
 import { personNames, type Person, type Work } from './import'
-import { addBookPhotos, byPerson, eligiblePhoto, favoritePhoto, favoritePhotoIds, getPerson, linkPhotos, personPhotos, removePending, saveAlbum, unlinkPhoto, updatePerson, type Album, type Photo } from './store'
+import { addBookPhotos, byPerson, catalogChanged, eligiblePhoto, favoritePhotoIds, getPerson, linkPhotos, personPhotos, personPreviewFavorites, removePending, saveAlbum, setPictureFavorite, unlinkPhoto, updatePerson, type Album, type FavoritePicture, type Photo } from './store'
 const props=defineProps<{id:string}>()
 const router=useRouter()
 const route=useRoute()
@@ -149,7 +150,9 @@ const selectedWork=ref<string>()
 const resumeRun=shallowRef<CollectionRun>()
 const history=shallowRef<CollectionRun[]>([])
 const favorites=shallowRef<string[]>([])
-const shownPhotos=computed(()=>tab.value==='收藏照片' ? photos.value.filter(photo=>favorites.value.includes(photo.id)) : photos.value)
+const previewFavorites=shallowRef<FavoritePicture[]>([])
+const shownPhotos=computed(()=>tab.value==='收藏照片' ? [...photos.value.filter(photo=>favorites.value.includes(photo.id)),...previewFavorites.value] : photos.value)
+function isFavorite(id:string){return favorites.value.includes(id) || previewFavorites.value.some(photo=>photo.id===id)}
 const online=ref(navigator.onLine)
 const syncOnline=()=>{online.value=navigator.onLine}
 const pickMode=ref(false)
@@ -162,10 +165,10 @@ const draft=reactive({name:'',original:'',english:'',aliases:'',birth:'',height:
 const searchRun=shallowRef<CollectionRun>()
 const restoredRun=shallowRef<CollectionRun>()
 const resultsArea=ref<HTMLElement>()
-type ViewerItem=Photo|ReturnType<typeof searchViewerPhoto>
+type ViewerItem=(Photo|ReturnType<typeof searchViewerPhoto>) & {matchedPersonId?:string;matchStatus?:string}
 const viewer=shallowRef<{photos:ViewerItem[];start:number}>()
 const cloudMatches=shallowRef<{id:number;name_zh?:string;name_original?:string}[]>([])
-const cover=computed(()=>photos.value.find(p=>p.id===person.value?.cover))
+const cover=computed(()=>photos.value.find(p=>p.id===person.value?.cover) || photos.value[0])
 const names=computed(()=>person.value ? [...new Set(personNames(person.value))] : [])
 const age=computed(()=>person.value?.birth ? ageFromBirth(person.value.birth) : null)
 const fromIds=(ids:string[])=>ids.flatMap(id=>{const photo=photos.value.find(p=>p.id===id);return photo ? [photo] : []})
@@ -189,19 +192,22 @@ async function load() {
   if (record && record.id!==id) {await router.replace({name:'catalog-person',params:{id:record.id},query:route.query});return}
   person.value=record
   if (!record) {status.value='本機沒有此人物'; return}
-  const result=await Promise.all([personPhotos(id),byPerson<Album>('person_albums',id),byPerson<{bookId:string;photoId:string}>('photobook_photos',id),favoritePhotoIds(id),byPerson<CollectionRun>('collection_runs',id)])
+  const result=await Promise.all([personPhotos(id),byPerson<Album>('person_albums',id),byPerson<{bookId:string;photoId:string}>('photobook_photos',id),favoritePhotoIds(id),byPerson<CollectionRun>('collection_runs',id),personPreviewFavorites(id)])
   if (id!==props.id) return
   photos.value=result[0]
   albums.value=result[1]
   bookLinks.value=result[2]
   favorites.value=result[3]
+  previewFavorites.value=result[5]
   history.value=result[4].sort((a,b)=>b.updated.localeCompare(a.updated))
+  if (tab.value==='搜尋結果' && !searchRun.value && history.value[0]) searchRun.value=history.value[0]
 }
 onMounted(()=>{window.addEventListener('online',syncOnline);window.addEventListener('offline',syncOnline)})
 onBeforeUnmount(()=>{window.removeEventListener('online',syncOnline);window.removeEventListener('offline',syncOnline)})
-watch(()=>props.id,()=>{status.value='';searchRun.value=undefined;restoredRun.value=undefined;viewer.value=undefined;picked.value=[];tab.value='全部照片';visibleCount.value=48; void run(async()=>{await load(); if (person.value) await updatePerson(person.value.id,{visited:new Date().toISOString()})})},{immediate:true})
-function chooseTab(label:typeof tabs[number]){tab.value=label;picked.value=[];pickMode.value=false}
-function openPhoto(items:ViewerItem[],id?:string){if(items.length) viewer.value={photos:[...items],start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0}}
+watch(()=>props.id,()=>{status.value='';searchRun.value=undefined;restoredRun.value=undefined;viewer.value=undefined;picked.value=[];const recent=personTab(props.id);tab.value=tabs.find(value=>value===recent) || '全部照片';visibleCount.value=48; void run(async()=>{await load(); if (person.value) await updatePerson(person.value.id,{visited:new Date().toISOString()})})},{immediate:true})
+watch(catalogChanged,()=>{void run(load)})
+function chooseTab(label:typeof tabs[number]){tab.value=label;savePersonTab(props.id,label);picked.value=[];pickMode.value=false}
+function openPhoto(items:ViewerItem[],id?:string){if(items.length) viewer.value={photos:items.map(photo=>'assetId' in photo ? photo : {...photo,matchedPersonId:props.id,matchStatus:'confirmed'}),start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0}}
 function openCollection(bookId?:string,entry?:CollectionRun) {
   selectedWork.value=bookId
   resumeRun.value=entry
@@ -234,8 +240,8 @@ function linkedHit(hit:CollectionHit) {
   const inAlbum=hit.workId ? workPhotos(hit.workId) : photos.value
   return inAlbum.some(item=>item.id===photo.id || !!photo.hash && item.hash===photo.hash || !!photo.source_id && item.source_id===photo.source_id)
 }
-async function toggleFavoritePhoto(photoId:string) {
-  await run(async()=>{await favoritePhoto(props.id,photoId,!favorites.value.includes(photoId));favorites.value=await favoritePhotoIds(props.id)})
+async function toggleFavoritePhoto(photo:ViewerItem) {
+  await run(async()=>{await setPictureFavorite(photo,!isFavorite(photo.id));await load()})
 }
 async function confirmHit(hit:CollectionHit){
   const photo=hit.photo

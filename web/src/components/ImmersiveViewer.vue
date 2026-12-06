@@ -65,7 +65,9 @@
       <button v-if="srBusy" class="chip" @click="srCancel">取消</button>
       <button v-else class="chip" @click="srMsg = ''; srDetail = ''">關閉</button>
     </div>
-    <PersonaPanel v-if="personaOn && cur" :photo="cur" :src="src" :loaded="loaded" :visible="ui"
+    <PhotoPersonTools v-if="!advancedPerson" :photo="cur" :visible="ui" :src="src" @advanced="advancedPerson=true" />
+    <button v-if="advancedPerson && ui" class="return-person chip" @pointerdown.stop @click="advancedPerson=false">返回人物資料庫</button>
+    <PersonaPanel v-if="advancedPerson && cur" :initially-open="true" :photo="cur" :src="src" :loaded="loaded" :visible="ui"
       :album-photos="sameAlbum ? photos : undefined" />
     <div v-if="ui"><slot /></div>
     <button v-if="!ui && !photoSettings.tap" class="viewer-wake ui-click" aria-label="顯示照片操作介面" @click="ui = true">⋯</button>
@@ -77,7 +79,7 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import PersonaPanel from './PersonaPanel.vue'
-import { personaEnabled } from '../persona'
+import PhotoPersonTools from '../people-catalog/PhotoPersonTools.vue'
 import { findLarger } from '../hires'
 import { cancelUpscale, corsBlocked, upscale } from '../sr'
 import { findSr, saveSr } from '../srstore'
@@ -97,7 +99,8 @@ const cur = computed(() => props.photos[idx.value] || {})
 const W = ref(innerWidth), H = ref(innerHeight)
 const z = reactive({ s: 1, x: 0, y: 0 })
 const trackX = ref(0), pullY = ref(0)
-const personaOn = personaEnabled()
+const advancedPerson=ref(false)
+watch(idx,()=>{advancedPerson.value=false})
 const ui = ref(false)
 watch(ui, visible => emit('controls', visible))
 const paging = ref(false)
@@ -672,4 +675,5 @@ onBeforeUnmount(() => {
 .chip.on { border-color: var(--gold, #d4b46a); color: var(--gold, #d4b46a); }
 .speed { background: #0008; color: #ddd; border: 1px solid #555; border-radius: 8px; padding: 3px; }
 .openorig { display: inline-block; margin: 0 6px; padding: 2px 10px; font-size: 12px; color: #e9c46a; border-color: #e9c46a; text-decoration: none; }
+.return-person{position:absolute;top:calc(65px + env(safe-area-inset-top));right:10px;z-index:16}
 </style>

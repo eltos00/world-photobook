@@ -10,10 +10,10 @@
     </div>
     <div v-if="pictures.length" class="results-wall" data-photo-wall>
       <div v-for="{hit,image} in pictures" :key="hit.id" class="result">
-        <SearchPhotoTile :image="image" :badge="image.display ? '可站內檢視' : '來源縮圖'" @open="$emit('open',pictures.map(row=>searchViewerPhoto(row.image)),image.resultId)"
+        <SearchPhotoTile :image="image" :badge="image.display ? '可站內檢視' : '來源縮圖'" @open="$emit('open',pictures.map(viewerPicture),image.resultId)"
           @failed="record(hit.id,{failure:$event})" @loaded="clearFailure(hit.id)" />
         <div class="row actions">
-          <button class="chip" :aria-pressed="!!state[hit.id]?.favorite" @click="record(hit.id,{favorite:!state[hit.id]?.favorite})">{{ state[hit.id]?.favorite ? '取消收藏結果' : '收藏結果' }}</button>
+          <button class="chip" :aria-pressed="favoriteIds.has(image.assetId)" @click="toggleFavorite(hit,image)">{{ favoriteIds.has(image.assetId) ? '取消收藏結果' : '收藏結果' }}</button>
           <a :href="image.sourcePageUrl" class="chip" target="_blank" rel="noopener noreferrer">{{ image.display ? '來源' : '前往原站看原圖' }} ↗</a>
           <button v-if="hit.photo" class="chip" :disabled="linked(hit)" @click="$emit('link',hit)">{{ linked(hit) ? '已加入' : hit.workId ? '加入指定作品' : '加入人物相簿' }}</button>
           <button class="chip" @click="record(hit.id,{excluded:true})">排除</button>
@@ -48,14 +48,30 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import SearchPhotoTile from '../components/SearchPhotoTile.vue'
-import { searchViewerPhoto } from '../photo-browsing/search-result'
+import { searchViewerPhoto, type SearchImage } from '../photo-browsing/search-result'
 import { collectionImage, collectionStats, type CollectionRun, type CollectionHit } from './collection'
-import { collectionDisposition, saveCollectionDisposition, type ResultDisposition } from './store'
+import { catalogChanged, collectionDisposition, photoFavorites, saveCollectionDisposition, setPictureFavorite, type ResultDisposition } from './store'
 
 const props=defineProps<{run:CollectionRun;linked:(hit:CollectionHit)=>boolean}>()
 defineEmits<{open:[items:ReturnType<typeof searchViewerPhoto>[],id:string];link:[hit:CollectionHit]}>()
 const state=shallowRef<Record<string,ResultDisposition>>({})
 const notice=ref('')
+const favoriteIds=shallowRef(new Set<string>())
+async function syncFavorites(){
+  try {favoriteIds.value=new Set((await photoFavorites()).map(item=>item.id))}
+  catch(error){notice.value=(error as Error).message}
+}
+watch(catalogChanged,syncFavorites,{immediate:true})
+function viewerPicture({hit,image}:{hit:CollectionHit;image:SearchImage}){
+  return {...searchViewerPhoto(image),targetPersonId:hit.targetPersonId || props.run.personId,
+    searchSessionId:hit.searchSessionId || props.run.id,photoId:hit.photo?.id || image.resultId,
+    matchedPersonId:hit.matchedPersonId,matchStatus:hit.matchStatus || 'pending',
+    temp_display:hit.temporary,license:hit.photo?.license}
+}
+async function toggleFavorite(hit:CollectionHit,image:SearchImage){
+  try {await setPictureFavorite(viewerPicture({hit,image}),!favoriteIds.value.has(image.assetId));await syncFavorites()}
+  catch(error){notice.value=(error as Error).message}
+}
 watch(()=>props.run.id,async(id,_,cleanup)=>{
   let current=true
   cleanup(()=>{current=false})
