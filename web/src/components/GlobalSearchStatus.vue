@@ -25,6 +25,7 @@ const lastError=computed(()=>{
 })
 const route=useRoute(), router=useRouter()
 let initial=true
+const openedHome=/^(?:#\/?)?$/.test(location.hash)
 function routeKey(owner:string) { return 'wp-v8-route:'+owner }
 watch(()=>route.fullPath,path=>{
   if (sessionStorage.getItem('wp-private')==='1' || initial || !searchState.owner || !authState.isOwner || path.includes('access_token') || path.includes('code=')) return
@@ -36,7 +37,9 @@ watch(()=>authState.isOwner,async(owner)=> {
   if (authState.isOwner) {
     const id=data.session?.user.id||''
     await openSearchMemory(id)
-    if (initial && id && route.fullPath==='/' && !location.hash.includes('token')) {
+    // 等路由讀完使用者指定的網址，避免把初始的空路由誤判成首頁。
+    await router.isReady()
+    if (initial && openedHome && authState.isOwner && id && route.fullPath==='/') {
       try {
         const previous=localStorage.getItem(routeKey(id))||''
         if (/^\/(?!\/)/.test(previous) && router.resolve(previous).matched[0]?.path!=='/:pathMatch(.*)*') await router.replace(previous)
