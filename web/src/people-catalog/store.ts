@@ -273,6 +273,21 @@ export function addBookPhotos(personId:string,bookId:string,photoIds:string[]) {
   })
 }
 
+export type ResultDisposition={favorite?:boolean;excluded?:boolean;failure?:string}
+export async function collectionDisposition(runId:string) {
+  const record=await transaction(['catalog_meta'],'readonly',tx=>result(tx.objectStore('catalog_meta').get('results:'+runId))) as {items?:Record<string,ResultDisposition>}|undefined
+  return record?.items || {}
+}
+export function saveCollectionDisposition(runId:string,resultId:string,patch:ResultDisposition) {
+  return transaction(['catalog_meta'],'readwrite',async tx=>{
+    const meta=tx.objectStore('catalog_meta')
+    const id='results:'+runId
+    const record=await result(meta.get(id))
+    const items=record?.items || {}
+    items[resultId]={...items[resultId],...patch}
+    await result(meta.put({id,items}))
+  })
+}
 export function saveCollection(run:CollectionRun) {
   return transaction(['collection_runs'],'readwrite',async tx=>{
     await result(tx.objectStore('collection_runs').put(run))

@@ -4,21 +4,23 @@
       <h2 class="serif">蒐集照片</h2>
       <button class="btn small" :disabled="active" @click="$emit('close')">收合</button>
     </header>
-    <p class="gold">{{ person.name }}<span v-if="person.original && person.original!==person.name"> · {{ person.original }}</span></p>
+    <p class="gold">{{ restored?.snapshot?.name || person.name }}<span v-if="person.original && person.original!==person.name"> · {{ person.original }}</span></p>
     <fieldset :disabled="active || current?.status==='paused'">
       <div class="row">
         <label class="field">搜尋模式<select class="select" v-model="mode">
-          <option value="quick">快速搜尋</option><option value="batch">分批蒐集</option><option value="work">寫真作品搜尋</option>
+          <option value="batch">分批搜尋</option><option value="quick">聯合搜尋</option><option value="custom">自訂搜尋</option><option value="work">寫真作品搜尋</option>
         </select></label>
         <label v-if="mode==='work'" class="field">寫真作品<select class="select" v-model="work">
           <option value="">選擇作品</option><option v-for="book in person.works" :value="book.id" :key="book.id">{{ book.title }}</option>
         </select></label>
       </div>
-      <div class="chips" aria-label="搜尋提示詞">
+      <div v-if="mode!=='custom'" class="chips" aria-label="搜尋提示詞">
         <button v-for="preset in sortedPresets" :key="preset.id" type="button" class="chip" :class="{on:selected.includes(preset.id)}"
           :aria-pressed="selected.includes(preset.id)" @click="togglePreset(preset.id)">{{ preset.zh }}</button>
       </div>
-      <label class="field">自訂提示詞<input class="input" v-model.trim="custom" maxlength="120" placeholder="加入這次搜尋的提示詞"/></label>
+      <label class="field">{{ mode==='custom' ? '完整搜尋文字' : '自訂提示詞' }}<input class="input" v-model="custom" maxlength="200" placeholder="輸入搜尋文字"/></label>
+      <p v-if="appliedTemplate" class="muted">搜尋模板 · {{ appliedTemplate.name }}</p>
+      <button v-if="exactJobs" class="btn small" @click="regenerate">依目前選項重新組詞</button>
       <details>
         <summary>別名與搜尋引擎</summary>
         <p v-if="aliasChoices.length" class="muted">勾選你已確認可用來搜尋的姓名</p>
@@ -66,13 +68,13 @@
         <summary>搜尋詞預覽（{{ previewJobs.length }} 批）</summary>
         <label v-for="(job,i) in previewJobs.slice(0,maxJobs)" :key="i" class="field query-row">
           {{ engines.find(item=>item.key===job.provider)?.label }} · {{ job.lang==='ja' ? '日文' : '繁體中文' }}
-          <input class="input" :aria-label="'第 '+(i+1)+' 批搜尋詞'" :value="queryEdits[i] ?? job.q" maxlength="200" @input="setQuery(i,$event)"/>
+          <input class="input" :aria-label="'第 '+(i+1)+' 批搜尋詞'" :value="active ? job.q : queryEdits[i] ?? job.q" maxlength="200" @input="setQuery(i,$event)"/>
         </label>
         <p v-if="jobs.length>maxJobs" class="muted">每次最多 {{ maxJobs }} 批，請減少提示詞或搜尋引擎。</p>
       </details>
     </fieldset>
     <div class="row collection-controls">
-      <button class="btn primary" :disabled="!canRun || active || current?.status==='paused' || !jobs.length || jobs.length>maxJobs || !allowedAge" @click="start">開始蒐集</button>
+      <button class="btn primary" :disabled="!canRun || active || current?.status==='paused' || !jobs.length || jobs.length>maxJobs || !allowedAge" @click="start">{{ restored ? '重新蒐集' : '開始蒐集' }}</button>
       <button v-if="active" class="btn small" :disabled="pausing" @click="pausing=true">{{ pausing ? '本批完成後暫停' : '暫停' }}</button>
       <button v-if="!active && current?.status==='paused'" class="btn small" :disabled="!canRun" @click="execute(current)">繼續蒐集</button>
       <button v-if="active || current?.status==='paused'" class="btn small" @click="stop">停止</button>
@@ -80,7 +82,7 @@
     </div>
     <p v-if="!online" class="muted">離線時仍可編輯提示詞及瀏覽紀錄。</p>
     <p v-if="!allowedAge" class="muted">請先確認人物的成人出生日期。</p>
-    <p v-if="current" role="status" class="muted">{{ statusLabels[current.status] }} · {{ current.next }}／{{ current.jobs.length }} 批 · {{ current.apiCalls }} 次 API · {{ current.hits.length }} 筆結果</p>
+    <p v-if="current" role="status" class="muted">{{ statusLabels[current.status] }} · {{ current.next }}／{{ current.jobs.length }} 批 · {{ current.apiCalls }} 次 API · {{ collectionStats(current).images }} 張有效圖片</p>
     <p v-if="notice" class="muted" role="alert">{{ notice }}</p>
   </section>
 </template>
@@ -88,13 +90,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { authState, freeCall } from '../api'
 import { ageFromBirth } from '../image-analysis/profile-fields'
-import { buildJobs, engines, indexedMatch, loadPresets, maxJobs, resultLink, type CollectionMode, type CollectionRun, type Preset } from './collection'
-import { catalogOwner, eligiblePhoto, linkPhotos, listPeople, saveCollection, savePending } from './store'
+import { buildJobs, collectionStats, engines, indexedMatch, loadPresets, maxJobs, resultLink, type BatchDiagnostic, type CollectionJob, type CollectionMode, type CollectionRun, type Preset } from './collection'
+import { catalogOwner, eligiblePhoto, listPeople, saveCollection, savePending } from './store'
 import { personNames, type Person } from './import'
 
-const props=defineProps<{person:Person;online:boolean;selectedWork?:string;resume?:CollectionRun}>()
-const emit=defineEmits<{close:[]; saved:[run:CollectionRun]}>()
-const mode=ref<CollectionMode>(props.selectedWork ? 'work' : 'quick')
+const props=defineProps<{person:Person;online:boolean;selectedWork?:string;resume?:CollectionRun;restored?:CollectionRun}>()
+const emit=defineEmits<{close:[]; started:[]; saved:[run:CollectionRun]}>()
+const mode=ref<CollectionMode>(props.selectedWork ? 'work' : 'batch')
 const work=ref(props.selectedWork || '')
 const scopedKey=(key:string)=>'wp-collection-'+catalogOwner.value+'-'+key
 function stored<T>(key:string,fallback:T):T {
@@ -128,17 +130,39 @@ function deleteShortcut(id:string){
   shortcuts.value=shortcuts.value.filter(item=>item.id!==id)
   selected.value=selected.value.filter(item=>item!==id)
 }
-const allPresets=computed(()=>[...presets.value,...shortcuts.value])
-const sortedPresets=computed(()=>[
-  ...shortcuts.value.filter(item=>item.favorite),...presets.value,...shortcuts.value.filter(item=>!item.favorite),
-])
-const jobs=computed(()=>mode.value==='work' && !work.value ? [] : buildJobs(props.person,mode.value,
+const restoredPresets=shallowRef<Preset[]>([])
+const exactJobs=shallowRef<CollectionJob[]>()
+const appliedTemplate=shallowRef<{id:string;name:string}>()
+const allPresets=computed(()=>[...new Map([...presets.value,...shortcuts.value,...restoredPresets.value].map(item=>[item.id,item])).values()])
+const sortedPresets=computed(()=>[...allPresets.value].sort((a,b)=>
+  Number(shortcuts.value.some(item=>item.id===b.id && item.favorite))-Number(shortcuts.value.some(item=>item.id===a.id && item.favorite))))
+const derivedJobs=computed(()=>mode.value==='work' && !work.value ? [] : buildJobs(props.person,mode.value,
   allPresets.value.filter(p=>selected.value.includes(p.id)),custom.value,mode.value==='batch' ? providers.value : [engine.value],
   props.person.works.find(book=>book.id===work.value)?.title,aliases.value))
+const jobs=computed(()=>exactJobs.value || derivedJobs.value)
 const previewJobs=computed(()=>active.value || current.value?.status==='paused' ? current.value?.jobs || jobs.value : jobs.value)
-watch(jobs,()=>{queryEdits.value={}})
+function regenerate(){exactJobs.value=undefined;queryEdits.value={}}
+watch(jobs,()=>{queryEdits.value={}}, {flush:'sync'})
+watch([mode,work,selected,custom,providers,engine,aliases],regenerate,{deep:true,flush:'sync'})
+function restore(run:CollectionRun,resume=false) {
+  const snapshot=run.snapshot
+  mode.value=run.mode
+  work.value=snapshot?.workId || run.workId || ''
+  restoredPresets.value=snapshot?.presets || []
+  selected.value=restoredPresets.value.map(item=>item.id)
+  custom.value=snapshot?.custom || ''
+  aliases.value=snapshot?.aliases || []
+  providers.value=snapshot?.providers || [...new Set(run.jobs.map(job=>job.provider))]
+  engine.value=snapshot?.engine || run.jobs[0]?.provider || 'union'
+  appliedTemplate.value=snapshot?.template
+  exactJobs.value=run.jobs.map(job=>({...job}))
+  current.value=resume ? {...run,status:'paused'} : undefined
+}
 watch(()=>props.selectedWork,id=>{if(id){work.value=id;mode.value='work'}})
-watch(()=>props.resume,run=>{if(run && !active.value){queryEdits.value={};current.value={...run,status:'paused'}}})
+watch(()=>[props.restored,props.resume] as const,([saved,unfinished])=>{
+  if (active.value) return
+  if (unfinished || saved) restore((unfinished || saved)!,!!unfinished)
+},{immediate:true})
 const templateName=ref(''),editing=ref('')
 type Template={id:string;name:string;mode:CollectionMode;presets:string[];custom:string;providers:string[];engine:string;favorite:boolean}
 const templates=ref<Template[]>(stored('templates',[]))
@@ -148,6 +172,7 @@ function setQuery(i:number,event:Event){queryEdits.value[i]=(event.target as HTM
 function useTemplate(template:Template) {
   mode.value=template.mode;selected.value=[...template.presets];custom.value=template.custom
   providers.value=[...template.providers];engine.value=template.engine
+  appliedTemplate.value={id:template.id,name:template.name}
 }
 function saveTemplate(){
   const old=templates.value.find(item=>item.id===editing.value)
@@ -166,18 +191,22 @@ onBeforeUnmount(()=>{generation++})
 async function persist(run:CollectionRun){
   run.updated=new Date().toISOString()
   const snapshot=JSON.parse(JSON.stringify(run)) as CollectionRun
-  await saveCollection(snapshot)
+  await saveCollection({...snapshot,hits:snapshot.hits.map(hit=>hit.temporary ? {...hit,image:undefined} : hit)})
   current.value=snapshot
   emit('saved',snapshot)
 }
+const noticeSafe=(text:string)=>text.replace(/(?:https?:\/\/|Bearer\s+)\S+/gi,'[已隱藏]').slice(0,250)
 function start() {
   if (!allowedAge.value) return
-  const planned=jobs.value.map((job,i)=>({...job,q:(queryEdits.value[i] ?? job.q).trim()}))
-  if (!planned.length || planned.length>maxJobs || planned.some(job=>!job.q || job.q.length>200)) {notice.value='每批搜尋詞需為 1 至 200 字。';return}
+  const planned=jobs.value.map((job,i)=>({...job,q:queryEdits.value[i] ?? job.q}))
+  if (!planned.length || planned.length>maxJobs || planned.some(job=>!job.q.trim() || job.q.length>200)) {notice.value='每批搜尋詞需為 1 至 200 字。';return}
   localStorage.setItem(scopedKey('recent'),JSON.stringify(selected.value))
   const time=new Date().toISOString()
-  void execute({id:crypto.randomUUID(),personId:props.person.id,created:time,updated:time,mode:mode.value,workId:mode.value==='work' ? work.value : undefined,
-    jobs:planned,next:0,apiCalls:0,hits:[],status:'running'})
+  emit('started')
+  const snapshot={name:props.person.name,aliases:[...aliases.value],presets:allPresets.value.filter(item=>selected.value.includes(item.id)),
+    custom:custom.value,template:appliedTemplate.value,mode:mode.value,providers:[...providers.value],engine:engine.value,workId:work.value || undefined}
+  void execute({snapshot,id:crypto.randomUUID(),personId:props.person.id,created:time,updated:time,mode:mode.value,workId:mode.value==='work' ? work.value : undefined,
+    jobs:planned,next:0,apiCalls:0,hits:[],diagnostics:[],status:'running'})
 }
 async function stop() {
   generation++
@@ -190,38 +219,61 @@ async function execute(initial:CollectionRun) {
   if (active.value || !canRun.value || !allowedAge.value || initial.personId!==props.person.id || initial.next>=initial.jobs.length || initial.jobs.length>maxJobs) return
   const token=++generation
   const account=catalogOwner.value
-  const run={...initial,hits:[...initial.hits],status:'running' as CollectionRun['status'],error:undefined as string|undefined}
+  const run:CollectionRun & {diagnostics:BatchDiagnostic[]}={...initial,hits:initial.hits.map(hit=>({...hit,queries:[...(hit.queries || [])]})),diagnostics:[...(initial.diagnostics || [])],status:'running' as CollectionRun['status'],error:undefined as string|undefined}
   const authorized=()=>token===generation && account===catalogOwner.value
   active.value=true;pausing.value=false;notice.value=''
   flight=(async()=>{
     try {
       await persist(run)
       const people=await listPeople()
-      const found=new Set(run.hits.map(hit=>hit.id))
+      const found=new Map(run.hits.map(hit=>[hit.image?.assetId || hit.id,hit]))
       while (authorized() && canRun.value && run.next<run.jobs.length && !pausing.value) {
         const job=run.jobs[run.next]
+        const diag:BatchDiagnostic={index:run.next,status:'ok',raw:0,images:0,links:0,duplicates:0,restricted:0,engines:[]}
+        run.diagnostics=run.diagnostics.filter(item=>item.index!==run.next)
+        run.diagnostics.push(diag)
         const response=await freeCall('union',{mode:'union',theme:'custom',q:job.q,
-          region:props.person.region.toLowerCase(),lang:job.lang,target:36,brave_calls:1,
-          ...(job.provider==='union' ? {} : {engines:[job.provider]})})
+          region:props.person.region.toLowerCase(),lang:job.lang,target:36,brave_calls:1,exclude_seen:false,
+          engines:job.provider==='union' ? ['google_images','brave_images'] : [job.provider]})
         if (!authorized()) return
         run.apiCalls+=Number(response?.totals?.api_calls || 0)
+        const items=Array.isArray(response?.items) ? response.items : []
+        diag.raw=items.length
+        diag.engines=Object.entries(response?.per_engine || {}).map(([engine,value])=>{
+          const stat=value as {status?:string;raw?:number}
+          return {engine,status:stat.status || 'ok',raw:Number(stat.raw || 0)}
+        })
         const reports=Object.values(response?.per_engine || {}) as {status?:string;note?:string}[]
-        if (!response?.items?.length && reports.length && reports.every(item=>['failed','unavailable','disabled','not_configured','daily_cap','quota'].includes(item.status || ''))) {
+        if (!items.length && reports.length && reports.every(item=>['failed','unavailable','disabled','not_configured','daily_cap','quota','not_used'].includes(item.status || ''))) {
           throw new Error(reports.map(item=>item.note).filter(Boolean).join('、') || '搜尋引擎暫無法使用')
         }
-        const accepted=[]
-        for (const raw of (Array.isArray(response?.items) ? response.items.slice(0,80) : [])) {
+        for (const raw of items) {
           if (!authorized()) return
-          const photo=eligiblePhoto(raw)
-          const hit=resultLink(raw,photo,run.workId)
-          if (!hit || found.has(hit.id)) continue
-          found.add(hit.id)
+          if (!raw || typeof raw!=='object') {diag.restricted++;continue}
+          // 正式相簿資格只控制使用者可否加入相簿，搜尋縮圖由共用解析器獨立決定。
+          const photo=raw.temp_display ? undefined : eligiblePhoto(raw)
+          const hit=resultLink(raw,photo,run,job)
+          if (!hit) {diag.restricted++;continue}
+          if (hit.image) diag.images++
+          else diag.links++
+          const key=hit.image?.assetId || hit.id
+          const prior=found.get(key)
+          if (prior) {
+            if (hit.image) diag.duplicates++
+            const queries=[...new Set([...(prior.queries || []),job.q])]
+            const sources=[...new Map([...(prior.sources || []),...(hit.sources || [])].map(source=>[JSON.stringify(source),source])).values()]
+            if (!prior.photo && photo) Object.assign(prior,hit,{id:prior.id})
+            Object.assign(prior,{queries,sources})
+            continue
+          }
+          found.set(key,hit)
           run.hits.push(hit)
-          if (photo && indexedMatch(raw,props.person,people)) accepted.push(photo)
-          else if (photo) await savePending(photo,[run.personId],'指定人物搜尋結果，照片主角待確認')
+          if (hit.image && indexedMatch(raw,props.person,people)) {
+            hit.matchStatus='matched';hit.matchedPersonId=run.personId
+          } else if (photo) {
+            await savePending(photo,[run.personId],'指定人物搜尋結果，照片主角待確認')
+          }
         }
-        if (!authorized()) return
-        if (accepted.length) await linkPhotos(run.personId,accepted,true)
         if (!authorized()) return
         run.next++
         await persist(run)
@@ -233,6 +285,8 @@ async function execute(initial:CollectionRun) {
       if (!authorized()) return
       run.status='error'
       run.error=(error as Error).message
+      const failed=run.diagnostics.find(item=>item.index===run.next)
+      if (failed) {failed.status='error';failed.reason=noticeSafe(run.error)}
       notice.value=run.error
       await persist(run).catch(()=>{})
     } finally {
