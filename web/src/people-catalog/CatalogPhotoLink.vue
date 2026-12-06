@@ -54,7 +54,7 @@ watch([() => photo.value?.id, () => props.confirmedCloudId], async (_, __, onCle
     const candidates=associated.length ? associated : matches
     if (associated.length===1 || matches.length===1 && evidence.association==='image' &&
         personNames(matches[0]).some(name=>normalizeName(name)===normalizeName(evidence.name))) {
-      await linkPhotos(candidates[0].id,[current],true)
+      await savePending(current,[candidates[0].id],'來源文字相符，待使用者選擇是否加入')
     } else if (candidates.length>1 || evidence.association==='ambiguous') {
       await savePending(current,candidates.map(person=>person.id),'來源文字有多人或關聯待確認')
     }

@@ -25,8 +25,9 @@
         <button v-if="person.cover" class="btn small" :aria-pressed="!!person.coverLocked" @click="save({coverLocked:!person.coverLocked})">{{ person.coverLocked ? '解除封面鎖定' : '鎖定封面' }}</button>
         <span v-if="!online" class="muted">離線</span>
       </div>
-      <PersonCollection v-if="collectionOpen" :person="person" :online="online" :selected-work="selectedWork" :resume="resumeRun"
-        @close="collectionOpen=false" @saved="collectionSaved" />
+      <PersonCollection v-if="collectionOpen" :person="person" :online="online" :selected-work="selectedWork" :resume="resumeRun" :restored="restoredRun"
+        @close="collectionOpen=false" @started="startResults" @saved="collectionSaved" />
+        <button v-if="restoredRun" class="btn small" @click="resultsArea?.scrollIntoView({block:'start'})">跳到歷史圖片</button>
       <div class="row actions gallery-chrome" aria-label="人物圖鑑分頁">
         <button v-for="label in tabs" :key="label" class="chip" :class="{on:tab===label}" :aria-pressed="tab===label" @click="chooseTab(label)">{{ label }}</button>
       </div>
@@ -53,19 +54,12 @@
           </div>
         </div>
         <button v-if="shownPhotos.length>visibleCount" class="btn" @click="visibleCount+=48">載入更多照片</button>
-        <template v-if="tab==='全部照片' && searchHits.length">
-          <h2 class="serif gallery-chrome">本次搜尋結果</h2>
-          <div class="photogrid" data-photo-wall>
-            <div v-for="hit in searchHits" :key="hit.id" class="tile">
-              <button v-if="hit.photo" class="photo" type="button" @click="openPhoto(searchPhotos,hit.id)">
-                <img :src="hit.photo.thumb_url" loading="lazy" :alt="hit.title" referrerpolicy="no-referrer"/>
-              </button>
-              <a v-if="hit.url" :href="hit.url" target="_blank" rel="noopener noreferrer" class="gold">{{ hit.title || '來源頁面' }} ↗</a>
-              <button v-if="hit.photo" class="btn small" :disabled="hit.workId ? workPhotos(hit.workId).some(photo=>photo.id===hit.id) : photos.some(photo=>photo.id===hit.id)" @click="confirmHit(hit)">{{ hit.workId ? '確認加入作品' : '確認並加入' }}</button>
-            </div>
-          </div>
-        </template>
       </template>
+      <section v-else-if="tab==='搜尋結果'" ref="resultsArea" class="collection-results">
+        <h2 class="serif gallery-chrome">{{ restoredRun && searchRun?.id===restoredRun.id ? '已保存搜尋結果' : '本次搜尋結果' }}</h2>
+        <CollectionResults v-if="searchRun" :key="searchRun.id" :run="searchRun" :linked="linkedHit" @open="openPhoto" @link="confirmHit" />
+        <p v-else class="muted">正在建立圖片搜尋…</p>
+      </section>
       <template v-else-if="tab==='個人相簿'">
         <p v-if="!albums.length" class="empty">尚無相簿。可在全部照片批次選取後建立。</p>
         <div v-for="album in albums" :key="album.id" class="panel item">
@@ -89,10 +83,10 @@
         <p v-if="!history.length" class="empty">尚未執行搜尋。</p>
         <article v-for="entry in history" :key="entry.id" class="panel item">
           <b>{{ entry.jobs[0]?.q }}</b>
-          <p class="muted">{{ new Date(entry.updated).toLocaleString() }} · {{ entry.next }}／{{ entry.jobs.length }} 批 · {{ entry.hits.length }} 筆</p>
+          <p class="muted">{{ new Date(entry.updated).toLocaleString() }} · {{ entry.next }}／{{ entry.jobs.length }} 批 · {{ collectionStats(entry).images }} 張圖片 · {{ collectionStats(entry).links }} 筆來源連結</p>
           <p v-if="entry.error" class="muted">{{ entry.error }}</p>
-          <button class="btn small" @click="chooseTab('全部照片');searchHits=entry.hits">查看已保存結果</button>
-          <button v-if="entry.next<entry.jobs.length && entry.status!=='stopped'" class="btn small" @click="openCollection(undefined,entry)">繼續未完成批次</button>
+          <button class="btn small" @click="openHistory(entry)" :disabled="searchRun?.status==='running'">查看已保存結果</button>
+          <button v-if="entry.next<entry.jobs.length && entry.status!=='stopped'" class="btn small" @click="openCollection(undefined,entry)" :disabled="searchRun?.status==='running'">繼續未完成批次</button>
         </article>
       </template>
       <template v-else>
@@ -128,14 +122,16 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authState, get } from '../api'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import Modal from '../components/Modal.vue'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 import PersonCollection from './PersonCollection.vue'
-import type { CollectionHit, CollectionRun } from './collection'
+import CollectionResults from './CollectionResults.vue'
+import { collectionStats, type CollectionHit, type CollectionRun } from './collection'
+import type { searchViewerPhoto } from '../photo-browsing/search-result'
 import { personNames, type Person, type Work } from './import'
 import { addBookPhotos, byPerson, eligiblePhoto, favoritePhoto, favoritePhotoIds, getPerson, linkPhotos, personPhotos, removePending, saveAlbum, unlinkPhoto, updatePerson, type Album, type Photo } from './store'
 const props=defineProps<{id:string}>()
@@ -146,7 +142,7 @@ const photos=shallowRef<Photo[]>([])
 const albums=shallowRef<Album[]>([])
 const bookLinks=shallowRef<{bookId:string;photoId:string}[]>([])
 const status=ref('')
-const tabs=['全部照片','個人相簿','寫真作品','收藏照片','搜尋歷史','個人資料'] as const
+const tabs=['全部照片','搜尋結果','個人相簿','寫真作品','收藏照片','搜尋歷史','個人資料'] as const
 const tab=ref<typeof tabs[number]>('全部照片')
 const collectionOpen=ref(route.query.collect==='1')
 const selectedWork=ref<string>()
@@ -163,13 +159,15 @@ const albumName=ref('')
 const workId=ref('')
 const editOpen=ref(false)
 const draft=reactive({name:'',original:'',english:'',aliases:'',birth:'',height:'',locked:true})
-const searchHits=shallowRef<CollectionHit[]>([])
-const viewer=shallowRef<{photos:Photo[];start:number}>()
+const searchRun=shallowRef<CollectionRun>()
+const restoredRun=shallowRef<CollectionRun>()
+const resultsArea=ref<HTMLElement>()
+type ViewerItem=Photo|ReturnType<typeof searchViewerPhoto>
+const viewer=shallowRef<{photos:ViewerItem[];start:number}>()
 const cloudMatches=shallowRef<{id:number;name_zh?:string;name_original?:string}[]>([])
 const cover=computed(()=>photos.value.find(p=>p.id===person.value?.cover))
 const names=computed(()=>person.value ? [...new Set(personNames(person.value))] : [])
 const age=computed(()=>person.value?.birth ? ageFromBirth(person.value.birth) : null)
-const searchPhotos=computed(()=>searchHits.value.flatMap(h=>h.photo ? [h.photo] : []))
 const fromIds=(ids:string[])=>ids.flatMap(id=>{const photo=photos.value.find(p=>p.id===id);return photo ? [photo] : []})
 const workPhotos=(id:string)=>fromIds(bookLinks.value.filter(link=>link.bookId===id).map(link=>link.photoId))
 const worksByYear=computed(()=>{
@@ -201,19 +199,40 @@ async function load() {
 }
 onMounted(()=>{window.addEventListener('online',syncOnline);window.addEventListener('offline',syncOnline)})
 onBeforeUnmount(()=>{window.removeEventListener('online',syncOnline);window.removeEventListener('offline',syncOnline)})
-watch(()=>props.id,()=>{status.value='';searchHits.value=[];viewer.value=undefined;picked.value=[];tab.value='全部照片';visibleCount.value=48; void run(async()=>{await load(); if (person.value) await updatePerson(person.value.id,{visited:new Date().toISOString()})})},{immediate:true})
+watch(()=>props.id,()=>{status.value='';searchRun.value=undefined;restoredRun.value=undefined;viewer.value=undefined;picked.value=[];tab.value='全部照片';visibleCount.value=48; void run(async()=>{await load(); if (person.value) await updatePerson(person.value.id,{visited:new Date().toISOString()})})},{immediate:true})
 function chooseTab(label:typeof tabs[number]){tab.value=label;picked.value=[];pickMode.value=false}
-function openPhoto(items:Photo[],id?:string){if(items.length) viewer.value={photos:[...items],start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0}}
+function openPhoto(items:ViewerItem[],id?:string){if(items.length) viewer.value={photos:[...items],start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0}}
 function openCollection(bookId?:string,entry?:CollectionRun) {
   selectedWork.value=bookId
   resumeRun.value=entry
+  restoredRun.value=undefined
   collectionOpen.value=true
-  chooseTab('全部照片')
+  if (entry) {searchRun.value=entry;void showResults(false)}
 }
 watch(()=>route.query.collect,value=>{if(value==='1') openCollection()})
 async function collectionSaved(entry:CollectionRun) {
-  searchHits.value=entry.hits
+  searchRun.value=entry
   await run(load)
+}
+function startResults(){searchRun.value=undefined;void showResults(true)}
+async function showResults(scroll:boolean) {
+  chooseTab('搜尋結果')
+  await nextTick()
+  if (scroll) resultsArea.value?.scrollIntoView({block:'start'})
+  else document.querySelector('.collection')?.scrollIntoView({block:'start'})
+}
+function openHistory(entry:CollectionRun) {
+  resumeRun.value=undefined
+  restoredRun.value={...entry}
+  searchRun.value=entry
+  collectionOpen.value=true
+  void showResults(false)
+}
+function linkedHit(hit:CollectionHit) {
+  const photo=hit.photo
+  if (!photo) return false
+  const inAlbum=hit.workId ? workPhotos(hit.workId) : photos.value
+  return inAlbum.some(item=>item.id===photo.id || !!photo.hash && item.hash===photo.hash || !!photo.source_id && item.source_id===photo.source_id)
 }
 async function toggleFavoritePhoto(photoId:string) {
   await run(async()=>{await favoritePhoto(props.id,photoId,!favorites.value.includes(photoId));favorites.value=await favoritePhotoIds(props.id)})
@@ -275,4 +294,5 @@ async function syncCloudPhotos(){
 .tile {display:grid;gap:5px;align-content:start}
 .photo {width:100%;aspect-ratio:3/4;overflow:hidden;background:var(--bg3);padding:0;border:1px solid var(--line);border-radius:8px}
 @media(max-width:580px){.photogrid{grid-template-columns:repeat(2,minmax(0,1fr))}.head{grid-template-columns:105px 1fr}}
+.collection-results {scroll-margin-top:calc(var(--top-height, 0px) + 12px)}
 </style>

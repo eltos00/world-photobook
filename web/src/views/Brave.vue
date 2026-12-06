@@ -219,20 +219,16 @@
       </div>
       <div class="muted tiny">點提示詞會放進上方輸入框，可直接增刪文字後再搜尋。</div>
       <div v-if="rel?.items?.length" class="masonry" data-photo-wall>
-        <button v-for="(p, i) in rel.items" :key="p.id" class="tile" @click="openList(rel.items, i, `相關：${relQ}`)">
-          <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @load="thumbSize.record(p.thumb_url,$event)" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
-          <span class="res">{{ thumbSize.label(p.thumb_url) || '待確認' }}</span>
-        </button>
+        <SearchPhotoTile v-for="(item,i) in displayable(rel.items)" :key="item.image.resultId" :image="item.image"
+          @open="openList(displayable(rel.items).map(row=>viewerItem(row)),i,`相關：${relQ}`)" />
       </div>
     </section>
 
     <div class="masonry" data-photo-wall>
-      <button v-for="(p, i) in shown" :key="p.id" class="tile" @click="open(i)">
-        <img :src="p.thumb_url" :width="p.width || undefined" :height="p.height || undefined" loading="lazy" decoding="async" referrerpolicy="no-referrer" :alt="p.title" @load="thumbSize.record(p.thumb_url,$event)" @error="($event.target as HTMLImageElement).closest('button')!.style.display = 'none'" />
-        <span class="badge" :class="hasSr(p) ? 'sr' : p.display ? 'a' : 'c'">{{ hasSr(p) ? 'AI 超高清' : p.display ? '站內大圖' : p.source_kind === 'social' ? '社群原站' : '原站' }}</span>
-        <span class="res">{{ thumbSize.label(p.thumb_url) || '待確認' }}<template v-if="p.date"> · {{ p.date.slice(0, 4) }}</template></span>
-        <span class="src">{{ engineName(p.engine) }}<template v-if="p.engines.length > 1"> +{{ p.engines.length - 1 }}</template></span>
-      </button>
+      <SearchPhotoTile v-for="(item,i) in shownImages" :key="item.image.resultId" :image="item.image"
+        :badge="hasSr(item.raw) ? 'AI 超高清' : item.image.display ? '站內大圖' : '原站'"
+        :source="engineName(item.raw.engine) + (item.raw.engines?.length>1 ? ' +'+(item.raw.engines.length-1) : '')"
+        @open="open(i)" />
     </div>
 
     </div>
@@ -243,11 +239,12 @@
 </template>
 
 <script setup lang="ts">
-import { thumbnailResolutions } from '../photo-browsing/thumbnail-resolution'
 import { imageSearchMode } from '../photo-browsing/modes'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import SearchPhotoTile from '../components/SearchPhotoTile.vue'
+import { normalizeSearchImage, searchViewerPhoto, type SearchImage } from '../photo-browsing/search-result'
 import { hasSr } from '../srstore'
 import { saveSearch, listSearches, getSearch, deleteSearch, clearSearches, type HistoryMeta } from '../searchHistory'
 import { photoSearchContext, resolveTarget, searchContext } from '../image-analysis/person-search-context'
@@ -401,7 +398,6 @@ const t = computed(() => res.value?.totals || {})
 const modeHint = computed(() => MODE_HINT[mode.value])
 const braveText = computed(() => !st.value.key_set ? '未設定金鑰' : !st.value.enabled ? '已停用' : st.value.key_status === 'invalid' ? '金鑰無效' : st.value.key_status === 'valid' ? '可用' : '尚未測試')
 const edge = (p: any) => Math.max(p.width || 0, p.height || 0)
-const thumbSize=thumbnailResolutions()
 const engineName = (k: string) => ENGINE_ZH[k] || k
 const googleUrl = computed(() => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent((finalQ.value || themes.value[theme.value] || '泳裝') + ' -cosplay -動漫 -anime')}`)
 const tagWord = computed(() => (custom.value.trim() || themes.value[theme.value] || 'swimwear').replace(/\s+/g, ''))
@@ -438,6 +434,15 @@ const shown = computed(() => {
   if (group.value) list = list.filter((p: any) => groupBy.value === 'theme' ? p.themes.includes(group.value) : keyOf(p, groupBy.value) === group.value)
   return list
 })
+
+function displayable(items:any[]) {
+  return items.flatMap(raw=>{const image=normalizeSearchImage(raw);return image ? [{raw,image}] : []})
+}
+function viewerItem(item:{raw:any;image:SearchImage}) {
+  const photo=searchViewerPhoto(item.image)
+  return {...item.raw,...photo,id:item.raw.id || photo.id}
+}
+const shownImages=computed(()=>displayable(shown.value))
 
 function setMode(m: string) {
   mode.value = m; localStorage.setItem('wp-ms-mode2', m)
@@ -575,7 +580,7 @@ async function search(only?: string[], previous?: any) {
     if (!result) result = { ...batch, totals: {}, items: [], per_engine: {}, errors: [] }
     requested += Number(batch.totals?.api_calls || 0)
     for (const item of batch.items || []) {
-      if (!item.thumb_url || seen.has(photoKey(item))) continue
+      if (!normalizeSearchImage(item) || seen.has(photoKey(item))) continue
       if (runCount.value >= options.target) break
       seen.add(photoKey(item))
       all.push({...item,personSearch:photoSearchContext(item,target)})
@@ -669,7 +674,7 @@ async function openCollection(c: any) {
 }
 const viewerList = ref<any[]>([])
 const viewerTitle = ref('')
-function open(i: number) { openList(shown.value, i, group.value ? groupTitle.value : res.value?.mode_label || '') }
+function open(i: number) { openList(shownImages.value.map(row=>viewerItem(row)), i, group.value ? groupTitle.value : res.value?.mode_label || '') }
 function openList(list: any[], i: number, title: string) { viewerList.value = list; viewerTitle.value = title; viewerStart.value = i; viewerOpen.value = true }
 
 // 相關圖片：以這張照片的標題（去掉網站名稱）再做 1 次 Brave 圖片搜尋，不額外抓取原站
