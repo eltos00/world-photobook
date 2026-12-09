@@ -165,7 +165,7 @@ async function processCoverQueue(owner:string,exclusive:boolean) {
         if (protectedCover(person) || !refreshAuto && person.catalogCover && !person.catalogCover.needsRepair) {
           await finish(personId,{status:'skipped',failure:protectedCover(person) ? 'locked' : 'existing',reason:'已保留既有封面'});continue
         }
-        if (!refreshAuto && !task.ignoreCache && ((await readCoverMiss(personId))?.until || 0)>Date.now()) {
+        if (!refreshAuto && !task.ignoreCache && ((await readCoverMiss(personId,provider || 'union'))?.until || 0)>Date.now()) {
           await finish(personId,{status:'no_result',failure:'cached',reason:'近期查無可用封面，可從重試略過快取'});continue
         }
         const photos=await personPhotos(personId)
@@ -173,9 +173,9 @@ async function processCoverQueue(owner:string,exclusive:boolean) {
         if (found.cover) {
           writing=true
           await finish(personId,{status:'writing',diagnostics,decoded:true,source:found.cover.coverSourceUrl})
-          await finish(personId,{status:'completed',failure:undefined,reason:undefined,attempts:diagnostics.length,diagnostics,candidates:undefined},found.cover)
+          await finish(personId,{status:'completed',failure:undefined,reason:found.cover.coverMatchStatus==='probable' ? 'Brave 參考封面，人物尚未確認' : undefined,attempts:diagnostics.length,diagnostics,candidates:undefined},found.cover)
         } else {
-          if (!found.failure && !found.candidates.length) await rememberCoverMiss(personId).catch(()=>{})
+          if (!found.failure && !found.candidates.length) await rememberCoverMiss(personId,provider || 'union').catch(()=>{})
           await finish(personId,{status:found.candidates.length ? 'pending_confirmation' : found.failure ? 'failed' : 'no_result',
             attempts:diagnostics.length,candidates:found.candidates,reason:found.reason,failure:found.failure,diagnostics})
         }

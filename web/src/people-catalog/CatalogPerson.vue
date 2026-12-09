@@ -22,6 +22,7 @@
           </div>
           <p v-if="person.catalogCover?.coverSourceUrl" class="muted small">
             <a class="gold" :href="person.catalogCover.coverSourceUrl" target="_blank" rel="noopener noreferrer">封面來源 ↗</a>
+            <span v-if="person.catalogCover.coverMatchStatus==='probable'"> · Brave 參考封面，人物尚未確認</span>
             {{ [person.catalogCover.author,person.catalogCover.license].filter(Boolean).join(' · ') }}
           </p>
         </div>

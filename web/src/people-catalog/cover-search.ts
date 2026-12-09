@@ -1,4 +1,4 @@
-import { freeCall } from '../api'
+import { searchEngine } from '../api'
 import { evidenceText } from '../image-analysis/person-evidence'
 import { normalizeSearchImage } from '../photo-browsing/search-result'
 import { indexedMatch } from './collection'
@@ -6,11 +6,11 @@ import type { CatalogCover, CoverDiagnostic, CoverFailure } from './cover-types'
 import type { Photo } from './store'
 import { normalizeName, personNames, type Person } from './import'
 
-const unsuitable=/偷拍|盜拍|paparazzi|creepshot|voyeur|多人|合照|團體照|遠景|全身照|截圖|浮水印|裸照|裸身|裸體|泳裝|比基尼|內衣|性感寫真|集合写真|水着|下着|group photo|full.body|watermark|screenshot|nude|lingerie|bikini|swimsuit/i
+const unsuitable=/偷拍|盜拍|paparazzi|creepshot|voyeur|多人|合照|團體照|遠景|全身照|截圖|浮水印|裸照|裸身|裸體|泳裝|比基尼|內衣|性感寫真|集合写真|水着|下着|group photo|full.body|同框|團體合影|全家福|集合写真|two.shot|group portrait|watermark|screenshot|nude|lingerie|bikini|swimsuit/i
 const portrait=/人物照|肖像|宣傳照|大頭照|頭像|上半身|人物專訪|プロフィール|宣材|ポートレート|バストアップ|portrait|headshot|studio photo/i
 const official=/官方|經紀|出版社|公式|所属|事務所|official|agency|publisher/i
 const reusableLicense=/^(?:CC0(?:\s+\d+(?:\.\d+)?)?|CC BY(?:-SA)?(?:\s+\d+(?:\.\d+)?)?|Public Domain(?: Mark)?)$/i
-const quota=/daily.cap|quota|額度|rate.limit|too many|429/i
+const quota=/daily.cap|monthly.cap|quota|額度|rate.limit|請求太頻繁|請求過多|too many|429/i
 export class CoverQuotaError extends Error {
   constructor(message:string,readonly retryAt=Date.now()+60_000){super(message)}
 }
@@ -20,15 +20,26 @@ export function retryAt(header:string|null|undefined){
   return Number.isFinite(seconds) ? Date.now()+Math.max(1,seconds)*1000 : Math.max(Date.now()+1000,Date.parse(header) || Date.now()+60_000)
 }
 
-export function coverQuery(person:Person,attempt:number) {
+function coverQuery(person:Person) {
   const jp=person.region==='JP'
-  const preferred=jp ? person.original || person.name : person.name
-  const alias=person.locked ? person.aliases.find(name=>normalizeName(name)!==normalizeName(preferred)) : undefined
-  const subject=(attempt ? alias || preferred : preferred).replace(/["\r\n]/g,' ').trim()
-  const term=jp ? (attempt ? '宣材写真 ポートレート' : '公式プロフィール写真') : (attempt ? '肖像照 上半身' : '官方人物照')
-  return {q:`"${subject}" ${term}`,lang:jp ? 'ja' : 'zh-hant',region:person.region.toLowerCase()}
+  const subject=preferredName(person).replace(/["\r\n]/g,' ').trim()
+  return {q:`"${subject}" ${jp ? 'プロフィール' : '人物照'}`,lang:jp ? 'ja' : 'zh-hant',region:person.region.toLowerCase()}
 }
 
+function nameInSource(line:string,name:string) {
+  if (!name) return false
+  const source=line.normalize('NFKC').toLowerCase()
+  const subject=name.trim().normalize('NFKC').toLowerCase()
+  if (!source.includes(subject)) return false
+  const escaped=subject.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  if (/^[a-z]/.test(subject)) return new RegExp('(?:^|[^a-z])'+escaped+'(?:$|[^a-z])','i').test(source)
+  if (/^\p{Script=Han}{2}$/u.test(subject)) {
+    // 避免把短姓名套到較長的同名前綴，例如「李雪」與「李雪琴」。
+    return new RegExp(escaped+'(?=$|[^\\p{L}\\p{M}]|照片|肖像|專訪|檔案|演員|歌手|出席|分享|談|受訪|亮相)','u').test(source)
+  }
+  return true
+}
+const braveThumbnail=(src:string)=>/^https:\/\/(?:imgs|cdn)\.search\.brave\.com\//i.test(src)
 function readImage(src:string,cors=false,signal?:AbortSignal) {
   return new Promise<HTMLImageElement>((resolve,reject)=>{
     const image=new Image()
@@ -192,7 +203,8 @@ export async function verifyCoverImage(cover:CatalogCover,signal?:AbortSignal):P
   for (const url of urls) {
     try {
       image=await readImage(url,false,signal)
-      if (Math.min(image.naturalWidth,image.naturalHeight)<240) throw new Error('圖片短邊不足 240px')
+      const minimum=cover.coverMatchStatus==='probable' ? 120 : 240
+      if (Math.min(image.naturalWidth,image.naturalHeight)<minimum) throw new Error('圖片短邊不足 '+minimum+'px')
       return {...cover,coverThumbnail:url}
     } catch(reason) {error=reason;if (signal?.aborted) throw reason}
   }
@@ -208,9 +220,12 @@ export async function searchCover(person:Person,people:Person[],photos:Photo[],s
     .filter(name=>name.length>=2 && !target.has(name) && !names.some(targetName=>targetName.includes(name)))
   const ambiguous=people.some(other=>other.id!==person.id && !other.mergedInto && personNames(other).some(name=>normalizeName(name)===normalizeName(preferred)))
   const pending:CatalogCover[]=[]
+  const mainNames=[person.name,person.original,person.english].filter((name):name is string=>!!name)
+  const competingNames=people.filter(other=>other.id!==person.id && !other.mergedInto)
+    .flatMap(other=>[other.name,other.original,other.english]).filter((name):name is string=>!!name && !target.has(normalizeName(name)))
   let failedImage=false,failedSearch=false
   const safe=(text:string)=>!unsuitable.test(text)
-  async function stage(source:string,query:string,work:()=>Promise<{rows:Row[];count:number;status?:string}>,linked=false) {
+  async function stage(source:string,query:string,work:()=>Promise<{rows:Row[];count:number;status?:string}>,linked=false,brave=false) {
     signal.throwIfAborted()
     const report:CoverDiagnostic={provider:source,query,status:'搜尋中',ms:0,count:0,rejected:{}}
     diagnostics.push(report)
@@ -228,27 +243,42 @@ export async function searchCover(person:Person,people:Person[],photos:Photo[],s
     const reject=(reason:string)=>{const counts=report.rejected!;counts[reason]=(counts[reason] || 0)+1}
     const candidates=result.rows.flatMap(raw=>{
       const image=normalizeSearchImage(raw)
-      if (!image?.display || raw.temp_display) {reject('不允許永久站內展示或缺少圖片網址');return []}
+      if (!image || raw.temp_display || (brave ? image.searchEngine!=='brave_images' || !braveThumbnail(image.thumbnailUrl) : !image.display)) {
+        reject('沒有允許站內展示的圖片或 Brave 縮圖');return []
+      }
       const identity=[...evidenceText(raw),image.sourceTitle,image.description].join(' ')
       if (!safe(identity)) {reject('非一般單人肖像');return []}
       const normalized=normalizeName(identity)
       const isWiki=typeof raw.wikiTitle==='string'
       if (!linked && !isWiki && !names.some(name=>normalized.includes(name))) {reject('來源未提及人物');return []}
       const short=Math.min(image.width,image.height)
-      if (short && short<240) {reject('原圖短邊不足 240px');return []}
+      if (short && short<(brave ? 120 : 240)) {reject('圖片尺寸過小');return []}
       const ratio=image.width/image.height
       const clearlyPortrait=portrait.test(identity)
       const label=isWiki ? normalizeName(image.sourceTitle) : normalized
       const conflicting=aliases.some(name=>label.includes(name))
       const verified=linked || isWiki || (!ambiguous && clearlyPortrait && indexedMatch(raw,person,people))
       const confirmed=verified && !conflicting
-      const cover:CatalogCover={personId:person.id,coverPhotoId:image.assetId,coverImageUrl:image.imageUrl,
+      const headline=plain(raw.article_title || raw.source_title || image.sourceTitle)
+      const caption=plain(raw.image_caption || raw.alt_text || raw.caption || raw.alt)
+      const hit=(text:string)=>mainNames.some(name=>nameInSource(text,name))
+      const headlineHit=brave && hit(headline)
+      const captionHit=brave && hit(caption)
+      const mentionsOther=brave && competingNames.some(name=>nameInSource(headline,name) || nameInSource(caption,name))
+      const probable=brave && !ambiguous && !mentionsOther && (captionHit || headlineHit)
+      if (brave && !probable) {
+        reject(mentionsOther ? '來源提及多位人物' : '標題或圖片說明沒有足夠的人物證據')
+        return []
+      }
+      const match=probable ? 'probable' : confirmed ? 'confirmed' : 'pending'
+      const cover:CatalogCover={personId:person.id,coverPhotoId:image.assetId,coverImageUrl:probable ? image.thumbnailUrl : image.imageUrl,
         coverThumbnail:image.thumbnailUrl,coverSourceUrl:image.sourcePageUrl,
-        coverSourceTitle:image.sourceTitle,coverMatchStatus:confirmed ? 'confirmed' : 'pending',
+        coverSourceTitle:image.sourceTitle,coverMatchStatus:match,
         coverUpdatedAt:new Date().toISOString(),coverLocked:false,coverMode:'auto',
-        license:plain(raw.license || raw.license_name),author:plain(raw.author || raw.artist).slice(0,200),image}
-      if (!confirmed) reject('來源關聯或肖像類型待確認')
-      const score=Number(confirmed)*100+Number(clearlyPortrait)*25+Number(official.test(identity))*14+Number(short>=480)*12+Number(ratio>=.55 && ratio<=1.15)*9
+        license:probable ? '' : plain(raw.license || raw.license_name),author:plain(raw.author || raw.artist).slice(0,200),
+        image:probable ? {...image,resultId:'preview:'+image.assetId,imageUrl:image.thumbnailUrl,display:false,originalUrl:'',previewUrl:'',highResolutionUrl:undefined} : image}
+      if (match==='pending') reject('來源關聯或肖像類型待確認')
+      const score=Number(captionHit)*45+Number(headlineHit)*30+Number(confirmed)*100+Number(clearlyPortrait)*25+Number(official.test(identity))*14+Number(short>=480)*12+Number(ratio>=.55 && ratio<=1.15)*9
       return [{cover,score}]
     }).sort((a,b)=>b.score-a.score)
     if (!candidates.length) return
@@ -260,7 +290,7 @@ export async function searchCover(person:Person,people:Person[],photos:Photo[],s
       if (cover.coverMatchStatus==='pending' && pending.length>=2) continue
       try {
         const verified=await verifyCoverImage(cover,signal)
-        if (verified.coverMatchStatus==='confirmed') return verified
+        if (verified.coverMatchStatus!=='pending') return verified
         pending.push(verified)
       } catch(error) {
         if (signal.aborted) throw error
@@ -271,32 +301,36 @@ export async function searchCover(person:Person,people:Person[],photos:Photo[],s
   }
   const local=photos.slice(0,8).map(photo=>({...photo,author:photo.artist,engine:photo.provider || '本機已確認相片'}))
   let cover=await stage('本機已確認相片',person.id,async()=>({rows:local,count:local.length}),true)
+  if (!cover && provider==='union') {
+    const query=coverQuery(person)
+    cover=await stage('Brave 圖片',query.q,async()=>{
+      const data=await gate('gateway',signal,async()=>{
+        try {return await searchEngine('multi_search',{...query,mode:'brave',engines:['brave_images'],
+          theme:'custom',target:12,max_calls:1,exclude_seen:false},AbortSignal.any([signal,AbortSignal.timeout(8000)]))}
+        catch(error){
+          const api=error as {status?:number;message?:string;retryAfter?:string}
+          if (api.status===429 || quota.test(api.message || '')) throw new CoverQuotaError('Brave 已達速率或額度限制',retryAt(api.retryAfter))
+          throw error
+        }
+      })
+      const report=data.per_engine?.brave_images
+      const rows=Array.isArray(data.items) ? data.items as Row[] : []
+      const errors=Array.isArray(data.errors) ? data.errors.map((error:{message?:string})=>error.message || '') : []
+      if (errors.some((message:string)=>quota.test(message)) || quota.test(report?.note || '')) {
+        throw new CoverQuotaError('Brave 已達速率或額度限制')
+      }
+      if (!rows.length && (!report?.ok || errors.length)) failedSearch=true
+      return {rows,count:rows.length,status:report?.status==='not_used' ? 'Brave 已停用'
+        : report?.status==='not_configured' ? 'Brave 未設定金鑰'
+        : errors.length ? 'Brave 請求失敗' : report?.ok ? (rows.length ? '收到 Brave 圖片' : '未回傳圖片') : 'Brave 未回報請求成功'}
+    },false,true)
+  }
   if (!cover) cover=await stage('Wikipedia／Wikimedia Commons',preferred,async()=>{
     const rows=await wikiPage(person,signal,lookup)
     return {rows,count:rows.length}
   })
   const commonsQuery='"'+preferred+'" filetype:bitmap'
   if (!cover) cover=await stage('Wikimedia Commons',commonsQuery,()=>gate('wikimedia',signal,()=>publicCommons(commonsQuery,signal)))
-  if (!cover && provider==='union' && !signal.aborted) {
-    const query=coverQuery(person,0)
-    cover=await stage('既有圖片搜尋引擎',query.q,async()=>{
-      const data=await gate('gateway',signal,async()=>{
-        try {return await freeCall('union',{...query,mode:'union',theme:'custom',target:8,
-          engines:['google_images','commons','openverse','brave_images'],brave_calls:1,exclude_seen:false},
-          AbortSignal.any([signal,AbortSignal.timeout(8000)]))}
-        catch(error){
-          const api=error as {status?:number;message?:string;retryAfter?:string}
-          if (api.status===429 || quota.test(api.message || '')) throw new CoverQuotaError('圖片搜尋引擎已達速率或額度限制',retryAt(api.retryAfter))
-          throw error
-        }
-      })
-      const reports=Object.entries(data.per_engine || {}) as [string,{status?:string;note?:string;raw?:number}][]
-      const rows=Array.isArray(data.items) ? data.items as Row[] : []
-      if (!rows.length && reports.some(([,report])=>quota.test([report.status,report.note].join(' ')))) throw new CoverQuotaError('圖片搜尋引擎已達速率或額度限制')
-      if (!rows.length && reports.some(([,report])=>report.status==='failed' || report.status==='not_configured')) failedSearch=true
-      return {rows,count:rows.length,status:reports.map(([engine,report])=>engine+' '+(report.status || '未知')).join('、')}
-    })
-  }
   if (cover || pending.length) return {cover,candidates:pending,reason:pending.length ? '找到可顯示的候選照片，仍需確認來源關聯' : ''}
   const failure:CoverFailure|undefined=failedImage ? 'image' : failedSearch ? 'search' : undefined
   return {candidates:pending,failure,reason:failure==='image' ? '候選圖片未通過載入、解碼或尺寸驗證'
