@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page" :class="{'selecting-people': selecting}">
     <header class="row catalog-head">
       <h1 class="page-title">人物圖鑑</h1>
       <div class="row tools">
@@ -7,10 +7,10 @@
         <router-link to="/people/manage" class="icon-btn" aria-label="人物資料庫管理"><Icon name="settings" /></router-link>
       </div>
     </header>
-    <CoverQueuePanel :open="showCoverQueue" :people="people" :filtered="filtered.map(item=>item.person)" :single="searchPerson" @close="showCoverQueue=false" />
+    <CoverQueuePanel :open="showCoverQueue" :people="people" :filtered="filtered.map(item=>item.person)" :initial-ids="coverIds" :refresh-selected="refreshSelected" @close="showCoverQueue=false" />
     <CustomCover :person="customPerson" @close="customPerson=undefined" />
-    <div v-if="hiddenPerson" class="undo-hidden panel row" role="status">
-      已隱藏 {{ hiddenPerson.name }} <button class="chip" @click="undoHide">復原</button>
+    <div v-if="hiddenPeople.length" class="undo-hidden panel row" role="status">
+      已隱藏 {{ hiddenPeople.length===1 ? hiddenPeople[0].name : hiddenPeople.length+' 名人物' }} <button class="chip" @click="undoHide">復原</button>
     </div>
     <input v-model.trim="query" class="input name-search" aria-label="搜尋姓名或別名" placeholder="搜尋姓名、藝名、原文姓名" />
     <div class="region-tabs" aria-label="人物分類">
@@ -33,33 +33,53 @@
     <div v-else-if="!filtered.length" class="empty">{{ loading ? '載入內建人物資料…' : '沒有符合條件的人物。' }}</div>
     <div v-else ref="grid" class="catalog-grid" :style="{ '--columns': gridColumns, '--row-height': rowHeight+'px', '--grid-gap': gap+'px' }">
       <div v-if="windowRows.start" class="space" :style="{ height: spacer(windowRows.start)+'px' }" aria-hidden="true"></div>
-      <article v-for="{person, count} in displayed" :key="person.id" class="person-card" :data-person-id="person.id">
-        <router-link class="card-link" :to="{name:'catalog-person',params:{id:person.id}}" @click="guardClick($event,person.id)">
-          <div class="cover" @pointerdown="beginHold($event,person)" @pointerup="clearHold" @pointercancel="clearHold" @pointerleave="clearHold" @pointermove="moveHold"
-            @contextmenu.prevent="openMenu(person)">
-            <img v-if="person.catalogCover" :src="person.catalogCover.coverThumbnail" :srcset="coverSet(person)" sizes="(min-width: 760px) 180px, 33vw"
-              :alt="person.name+'封面'" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
-
-            <img v-else-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" />
-            <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
-          </div>
-          <b>{{ person.name }} <small v-if="person.favorite" class="gold" aria-label="已收藏">♥</small></b>
-          <small class="muted" :title="person.categories.join('、')">{{ person.categories.join('、') }}</small>
+      <article v-for="{person, count} in displayed" :key="person.id" class="person-card" :data-person-id="person.id"
+        @dragstart.prevent @selectstart.prevent @contextmenu.prevent="cardMenu($event,person)">
+        <router-link custom :to="{name:'catalog-person',params:{id:person.id}}" v-slot="{href,navigate}">
+          <a class="card-link" :href="selecting ? undefined : href" :role="selecting ? 'button' : undefined"
+            :tabindex="selecting ? 0 : undefined" :aria-pressed="selecting ? selectedIds.has(person.id) : undefined"
+            @click="activateCard($event,person.id,navigate)" @keydown="cardKey($event,person)">
+            <div class="cover" :class="{picked:selectedIds.has(person.id)}" @pointerdown="beginHold($event,person.id)"
+              @pointerup="finishHold" @pointercancel="finishHold" @pointerleave="finishHold" @pointermove="moveHold">
+              <img v-if="person.catalogCover" :src="person.catalogCover.coverThumbnail" :srcset="coverSet(person)" sizes="(min-width: 760px) 180px, 33vw"
+                :alt="person.name+'封面'" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false" />
+              <img v-else-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
+              <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
+              <span v-if="selecting" class="pick-mark" aria-hidden="true">{{ selectedIds.has(person.id) ? '✓' : '' }}</span>
+            </div>
+            <b>{{ person.name }} <small v-if="person.favorite" class="gold" aria-label="已收藏">♥</small></b>
+            <small class="muted" :title="person.categories.join('、')">{{ person.categories.join('、') }}</small>
+          </a>
         </router-link>
         <div class="card-actions"><small class="muted">{{ count }} 張</small>
-          <router-link class="icon-btn" :aria-label="'蒐集 '+person.name+' 的照片'" @click="rememberPosition(person.id)" :to="{name:'catalog-person',params:{id:person.id},query:{collect:'1'}}">
+          <router-link v-if="!selecting" class="icon-btn" :aria-label="'蒐集 '+person.name+' 的照片'" @click="rememberPosition(person.id)" :to="{name:'catalog-person',params:{id:person.id},query:{collect:'1'}}">
             <Icon name="search" :size="16" />
           </router-link>
         </div>
       </article>
       <div v-if="windowRows.after" class="space" :style="{ height: spacer(windowRows.after)+'px' }" aria-hidden="true"></div>
     </div>
-    <Modal :open="!!menuPerson" :title="menuPerson?.name || '人物操作'" @close="dismissMenu">
+    <section v-if="selecting" class="panel selection-bar" aria-label="批次人物操作" @selectstart.prevent @contextmenu.prevent @keydown.esc="exitSelection">
+      <div class="row selection-heading">
+        <strong aria-live="polite">已選 {{ selectedPeople.length }} 名</strong>
+        <button class="chip" :disabled="busy || !filtered.length" @click="toggleAllVisible">{{ allVisibleSelected ? '取消全選' : '全選目前篩選' }}</button>
+        <button class="icon-btn" aria-label="結束人物選取" :disabled="busy" @click="exitSelection"><Icon name="close" /></button>
+      </div>
+      <div class="row selection-actions">
+        <button class="chip" :disabled="busy || !selectedPeople.length" @click="openCoverQueue(selectedPeople.map(person=>person.id))">更新封面</button>
+        <button v-if="selectedPeople.length===1" class="chip" :disabled="busy" @click="customPerson=selectedPeople[0]">自訂封面</button>
+        <button v-if="!selectedPeople.length || selectedPeople.some(person=>!person.favorite)" class="chip" :disabled="busy || !selectedPeople.length" @click="saveFavorites(selectedPeople,true)">收藏</button>
+        <button v-if="selectedPeople.some(person=>person.favorite)" class="chip" :disabled="busy" @click="saveFavorites(selectedPeople,false)">取消收藏</button>
+        <button class="chip" :disabled="busy || !selectedPeople.length" @click="hidePeople(selectedPeople)">隱藏</button>
+      </div>
+    </section>
+    <Modal :open="!!menuPerson" :title="menuPerson?.name || '人物操作'" no-selection @close="menuPerson=undefined">
       <div v-if="menuPerson" class="row">
-        <button class="btn" @click="openCoverQueue(menuPerson)">更新人物封面</button>
+        <button class="btn" @click="startSelection(menuPerson.id)">批次選取</button>
+        <button class="btn" @click="openCoverQueue([menuPerson.id],true)">更新人物封面</button>
         <button class="btn" @click="customPerson=menuPerson;menuPerson=undefined">自訂人物封面</button>
-        <button class="btn" @click="toggleFavorite">{{ menuPerson.favorite ? '取消收藏人物' : '收藏此人物' }}</button>
-        <button class="btn" @click="hidePerson(menuPerson)">隱藏此人物</button>
+        <button class="btn" :disabled="busy" @click="saveFavorites([menuPerson],!menuPerson.favorite)">{{ menuPerson.favorite ? '取消收藏人物' : '收藏此人物' }}</button>
+        <button class="btn" :disabled="busy" @click="hidePeople([menuPerson])">隱藏此人物</button>
       </div>
     </Modal>
   </div>
@@ -75,7 +95,7 @@ import { authState } from '../api'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 import { normalizeName, occupations, personNames, type Person } from './import'
 import { galleryPreferences, galleryScope, saveGalleryPreferences, type GallerySort } from './preferences'
-import { catalogChanged, listPeople, personCounts, getPhoto, personPhotos, setPeopleHidden, updatePerson } from './store'
+import { catalogChanged, listPeople, personCounts, getPhoto, personPhotos, setPeopleHidden, setPeopleFavorite } from './store'
 defineOptions({name:'CatalogDirectory'})
 const people=shallowRef<Person[]>([])
 const counts=shallowRef(new Map<string,number>())
@@ -89,48 +109,139 @@ const regions=computed(()=>[
 ])
 const menuPerson=shallowRef<Person>()
 const showCoverQueue=ref(false)
-const searchPerson=shallowRef<Person>()
+const coverIds=shallowRef<string[]>()
+const refreshSelected=ref(false)
 const customPerson=shallowRef<Person>()
-const hiddenPerson=shallowRef<Person>()
+const hiddenPeople=shallowRef<Person[]>([])
+const selecting=ref(false)
+const busy=ref(false)
+const selectedIds=shallowRef(new Set<string>())
+const selectedPeople=computed(()=>people.value.filter(person=>!person.isHidden && selectedIds.value.has(person.id)))
 let hideTimer=0
-let hold=0, x=0, y=0, suppressClick=0
-function clearHold(){window.clearTimeout(hold)}
-function openMenu(person:Person){clearHold();menuPerson.value=person;suppressClick=Date.now()+850}
-function dismissMenu(){if(Date.now()>=suppressClick) menuPerson.value=undefined}
-function beginHold(event:PointerEvent,person:Person){
-  clearHold()
-  if (!event.isPrimary || event.button!==0) return
-  suppressClick=0
-  x=event.clientX;y=event.clientY
-  hold=window.setTimeout(()=>openMenu(person),475)
+let press:{pointerId:number;id:string;x:number;y:number;timer:number}|undefined
+let suppressClick:{id:string;until:number}|undefined
+function clearHold(){
+  if (!press) return
+  window.clearTimeout(press.timer)
+  press=undefined
 }
-function moveHold(event:PointerEvent){if(Math.hypot(event.clientX-x,event.clientY-y)>10) clearHold()}
-function guardClick(event:MouseEvent,id:string){if(Date.now()<suppressClick) event.preventDefault();else rememberPosition(id)}
-function openCoverQueue(person?:Person){menuPerson.value=undefined;searchPerson.value=person;showCoverQueue.value=true}
-function coverSet(person:Person){return person.catalogCover?.thumbnails?.map(item=>item.url+' '+item.width+'w').join(', ')}
-async function hidePerson(person:Person){
-  rememberPosition()
+function startSelection(id:string){
+  window.getSelection()?.removeAllRanges()
   menuPerson.value=undefined
+  if (!selecting.value) selecting.value=true
+  if (!selectedIds.value.has(id)) selectedIds.value=new Set([...selectedIds.value,id])
+}
+function exitSelection(){
+  selecting.value=false
+  selectedIds.value=new Set()
+}
+function openMenu(person:Person){
+  clearHold()
+  window.getSelection()?.removeAllRanges()
+  menuPerson.value=person
+}
+function cardMenu(event:MouseEvent,person:Person){
+  const fromHold=press?.id===person.id || (suppressClick?.id===person.id && Date.now()<suppressClick.until)
+  if (!fromHold && event.button===2 && (event as PointerEvent).pointerType!=='touch') openMenu(person)
+}
+function beginHold(event:PointerEvent,id:string){
+  clearHold()
+  if (!event.isPrimary || event.button!==0 || busy.value) return
+  suppressClick=undefined
+  if (event.pointerType==='mouse' || selecting.value) return
+  const timer=window.setTimeout(()=>{
+    suppressClick={id,until:Number.POSITIVE_INFINITY}
+    startSelection(id)
+  },475)
+  press={pointerId:event.pointerId,id,x:event.clientX,y:event.clientY,timer}
+}
+function finishHold(event:PointerEvent){
+  if (press?.pointerId!==event.pointerId) return
+  if (suppressClick?.id===press.id) suppressClick.until=Date.now()+800
+  clearHold()
+}
+function moveHold(event:PointerEvent){
+  if (press?.pointerId===event.pointerId && Math.hypot(event.clientX-press.x,event.clientY-press.y)>10) finishHold(event)
+}
+function activateCard(event:MouseEvent,id:string,navigate:(event:MouseEvent)=>unknown){
+  if (event.detail!==0 && suppressClick?.id===id && Date.now()<suppressClick.until) {
+    suppressClick=undefined
+    event.preventDefault()
+    return
+  }
+  if (selecting.value) {
+    event.preventDefault()
+    toggleCard(id)
+    return
+  }
+  rememberPosition(id)
+  navigate(event)
+}
+function cardKey(event:KeyboardEvent,person:Person){
+  if (event.shiftKey && event.key==='F10') {
+    event.preventDefault()
+    openMenu(person)
+  } else if (selecting.value && (event.key==='Enter' || event.key===' ')) {
+    event.preventDefault()
+    if (!event.repeat) toggleCard(person.id)
+  } else if (selecting.value && event.key==='Escape') {
+    event.preventDefault()
+    exitSelection()
+  }
+}
+function toggleCard(id:string){
+  if (busy.value) return
+  const ids=new Set(selectedIds.value)
+  if (!ids.delete(id)) ids.add(id)
+  selectedIds.value=ids
+}
+function openCoverQueue(ids?:string[],refresh=false){
+  menuPerson.value=undefined
+  coverIds.value=ids
+  refreshSelected.value=refresh
+  showCoverQueue.value=true
+}
+function coverSet(person:Person){return person.catalogCover?.thumbnails?.map(item=>item.url+' '+item.width+'w').join(', ')}
+async function hidePeople(records:Person[]){
+  if (!records.length || busy.value) return
+  busy.value=true
+  const ids=new Set(records.map(person=>person.id))
+  rememberPosition()
   try {
-    await setPeopleHidden([person.id],true)
-    people.value=people.value.map(item=>item.id===person.id ? {...item,isHidden:true} : item)
+    await setPeopleHidden([...ids],true)
+    people.value=people.value.map(person=>ids.has(person.id) ? {...person,isHidden:true} : person)
+    menuPerson.value=undefined
+    exitSelection()
     await restorePosition(false)
-    hiddenPerson.value=person
+    hiddenPeople.value=records
     window.clearTimeout(hideTimer)
-    hideTimer=window.setTimeout(()=>{hiddenPerson.value=undefined},7000)
+    hideTimer=window.setTimeout(()=>{hiddenPeople.value=[]},7000)
   } catch(error){errorMessage(error)}
+  finally {busy.value=false}
 }
 async function undoHide(){
-  const person=hiddenPerson.value
-  if(!person) return
-  try {await setPeopleHidden([person.id],false);hiddenPerson.value=undefined;await load()}
-  catch(error){errorMessage(error)}
+  const records=hiddenPeople.value
+  if(!records.length || busy.value) return
+  busy.value=true
+  try {
+    await setPeopleHidden(records.map(person=>person.id),false)
+    if (hiddenPeople.value===records) hiddenPeople.value=[]
+    await load()
+  } catch(error){errorMessage(error)}
+  finally {busy.value=false}
 }
 function errorMessage(reason:unknown){error.value=(reason as Error).message}
-async function toggleFavorite(){
-  const person=menuPerson.value
-  if (!person) return
-  try {await updatePerson(person.id,{favorite:!person.favorite});menuPerson.value=undefined} catch(e){error.value=(e as Error).message}
+async function saveFavorites(records:Person[],favorite:boolean){
+  if (!records.length || busy.value) return
+  busy.value=true
+  try {
+    const ids=records.map(person=>person.id)
+    await setPeopleFavorite(ids,favorite)
+    menuPerson.value=undefined
+    await load()
+    exitSelection()
+  } catch(error){errorMessage(error)}
+  finally {busy.value=false}
 }
 const scope=galleryScope()
 let current=galleryPreferences(scope.region,scope.favorites)
@@ -218,6 +329,16 @@ const filtered=computed(()=>{
       return (direction.value==='desc' ? -1 : 1)*(delta || a.person.name.localeCompare(b.person.name,'zh-Hant'))
     })
 })
+const allVisibleSelected=computed(()=>filtered.value.length>0 && filtered.value.every(({person})=>selectedIds.value.has(person.id)))
+function toggleAllVisible(){
+  const ids=new Set(selectedIds.value)
+  const remove=allVisibleSelected.value
+  for (const {person} of filtered.value) {
+    if (remove) ids.delete(person.id)
+    else ids.add(person.id)
+  }
+  selectedIds.value=ids
+}
 const windowRows=computed(()=>{
   const total=Math.ceil(filtered.value.length/gridColumns.value)
   const start=Math.max(0,Math.min(total-1,Math.floor(viewport.value.top/rowPitch.value)-2))
@@ -254,6 +375,8 @@ function detach() {
   window.removeEventListener('resize',measure)
   cancelAnimationFrame(frame)
   clearHold()
+  suppressClick=undefined
+  exitSelection()
 }
 async function load() {
   try {
@@ -300,8 +423,21 @@ watch(displayed,async(items,_,cleanup)=>{
 .space {grid-column:1/-1}
 .person-card {display:grid;gap:4px;min-width:0;height:var(--row-height);align-content:start;overflow:hidden}
 .person-card :is(b,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cover {aspect-ratio:3/4;display:grid;place-items:center;overflow:hidden;background:linear-gradient(140deg,var(--bg3),var(--bg));border:1px solid var(--line);border-radius:12px;color:var(--gold);font-size:32px}
+.cover {position:relative;aspect-ratio:3/4;display:grid;place-items:center;overflow:hidden;background:linear-gradient(140deg,var(--bg3),var(--bg));border:1px solid var(--line);border-radius:12px;color:var(--gold);font-size:32px}
 .cover img {width:100%;height:100%;object-fit:cover;object-position:center 25%}
 @media(max-width:760px){.person-card{font-size:14px}}
 .tools{gap:6px}.refresh-covers{width:44px;height:44px}.undo-hidden{position:fixed;z-index:80;right:12px;bottom:calc(64px + env(safe-area-inset-bottom));gap:8px;padding:8px 12px}
+.person-card,.selection-bar,.undo-hidden {user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.person-card {touch-action:pan-y pinch-zoom}
+.card-link {text-align:start}
+.card-link[role="button"] {cursor:pointer}
+.cover.picked {border-color:var(--gold)}
+.pick-mark {position:absolute;top:7px;right:7px;width:24px;height:24px;border:1px solid var(--gold);border-radius:50%;background:var(--bg);display:grid;place-items:center;font-size:16px}
+.picked .pick-mark {background:var(--gold);color:var(--bg)}
+.selecting-people {padding-bottom:150px}
+.selection-bar {position:fixed;z-index:60;bottom:calc(62px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(580px,calc(100% - 24px));padding:8px 10px;background:var(--bg);box-shadow:var(--shadow)}
+.selection-heading {gap:8px;margin-bottom:4px}
+.selection-heading strong {margin-inline-end:auto}
+.selection-actions {gap:6px;flex-wrap:wrap}
+.icon-btn[disabled],.chip[disabled] {opacity:.5;cursor:default}
 </style>
