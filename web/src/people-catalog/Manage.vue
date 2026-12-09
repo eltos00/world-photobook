@@ -2,6 +2,7 @@
   <div class="page">
     <router-link class="gold" to="/people">← 人物圖鑑</router-link>
     <h1 class="page-title">人物資料庫管理</h1>
+    <HiddenPeople />
     <p v-if="seed" class="muted">內建資料版本 {{ seed.version }} · {{ people.length }} 名人物</p>
     <details v-if="seed?.conflicts.length"><summary>內建更新待確認（{{ seed.conflicts.length }}）</summary>
       <p v-for="id in seed.conflicts" :key="id">{{ id }} · 與本機人物姓名或來源不一致</p>
@@ -65,6 +66,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import HiddenPeople from './HiddenPeople.vue'
 import { onMounted, reactive, ref, shallowRef } from 'vue'
 import { parseCatalog, type ImportPlan, type Person } from './import'
 import { catalogInitialization, commitImport, exportCatalog, linkPhotos, list, listPeople, mergePeople, preview, removePending, restoreCatalog, validateBackup, type Batch, type Pending } from './store'

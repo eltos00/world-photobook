@@ -2,11 +2,12 @@ import { ref } from 'vue'
 import { sourceUrl } from '../image-analysis/sizes'
 import { normalizeSearchImage, searchViewerPhoto } from '../photo-browsing/search-result'
 import { resolvePhotoSource } from '../photo-browsing/photo-source'
+import type { CatalogCover, CoverQueue } from './cover-types'
 import type { CollectionRun } from './collection'
 import { editablePersonFields, mergeSeedRows, seedManifest, seedPeople } from './seed'
 import { normalizeName, personNames, type ImportPlan, type Issue, type Person } from './import'
 
-const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history','catalog_meta','collection_runs','photo_favorites','favorite_albums','photo_associations'] as const
+const stores = ['persons','photos','person_photos','person_albums','photobook_photos','import_batches','pending_matches','person_field_history','catalog_meta','collection_runs','photo_favorites','favorite_albums','photo_associations','cover_queues'] as const
 type Store = typeof stores[number]
 export type Photo = { id:string; image_url:string; thumb_url:string; page_url:string; title:string; license:string; artist:string; display:true; source_id?:string; hash?:string; originalUrl?:string; previewUrl?:string; highResolutionUrl?:string; width?:number; height?:number; provider?:string; acquiredAt?:string }
 type Link = {id:string; personId:string; photoId:string; removed?:boolean; favorite?:boolean}
@@ -31,7 +32,7 @@ function open() {
   const owner=catalogOwner.value
   const existing=connections.get(owner)
   if (existing) return existing
-  const request=indexedDB.open('wp-people-catalog-'+owner,4)
+  const request=indexedDB.open('wp-people-catalog-'+owner,5)
   request.onupgradeneeded=event=>{
     for (const name of stores) {
       if (request.result.objectStoreNames.contains(name)) continue
@@ -96,7 +97,7 @@ async function execute<T>(db:IDBDatabase,names:Store[],mode:IDBTransactionMode,w
   try {
     const value=await work(tx)
     await completion
-    if (mode==='readwrite' && !names.includes('catalog_meta')) catalogChanged.value++
+    if (mode==='readwrite' && !names.includes('catalog_meta') && !(names.length===1 && names[0]==='cover_queues')) catalogChanged.value++
     return value
   } catch (error) {
     try { tx.abort() } catch { /* 交易已結束 */ }
@@ -113,6 +114,40 @@ export function catalogInitialization(){
 }
 export function getPerson(id:string) {
   return transaction(['persons'],'readonly',async tx=>{const people=tx.objectStore('persons');return (await result(people.get(id)) || await result(people.index('seed').get(id))) as Person|undefined})
+}
+export async function setPeopleHidden(ids:string[], hidden:boolean) {
+  await transaction(['persons'],'readwrite',async tx=>{
+    const store=tx.objectStore('persons')
+    const at=new Date().toISOString()
+    for (const id of new Set(ids)) {
+      const person=await result(store.get(id)) as Person|undefined
+      if (person && !person.mergedInto) store.put({...person,isHidden:hidden,hiddenAt:hidden ? at : undefined})
+    }
+  })
+}
+export function readCoverQueue() {
+  return transaction(['cover_queues'],'readonly',tx=>result(tx.objectStore('cover_queues').get('active')) as Promise<CoverQueue|undefined>)
+}
+export function editCoverQueue(edit:(current:CoverQueue|undefined)=>CoverQueue|undefined, candidate?:CatalogCover) {
+  return transaction(candidate ? ['cover_queues','persons'] : ['cover_queues'],'readwrite',async tx=>{
+    const store=tx.objectStore('cover_queues')
+    const current=await result(store.get('active')) as CoverQueue|undefined
+    const updated=edit(current)
+    if (!updated) return current
+    if (candidate) {
+      const people=tx.objectStore('persons')
+      const person=await result(people.get(candidate.personId)) as Person|undefined
+      if (person && !person.mergedInto && !(updated.skipHidden && person.isHidden) &&
+          !person.cover && !person.coverLocked && (updated.refreshAuto || !person.catalogCover) && !person.catalogCover?.coverLocked && person.catalogCover?.coverMode!=='manual') {
+        people.put({...person,catalogCover:candidate})
+      } else {
+        const task=updated.tasks.find(item=>item.personId===candidate.personId)
+        if (task) {task.status='skipped';task.reason='人物已隱藏或封面已由使用者設定'}
+      }
+    }
+    store.put(updated)
+    return updated
+  })
 }
 export async function personCounts() {
   const [links,previews]=await Promise.all([list<Link>('person_photos'),linkedPreviewFavorites()])
@@ -172,14 +207,14 @@ export function commitImport(plans:ImportPlan[]) {
     return changes
   })
 }
-export function updatePerson(id:string, patch:Partial<Pick<Person,'name'|'original'|'english'|'aliases'|'birth'|'height'|'locked'|'cover'|'coverLocked'|'favorite'|'visited'|'cloudId'>>) {
+export function updatePerson(id:string, patch:Partial<Pick<Person,'name'|'original'|'english'|'aliases'|'birth'|'height'|'locked'|'cover'|'coverLocked'|'catalogCover'|'favorite'|'visited'|'cloudId'>>) {
   return transaction(['persons','person_field_history'],'readwrite',async tx=>{
     const store=tx.objectStore('persons')
     const before=await result(store.get(id)) as Person|undefined
     if (!before || before.mergedInto) throw new Error('找不到人物')
     const visitedOnly=Object.keys(patch).length===1 && patch.visited
     const edited=[...new Set([...(before.edited || []),...editablePersonFields.filter(key=>Object.prototype.hasOwnProperty.call(patch,key) && JSON.stringify(patch[key])!==JSON.stringify(before[key]))])]
-    const after={...before,...patch,edited,updated:visitedOnly ? before.updated : new Date().toISOString()}
+    const after={...before,...(patch.cover ? {catalogCover:undefined} : {}),...patch,edited,updated:visitedOnly ? before.updated : new Date().toISOString()}
     if (!visitedOnly) tx.objectStore('person_field_history').put({id:crypto.randomUUID(),personId:id,at:after.updated,before})
     store.put(after)
     return after
@@ -467,13 +502,13 @@ export function removePending(id:string) {
   return transaction(['pending_matches'],'readwrite',async tx=>{tx.objectStore('pending_matches').delete(id)})
 }
 export async function exportCatalog() {
-  const rows=await Promise.all(stores.map(name=>name==='catalog_meta' ? Promise.resolve([]) : list<Record<string,unknown>>(name)))
+  const rows=await Promise.all(stores.map(name=>name==='catalog_meta' || name==='cover_queues' ? Promise.resolve([]) : list<Record<string,unknown>>(name)))
   return {format:'wp-people-catalog',version:1,stores:Object.fromEntries(stores.map((name,i)=>[name,rows[i]]))}
 }
 export function validateBackup(value:unknown) {
   if (!value || typeof value!=='object') throw new Error('備份格式無效')
   const input=value as Awaited<ReturnType<typeof exportCatalog>>
-  const backup:Awaited<ReturnType<typeof exportCatalog>>={...input,stores:{catalog_meta:[],collection_runs:[],photo_favorites:[],favorite_albums:[],photo_associations:[],...input.stores}}
+  const backup:Awaited<ReturnType<typeof exportCatalog>>={...input,stores:{catalog_meta:[],collection_runs:[],photo_favorites:[],favorite_albums:[],photo_associations:[],cover_queues:[],...input.stores}}
   if (backup.format!=='wp-people-catalog' || backup.version!==1 || !backup.stores ||
       stores.some(name=>!Array.isArray(backup.stores[name]) || backup.stores[name].some(row=>!row || typeof row.id!=='string')))
     throw new Error('請選擇由人物資料庫匯出的完整 JSON 備份')
@@ -504,7 +539,9 @@ export function restoreCatalog(backup:Awaited<ReturnType<typeof exportCatalog>>)
       if (!prior && normalizeName(sourceName)!==normalizeName(match.seedName || match.name)) {rejected.add(p.id);continue}
       remapped.set(p.id,match.id)
       if (match.id===match.seedId && match.created===match.updated && !match.favorite && !match.locked && !match.cover) {
-        persons.put({...match,...p,id:match.id,seedId:match.seedId,seedName:match.seedName})
+        persons.put({...match,...p,id:match.id,seedId:match.seedId,seedName:match.seedName,
+          isHidden:match.isHidden ?? p.isHidden,hiddenAt:match.isHidden ? match.hiddenAt : p.hiddenAt,
+          catalogCover:match.catalogCover || p.catalogCover})
       }
     }
     for (const name of stores.filter(name=>name!=='catalog_meta')) for (const entry of backup.stores[name]) {
