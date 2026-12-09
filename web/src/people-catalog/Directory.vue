@@ -7,7 +7,7 @@
         <router-link to="/people/manage" class="icon-btn" aria-label="人物資料庫管理"><Icon name="settings" /></router-link>
       </div>
     </header>
-    <CoverQueuePanel :open="showCoverQueue" :people="people" :filtered="filtered.map(item=>item.person)" :initial-ids="coverIds" :refresh-selected="refreshSelected" @close="showCoverQueue=false" />
+    <CoverQueuePanel :open="showCoverQueue" :people="people" :filtered="filtered.map(item=>item.person)" :initial-ids="coverIds" :refresh-selected="refreshSelected" @started="exitSelection" @close="showCoverQueue=false" />
     <CustomCover :person="customPerson" @close="customPerson=undefined" />
     <div v-if="hiddenPeople.length" class="undo-hidden panel row" role="status">
       已隱藏 {{ hiddenPeople.length===1 ? hiddenPeople[0].name : hiddenPeople.length+' 名人物' }} <button class="chip" @click="undoHide">復原</button>
@@ -41,8 +41,9 @@
             @click="activateCard($event,person.id,navigate)" @keydown="cardKey($event,person)">
             <div class="cover" :class="{picked:selectedIds.has(person.id)}" @pointerdown="beginHold($event,person.id)"
               @pointerup="finishHold" @pointercancel="finishHold" @pointerleave="finishHold" @pointermove="moveHold">
-              <img v-if="person.catalogCover" :src="person.catalogCover.coverThumbnail" :srcset="coverSet(person)" sizes="(min-width: 760px) 180px, 33vw"
-                :alt="person.name+'封面'" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false" />
+              <img v-if="person.catalogCover && !person.catalogCover.needsRepair" :src="person.catalogCover.coverThumbnail" :srcset="coverSet(person)" sizes="(min-width: 760px) 180px, 33vw"
+                :alt="person.name+'封面'" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false"
+                @load="coverCard(person,true)" @error="coverCard(person,false)" />
               <img v-else-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
               <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
               <span v-if="selecting" class="pick-mark" aria-hidden="true">{{ selectedIds.has(person.id) ? '✓' : '' }}</span>
@@ -89,6 +90,7 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, s
 import { onBeforeRouteLeave } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import { updateCoverCard } from './cover-queue'
 import CoverQueuePanel from './CoverQueuePanel.vue'
 import CustomCover from './CustomCover.vue'
 import { authState } from '../api'
@@ -200,6 +202,9 @@ function openCoverQueue(ids?:string[],refresh=false){
   coverIds.value=ids
   refreshSelected.value=refresh
   showCoverQueue.value=true
+}
+function coverCard(person:Person,displayed:boolean){
+  if (person.catalogCover) void updateCoverCard(person.catalogCover,displayed).catch(errorMessage)
 }
 function coverSet(person:Person){return person.catalogCover?.thumbnails?.map(item=>item.url+' '+item.width+'w').join(', ')}
 async function hidePeople(records:Person[]){
@@ -404,7 +409,7 @@ watch(displayed,async(items,_,cleanup)=>{
   let live=true
   cleanup(()=>{live=false})
   covers.value={}
-  const entries=await Promise.all(items.filter(({person,count})=>count>0 && !person.catalogCover).map(async({person})=>{
+  const entries=await Promise.all(items.filter(({person,count})=>count>0 && (!person.catalogCover || person.catalogCover.needsRepair)).map(async({person})=>{
     const cover=await (person.cover ? getPhoto(person.cover) : personPhotos(person.id).then(photos=>photos[0])).catch(()=>undefined)
     return [person.id,cover?.thumb_url || ''] as const
   }))

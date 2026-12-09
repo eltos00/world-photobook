@@ -152,15 +152,47 @@ export function editCoverQueue(edit:(current:CoverQueue|undefined)=>CoverQueue|u
       const people=tx.objectStore('persons')
       const person=await result(people.get(candidate.personId)) as Person|undefined
       if (person && !person.mergedInto && !(updated.skipHidden && person.isHidden) &&
-          !person.cover && !person.coverLocked && (updated.refreshAuto || !person.catalogCover) && !person.catalogCover?.coverLocked && person.catalogCover?.coverMode!=='manual') {
-        people.put({...person,catalogCover:candidate})
+          !person.cover && !person.coverLocked && (updated.refreshAuto || !person.catalogCover || person.catalogCover.needsRepair) && !person.catalogCover?.coverLocked && person.catalogCover?.coverMode!=='manual') {
+        await result(people.put({...person,catalogCover:candidate}))
+        const saved=await result(people.get(candidate.personId)) as Person|undefined
+        if (saved?.catalogCover?.coverUpdatedAt!==candidate.coverUpdatedAt || saved.catalogCover.coverThumbnail!==candidate.coverThumbnail) throw new Error('封面寫入後無法讀取')
+        const task=updated.tasks.find(item=>item.personId===candidate.personId)
+        if (task) Object.assign(task,{stored:true,card:'waiting',coverUpdatedAt:candidate.coverUpdatedAt})
       } else {
         const task=updated.tasks.find(item=>item.personId===candidate.personId)
-        if (task) {task.status='skipped';task.reason='人物已隱藏或封面已由使用者設定'}
+        if (task) Object.assign(task,{status:'skipped',failure:person?.isHidden ? 'hidden' : 'existing',reason:'人物狀態或使用者設定已變更'})
       }
     }
     store.put(updated)
     return updated
+  })
+}
+export function readCoverMiss(id:string) {
+  return transaction(['catalog_meta'],'readonly',tx=>result(tx.objectStore('catalog_meta').get('cover-miss:'+id)) as Promise<{until:number}|undefined>)
+}
+export function rememberCoverMiss(id:string) {
+  return transaction(['catalog_meta'],'readwrite',async tx=>{
+    await result(tx.objectStore('catalog_meta').put({id:'cover-miss:'+id,until:Date.now()+3*60*60*1000}))
+  })
+}
+export function recordCoverCard(cover:CatalogCover,displayed:boolean) {
+  const tables:Store[]=displayed ? ['cover_queues'] : ['cover_queues','persons']
+  return transaction(tables,'readwrite',async tx=>{
+    if (!displayed) {
+      const people=tx.objectStore('persons')
+      const person=await result(people.get(cover.personId)) as Person|undefined
+      if (!person?.catalogCover || person.catalogCover.needsRepair || person.catalogCover.coverUpdatedAt!==cover.coverUpdatedAt ||
+          person.catalogCover.coverPhotoId!==cover.coverPhotoId) return
+      people.put({...person,catalogCover:{...person.catalogCover,needsRepair:true}})
+    }
+    const queues=tx.objectStore('cover_queues')
+    const queue=await result(queues.get('active')) as CoverQueue|undefined
+    const task=queue?.tasks.find(item=>item.personId===cover.personId && item.coverUpdatedAt===cover.coverUpdatedAt)
+    if (!queue || !task || task.status!=='completed' || task.card===(displayed ? 'displayed' : 'failed')) return
+    task.card=displayed ? 'displayed' : 'failed'
+    if (!displayed) Object.assign(task,{status:'failed',failure:'image',reason:'圖鑑封面載入失敗，待修復'})
+    queues.put(queue)
+    return queue
   })
 }
 export async function personCounts() {
