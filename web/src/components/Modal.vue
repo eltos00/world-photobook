@@ -1,7 +1,7 @@
 <template>
   <teleport to="body">
     <transition name="fade">
-      <div v-if="open" class="mask" @click.self="$emit('close')">
+      <div v-if="open" class="mask" :class="{'no-selection':noSelection}" @contextmenu="guardSelection" @selectstart="guardSelection" @click.self="$emit('close')">
         <div class="dlg panel" :style="{ maxWidth: width }" role="dialog" aria-modal="true">
           <div class="hd">
             <h3 class="serif">{{ title }}</h3>
@@ -16,7 +16,10 @@
 </template>
 <script setup lang="ts">
 import Icon from './Icon.vue'
-withDefaults(defineProps<{ open: boolean; title: string; width?: string }>(), { width: '560px' })
+const props=withDefaults(defineProps<{ open: boolean; title: string; width?: string; noSelection?: boolean }>(), { width: '560px' })
+function guardSelection(event:Event){
+  if (props.noSelection && !(event.target as Element)?.closest('input,textarea,[contenteditable]')) event.preventDefault()
+}
 defineEmits<{ close: [] }>()
 </script>
 <style scoped>
@@ -27,4 +30,6 @@ defineEmits<{ close: [] }>()
 .bd { padding: 18px 20px; display: grid; gap: 14px; }
 .ft { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 @media (max-width: 760px) { .mask { place-items: end stretch; padding: 0; } .dlg { max-height: 92vh; border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); } }
+.no-selection {user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.no-selection :deep(:is(input,textarea,[contenteditable])) {user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
 </style>

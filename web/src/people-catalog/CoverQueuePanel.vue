@@ -1,6 +1,6 @@
 <template>
   <div class="cover-queue">
-    <Modal :open="open" title="批次更新人物封面" @close="$emit('close')">
+    <Modal :open="open" title="批次更新人物封面" no-selection @close="$emit('close')">
       <template v-if="queue && (queue.state!=='done' || queue.tasks.some(task=>task.status==='pending_confirmation' || task.status==='failed'))">
         <p>{{ percent }}% · 已處理 {{ processed }}／{{ queue.tasks.length }} 名</p>
         <button class="btn small" @click="expanded=true;$emit('close')">查看目前任務</button>
@@ -71,16 +71,21 @@ import type { CatalogCover, CoverStatus } from './cover-types'
 import { catalogOwner } from './store'
 import { acceptCoverCandidate, coverBusy, coverQueue, createCoverQueue, loadCoverQueue, retryCoverFailures, runCoverQueue, setCoverQueueState, skipCoverTask } from './cover-queue'
 
-const props=defineProps<{open:boolean;people:Person[];filtered:Person[];single?:Person}>()
+const props=defineProps<{open:boolean;people:Person[];filtered:Person[];initialIds?:string[];refreshSelected?:boolean}>()
 const emit=defineEmits<{close:[]}>()
 const queue=coverQueue
 const scope=ref('filtered'),refreshAuto=ref(false),skipHidden=ref(true),concurrency=ref(2),expanded=ref(false)
 const nameQuery=ref(''),notice=ref('')
 const provider=ref<'union'|'commons'>('union')
 const selected=ref<string[]>([])
-const matches=computed(()=>props.people.filter(person=>personNames(person).some(name=>normalizeName(name).includes(normalizeName(nameQuery.value)))).slice(0,80))
+const selectedSet=computed(()=>new Set(selected.value))
+const matches=computed(()=>{
+  const query=normalizeName(nameQuery.value)
+  return props.people.filter(person=>!query || personNames(person).some(name=>normalizeName(name).includes(query)))
+    .sort((a,b)=>Number(selectedSet.value.has(b.id))-Number(selectedSet.value.has(a.id))).slice(0,80)
+})
 const selection=computed(()=>scope.value==='filtered' ? props.filtered : props.people.filter(person=>
-  scope.value==='all' || (scope.value==='manual' ? selected.value.includes(person.id) : person.region===scope.value)))
+  scope.value==='all' || (scope.value==='manual' ? selectedSet.value.has(person.id) : person.region===scope.value)))
 const labels:Record<CoverStatus,string>={pending:'等待',searching:'搜尋中',evaluating:'檢查來源與圖片',completed:'已更新',skipped:'已略過',no_result:'找不到合適照片',failed:'失敗',pending_confirmation:'待確認'}
 const working=computed(()=>queue.value?.tasks.filter(task=>['searching','evaluating'].includes(task.status)) || [])
 const finished=computed(()=>queue.value?.tasks.filter(task=>!['pending','searching','evaluating'].includes(task.status)) || [])
@@ -94,9 +99,10 @@ const stage=computed(()=>queue.value?.state==='running' ? coverBusy.value ? '進
 watch(catalogOwner,()=>{void guard(loadCoverQueue)},{immediate:true})
 watch(()=>props.open,open=>{
   if (!open) return
-  scope.value=props.single ? 'manual' : 'filtered'
-  selected.value=props.single ? [props.single.id] : []
-  refreshAuto.value=!!props.single
+  scope.value=props.initialIds?.length ? 'manual' : 'filtered'
+  selected.value=props.initialIds ? [...props.initialIds] : []
+  nameQuery.value=''
+  refreshAuto.value=!!props.refreshSelected
   provider.value=authState.isOwner ? 'union' : 'commons'
   void guard(loadCoverQueue)
 })

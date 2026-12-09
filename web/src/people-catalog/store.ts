@@ -125,6 +125,20 @@ export async function setPeopleHidden(ids:string[], hidden:boolean) {
     }
   })
 }
+export function setPeopleFavorite(ids:string[], favorite:boolean) {
+  return transaction(['persons','person_field_history'],'readwrite',async tx=>{
+    const store=tx.objectStore('persons')
+    const history=tx.objectStore('person_field_history')
+    const at=new Date().toISOString()
+    for (const id of new Set(ids)) {
+      const before=await result(store.get(id)) as Person|undefined
+      if (!before || before.mergedInto) throw new Error('找不到人物')
+      if (Boolean(before.favorite)===favorite) continue
+      history.put({id:crypto.randomUUID(),personId:id,at,before})
+      store.put({...before,favorite,updated:at})
+    }
+  })
+}
 export function readCoverQueue() {
   return transaction(['cover_queues'],'readonly',tx=>result(tx.objectStore('cover_queues').get('active')) as Promise<CoverQueue|undefined>)
 }
