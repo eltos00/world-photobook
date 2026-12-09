@@ -2,7 +2,7 @@ import { diagnostic } from './image-analysis/diagnostics'
 import { enrichAlbumPhotos } from './image-analysis/album-photo-metadata'
 // 雲端版 API：把網頁原本的 /api/* 呼叫轉成 Supabase 資料庫函式、資料表與雲端引擎呼叫
 import { reactive } from 'vue'
-import { sb } from './sb'
+import { sb, SUPABASE_KEY, SUPABASE_URL } from './sb'
 import { getDictionary, multilingualQueries, searchGroups, setUserDictionary, expandTerm, norm } from './query'
 import { resolveName } from './names'
 import { appVersion } from './version'
@@ -446,7 +446,20 @@ export async function refreshAuth() {
 }
 
 // V3.1 免費圖片搜尋引擎（Unsplash、Pixabay、聯合搜尋、API 設定中心、AI 工具）
-export async function freeCall(action: string, body: any = {}) {
+export async function freeCall(action: string, body: any = {}, signal?: AbortSignal) {
+  if (signal) {
+    const {data:{session}}=await sb.auth.getSession()
+    const response=await fetch(SUPABASE_URL+'/functions/v1/wp-free',{
+      method:'POST',signal,headers:{'Content-Type':'application/json',apikey:SUPABASE_KEY,
+        Authorization:'Bearer '+(session?.access_token || SUPABASE_KEY)},body:JSON.stringify({action,...body}),
+    })
+    const data=await response.json().catch(()=>undefined)
+    if (!response.ok || !data || data.error) {
+      throw Object.assign(new ApiError(response.status,typeof data?.error==='string' ? data.error : '圖片搜尋閘道 HTTP '+response.status),
+        {retryAfter:response.headers.get('Retry-After')})
+    }
+    return data
+  }
   const { data, error } = await sb.functions.invoke('wp-free', { body: { action, ...body } })
   if (error) {
     let msg = error.message

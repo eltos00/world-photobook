@@ -36,6 +36,12 @@ def launch(chromium,profile):
         else:
             route.continue_()
     page.route('https://commons.wikimedia.org/w/api.php?**',commons)
+    def wiki(route):
+        if pause_next and not held:
+            held.append(route)
+        else:
+            route.continue_()
+    page.route('https://*.wikipedia.org/w/api.php?**',wiki)
     return ctx,page
 
 def catalog(page):
@@ -64,6 +70,7 @@ def wait_done(page):
 def update_menu(page):
     page.get_by_role('button',name='批次更新人物封面',exact=True).click()
     panel=page.get_by_role('dialog')
+    panel.get_by_text('進階設定',exact=True).click()
     panel.get_by_label('封面搜尋來源').select_option('commons')
     return panel
 
@@ -139,26 +146,27 @@ with sync_playwright() as p, TemporaryDirectory() as profile:
     page.get_by_role('dialog').locator('input[type=file]').set_input_files({'name':'manual.png','mimeType':'image/png','buffer':base64.b64decode(png)})
     expect(card(page,JP).get_by_role('img',name=JP+'封面')).to_be_visible()
     locked=card(page,JP).get_by_role('img',name=JP+'封面').get_attribute('src')
-    panel=update_menu(page)
-    panel.get_by_label('更新範圍').select_option('manual')
-    panel.get_by_label('重新更新既有自動封面').check()
-    for name in PEOPLE:
-        panel.get_by_label('選擇姓名').fill(name)
-        panel.get_by_role('checkbox',name=name,exact=False).check()
-    panel.get_by_label('同時處理').select_option('1')
+    tasks=[{'personId':people[name]['id'],'name':name,'attempts':0,'status':'pending'} for name in PEOPLE]
+    queue={'id':'active','generation':'regression','state':'paused','refreshAuto':True,'skipHidden':True,
+        'concurrency':5,'provider':'commons','tasks':tasks}
+    db_query(page,"return new Promise((resolve,reject)=>{const tx=db.transaction('cover_queues','readwrite');"
+        "tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);tx.objectStore('cover_queues').put("+json.dumps(queue)+");})")
+    page.reload()
+    expect(cover_summary(page)).to_be_visible()
+    cover_summary(page).click()
     pause_next=True
-    panel.get_by_role('button',name='開始更新 5 名人物封面').click()
+    page.get_by_role('button',name='繼續',exact=True).click()
     for _ in range(80):
         if held: break
         page.wait_for_timeout(100)
-    assert held,'expected a live Commons request'
+    assert held,'expected a live Wikimedia request'
     page.get_by_role('button',name='暫停',exact=True).click()
     pause_next=False
     held.pop().continue_()
     expect(cover_summary(page)).to_contain_text('已暫停')
     expect(page.get_by_role('button',name='繼續',exact=True)).to_be_visible(timeout=25_000)
     paused=read_queue(page)
-    assert any(task['attempts'] for task in paused['tasks']),paused
+    assert any(task['status']=='pending' for task in paused['tasks']),paused
     before_close=len(requests)
     ctx.close()
     ctx,page=launch(p.chromium,profile)

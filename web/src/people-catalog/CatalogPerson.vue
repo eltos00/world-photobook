@@ -5,7 +5,7 @@
     <template v-if="person">
       <header class="head gallery-chrome">
         <div class="cover">
-          <img v-if="person.catalogCover" :src="person.catalogCover.coverThumbnail" :alt="person.name+'封面'" referrerpolicy="no-referrer" />
+          <img v-if="person.catalogCover && !person.catalogCover.needsRepair" :src="person.catalogCover.coverThumbnail" :alt="person.name+'封面'" referrerpolicy="no-referrer" />
           <img v-else-if="cover" :src="cover.thumb_url" :alt="person.name+'封面'" referrerpolicy="no-referrer" />
           <span v-else class="serif">{{ person.name.charAt(0) }}</span>
         </div>
@@ -17,7 +17,7 @@
           <div class="row">
             <button class="btn" :aria-pressed="!!person.favorite" @click="save({favorite:!person.favorite})">{{ person.favorite ? '取消收藏人物' : '收藏人物' }}</button>
             <button class="btn" @click="edit">編輯資料</button>
-            <button v-if="person.catalogCover?.image" class="btn small" @click="viewCatalogCover">檢視封面</button>
+            <button v-if="person.catalogCover?.image && !person.catalogCover.needsRepair" class="btn small" @click="viewCatalogCover">檢視封面</button>
             <router-link v-if="person.cloudId" class="btn" :to="'/person/'+person.cloudId">雲端人物檔案</router-link>
           </div>
           <p v-if="person.catalogCover?.coverSourceUrl" class="muted small">

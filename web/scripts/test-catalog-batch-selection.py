@@ -60,11 +60,10 @@ with sync_playwright() as playwright:
     print('1 手機長按選取占位封面，放手未跳頁，點擊第二張卡後為兩名')
 
     toolbar.get_by_role('button', name='更新封面', exact=True).click()
-    expect(modal.get_by_label('更新範圍')).to_have_value('manual')
+    expect(modal.get_by_label('更新範圍')).to_have_value('selected')
     expect(modal.get_by_role('button', name='開始更新 2 名人物封面')).to_be_visible()
-    assert set(modal.locator('input:checked').evaluate_all(
-        "(items)=>items.filter(item=>item.closest('.choices')).map(item=>item.value)"
-    )) == set(ids)
+    expect(modal.get_by_role('option',name='已選取的 2 名人物')).to_have_count(1)
+    expect(modal.get_by_role('combobox',name='更新速度')).to_have_value('10')
     modal.get_by_role('button', name='關閉', exact=True).click()
     toolbar.get_by_role('button', name='全選目前篩選').click()
     count = int(page.locator('.advanced summary').inner_text().split()[1])
