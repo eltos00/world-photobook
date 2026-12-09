@@ -5,7 +5,8 @@
     <template v-if="person">
       <header class="head gallery-chrome">
         <div class="cover">
-          <img v-if="cover" :src="cover.thumb_url" :alt="person.name+'封面'" referrerpolicy="no-referrer" />
+          <img v-if="person.catalogCover" :src="person.catalogCover.coverThumbnail" :alt="person.name+'封面'" referrerpolicy="no-referrer" />
+          <img v-else-if="cover" :src="cover.thumb_url" :alt="person.name+'封面'" referrerpolicy="no-referrer" />
           <span v-else class="serif">{{ person.name.charAt(0) }}</span>
         </div>
         <div>
@@ -16,8 +17,13 @@
           <div class="row">
             <button class="btn" :aria-pressed="!!person.favorite" @click="save({favorite:!person.favorite})">{{ person.favorite ? '取消收藏人物' : '收藏人物' }}</button>
             <button class="btn" @click="edit">編輯資料</button>
+            <button v-if="person.catalogCover?.image" class="btn small" @click="viewCatalogCover">檢視封面</button>
             <router-link v-if="person.cloudId" class="btn" :to="'/person/'+person.cloudId">雲端人物檔案</router-link>
           </div>
+          <p v-if="person.catalogCover?.coverSourceUrl" class="muted small">
+            <a class="gold" :href="person.catalogCover.coverSourceUrl" target="_blank" rel="noopener noreferrer">封面來源 ↗</a>
+            {{ [person.catalogCover.author,person.catalogCover.license].filter(Boolean).join(' · ') }}
+          </p>
         </div>
       </header>
       <div class="row actions gallery-chrome">
@@ -132,7 +138,7 @@ import PersonCollection from './PersonCollection.vue'
 import { personTab, savePersonTab } from './preferences'
 import CollectionResults from './CollectionResults.vue'
 import { collectionStats, type CollectionHit, type CollectionRun } from './collection'
-import type { searchViewerPhoto } from '../photo-browsing/search-result'
+import { searchViewerPhoto } from '../photo-browsing/search-result'
 import { personNames, type Person, type Work } from './import'
 import { addBookPhotos, byPerson, catalogChanged, eligiblePhoto, favoritePhotoIds, getPerson, linkPhotos, personPhotos, personPreviewFavorites, removePending, saveAlbum, setPictureFavorite, unlinkPhoto, updatePerson, type Album, type FavoritePicture, type Photo } from './store'
 const props=defineProps<{id:string}>()
@@ -207,6 +213,10 @@ onBeforeUnmount(()=>{window.removeEventListener('online',syncOnline);window.remo
 watch(()=>props.id,()=>{status.value='';searchRun.value=undefined;restoredRun.value=undefined;viewer.value=undefined;picked.value=[];const recent=personTab(props.id);tab.value=tabs.find(value=>value===recent) || '全部照片';visibleCount.value=48; void run(async()=>{await load(); if (person.value) await updatePerson(person.value.id,{visited:new Date().toISOString()})})},{immediate:true})
 watch(catalogChanged,()=>{void run(load)})
 function chooseTab(label:typeof tabs[number]){tab.value=label;savePersonTab(props.id,label);picked.value=[];pickMode.value=false}
+function viewCatalogCover(){
+  const cover=person.value?.catalogCover
+  if (cover?.image) openPhoto([{...searchViewerPhoto(cover.image),author:cover.author,license:cover.license} as ViewerItem])
+}
 function openPhoto(items:ViewerItem[],id?:string){if(items.length) viewer.value={photos:items.map(photo=>'assetId' in photo ? photo : {...photo,matchedPersonId:props.id,matchStatus:'confirmed'}),start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0}}
 function openCollection(bookId?:string,entry?:CollectionRun) {
   selectedWork.value=bookId

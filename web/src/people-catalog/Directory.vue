@@ -2,8 +2,16 @@
   <div class="page">
     <header class="row catalog-head">
       <h1 class="page-title">人物圖鑑</h1>
-      <router-link to="/people/manage" class="icon-btn" aria-label="人物資料庫管理"><Icon name="settings" /></router-link>
+      <div class="row tools">
+        <button type="button" class="icon-btn refresh-covers" aria-label="批次更新人物封面" @click="openCoverQueue()"><Icon name="refresh" :size="24" /></button>
+        <router-link to="/people/manage" class="icon-btn" aria-label="人物資料庫管理"><Icon name="settings" /></router-link>
+      </div>
     </header>
+    <CoverQueuePanel :open="showCoverQueue" :people="people" :filtered="filtered.map(item=>item.person)" :single="searchPerson" @close="showCoverQueue=false" />
+    <CustomCover :person="customPerson" @close="customPerson=undefined" />
+    <div v-if="hiddenPerson" class="undo-hidden panel row" role="status">
+      已隱藏 {{ hiddenPerson.name }} <button class="chip" @click="undoHide">復原</button>
+    </div>
     <input v-model.trim="query" class="input name-search" aria-label="搜尋姓名或別名" placeholder="搜尋姓名、藝名、原文姓名" />
     <div class="region-tabs" aria-label="人物分類">
       <button v-for="entry in regions" :key="entry.id" class="chip" :class="{on:!favoriteOnly && region===entry.id}" :aria-pressed="!favoriteOnly && region===entry.id"
@@ -25,12 +33,14 @@
     <div v-else-if="!filtered.length" class="empty">{{ loading ? '載入內建人物資料…' : '沒有符合條件的人物。' }}</div>
     <div v-else ref="grid" class="catalog-grid" :style="{ '--columns': gridColumns, '--row-height': rowHeight+'px', '--grid-gap': gap+'px' }">
       <div v-if="windowRows.start" class="space" :style="{ height: spacer(windowRows.start)+'px' }" aria-hidden="true"></div>
-      <article v-for="{person, count} in displayed" :key="person.id" class="person-card" :data-person-id="person.id"
-        @pointerdown="beginHold($event,person)" @pointerup="clearHold" @pointercancel="clearHold" @pointermove="moveHold"
-        @contextmenu.prevent="menuPerson=person">
+      <article v-for="{person, count} in displayed" :key="person.id" class="person-card" :data-person-id="person.id">
         <router-link class="card-link" :to="{name:'catalog-person',params:{id:person.id}}" @click="guardClick($event,person.id)">
-          <div class="cover">
-            <img v-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" />
+          <div class="cover" @pointerdown="beginHold($event,person)" @pointerup="clearHold" @pointercancel="clearHold" @pointerleave="clearHold" @pointermove="moveHold"
+            @contextmenu.prevent="openMenu(person)">
+            <img v-if="person.catalogCover" :src="person.catalogCover.coverThumbnail" :srcset="coverSet(person)" sizes="(min-width: 760px) 180px, 33vw"
+              :alt="person.name+'封面'" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+
+            <img v-else-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" />
             <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
           </div>
           <b>{{ person.name }} <small v-if="person.favorite" class="gold" aria-label="已收藏">♥</small></b>
@@ -44,10 +54,12 @@
       </article>
       <div v-if="windowRows.after" class="space" :style="{ height: spacer(windowRows.after)+'px' }" aria-hidden="true"></div>
     </div>
-    <Modal :open="!!menuPerson" :title="menuPerson?.name || '人物操作'" @close="menuPerson=undefined">
+    <Modal :open="!!menuPerson" :title="menuPerson?.name || '人物操作'" @close="dismissMenu">
       <div v-if="menuPerson" class="row">
-        <router-link class="btn" :to="{name:'catalog-person',params:{id:menuPerson.id},query:{collect:'1'}}" @click="menuPerson=undefined">蒐集照片</router-link>
-        <button class="btn" @click="toggleFavorite">{{ menuPerson.favorite ? '取消收藏人物' : '收藏人物' }}</button>
+        <button class="btn" @click="openCoverQueue(menuPerson)">更新人物封面</button>
+        <button class="btn" @click="customPerson=menuPerson;menuPerson=undefined">自訂人物封面</button>
+        <button class="btn" @click="toggleFavorite">{{ menuPerson.favorite ? '取消收藏人物' : '收藏此人物' }}</button>
+        <button class="btn" @click="hidePerson(menuPerson)">隱藏此人物</button>
       </div>
     </Modal>
   </div>
@@ -57,11 +69,13 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, s
 import { onBeforeRouteLeave } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import CoverQueuePanel from './CoverQueuePanel.vue'
+import CustomCover from './CustomCover.vue'
 import { authState } from '../api'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 import { normalizeName, occupations, personNames, type Person } from './import'
 import { galleryPreferences, galleryScope, saveGalleryPreferences, type GallerySort } from './preferences'
-import { catalogChanged, listPeople, personCounts, getPhoto, personPhotos, updatePerson } from './store'
+import { catalogChanged, listPeople, personCounts, getPhoto, personPhotos, setPeopleHidden, updatePerson } from './store'
 defineOptions({name:'CatalogDirectory'})
 const people=shallowRef<Person[]>([])
 const counts=shallowRef(new Map<string,number>())
@@ -74,16 +88,45 @@ const regions=computed(()=>[
     .map(id=>({id,name:regionNames.of(id) || id})),
 ])
 const menuPerson=shallowRef<Person>()
+const showCoverQueue=ref(false)
+const searchPerson=shallowRef<Person>()
+const customPerson=shallowRef<Person>()
+const hiddenPerson=shallowRef<Person>()
+let hideTimer=0
 let hold=0, x=0, y=0, suppressClick=0
 function clearHold(){window.clearTimeout(hold)}
+function openMenu(person:Person){clearHold();menuPerson.value=person;suppressClick=Date.now()+850}
+function dismissMenu(){if(Date.now()>=suppressClick) menuPerson.value=undefined}
 function beginHold(event:PointerEvent,person:Person){
   clearHold()
-  if (event.button!==0) return
+  if (!event.isPrimary || event.button!==0) return
+  suppressClick=0
   x=event.clientX;y=event.clientY
-  hold=window.setTimeout(()=>{menuPerson.value=person;suppressClick=Date.now()+1000},520)
+  hold=window.setTimeout(()=>openMenu(person),475)
 }
 function moveHold(event:PointerEvent){if(Math.hypot(event.clientX-x,event.clientY-y)>10) clearHold()}
 function guardClick(event:MouseEvent,id:string){if(Date.now()<suppressClick) event.preventDefault();else rememberPosition(id)}
+function openCoverQueue(person?:Person){menuPerson.value=undefined;searchPerson.value=person;showCoverQueue.value=true}
+function coverSet(person:Person){return person.catalogCover?.thumbnails?.map(item=>item.url+' '+item.width+'w').join(', ')}
+async function hidePerson(person:Person){
+  rememberPosition()
+  menuPerson.value=undefined
+  try {
+    await setPeopleHidden([person.id],true)
+    people.value=people.value.map(item=>item.id===person.id ? {...item,isHidden:true} : item)
+    await restorePosition(false)
+    hiddenPerson.value=person
+    window.clearTimeout(hideTimer)
+    hideTimer=window.setTimeout(()=>{hiddenPerson.value=undefined},7000)
+  } catch(error){errorMessage(error)}
+}
+async function undoHide(){
+  const person=hiddenPerson.value
+  if(!person) return
+  try {await setPeopleHidden([person.id],false);hiddenPerson.value=undefined;await load()}
+  catch(error){errorMessage(error)}
+}
+function errorMessage(reason:unknown){error.value=(reason as Error).message}
 async function toggleFavorite(){
   const person=menuPerson.value
   if (!person) return
@@ -158,7 +201,7 @@ const indexed=computed(()=>people.value.map(person=>({person,names:personNames(p
 const filtered=computed(()=>{
   const needle=normalizeName(query.value)
   return indexed.value.filter(({person,names,count})=>
-    (!needle||names.some(name=>name.includes(needle))) && (!region.value||person.region===region.value) &&
+    !person.isHidden && (!needle||names.some(name=>name.includes(needle))) && (!region.value||person.region===region.value) &&
     (!occupation.value||person.categories.includes(occupation.value)) && (!favoriteOnly.value||person.favorite) &&
     (!photoFilter.value || (photoFilter.value==='has' ? count>0 : count===0)))
     .sort((a,b)=>{
@@ -223,7 +266,7 @@ async function load() {
 onActivated(async()=>{restoring=true;attach();await load();await restorePosition()})
 onBeforeRouteLeave(()=>rememberPosition())
 onDeactivated(detach)
-onBeforeUnmount(detach)
+onBeforeUnmount(()=>{detach();window.clearTimeout(hideTimer)})
 watch(catalogChanged,load)
 watch(grid,measure,{flush:'post'})
 watch([query,occupation,photoFilter,sort,direction],async()=>{
@@ -238,7 +281,7 @@ watch(displayed,async(items,_,cleanup)=>{
   let live=true
   cleanup(()=>{live=false})
   covers.value={}
-  const entries=await Promise.all(items.filter(({count})=>count>0).map(async({person})=>{
+  const entries=await Promise.all(items.filter(({person,count})=>count>0 && !person.catalogCover).map(async({person})=>{
     const cover=await (person.cover ? getPhoto(person.cover) : personPhotos(person.id).then(photos=>photos[0])).catch(()=>undefined)
     return [person.id,cover?.thumb_url || ''] as const
   }))
@@ -258,6 +301,7 @@ watch(displayed,async(items,_,cleanup)=>{
 .person-card {display:grid;gap:4px;min-width:0;height:var(--row-height);align-content:start;overflow:hidden}
 .person-card :is(b,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover {aspect-ratio:3/4;display:grid;place-items:center;overflow:hidden;background:linear-gradient(140deg,var(--bg3),var(--bg));border:1px solid var(--line);border-radius:12px;color:var(--gold);font-size:32px}
-.cover img {width:100%;height:100%;object-fit:cover}
+.cover img {width:100%;height:100%;object-fit:cover;object-position:center 25%}
 @media(max-width:760px){.person-card{font-size:14px}}
+.tools{gap:6px}.refresh-covers{width:44px;height:44px}.undo-hidden{position:fixed;z-index:80;right:12px;bottom:calc(64px + env(safe-area-inset-bottom));gap:8px;padding:8px 12px}
 </style>

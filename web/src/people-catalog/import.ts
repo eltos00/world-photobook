@@ -1,3 +1,4 @@
+import type { CatalogCover } from './cover-types'
 import { ageFromBirth } from '../image-analysis/profile-fields'
 
 export const occupations = ['寫真偶像','模特兒','女演員','女歌手','偶像團體','啦啦隊','主持人','網紅','Cosplayer','成人演藝工作者','其他']
@@ -13,7 +14,7 @@ export type Work = { id:string; title:string; original:string|null; year:number|
 export type Person = {
   id:string; externalIds:ExternalId[]; region:Region; name:string; original:string|null; english:string|null;
   aliases:string[]; categories:string[]; birth:string|null; height:number|null; verification:string; reference:Record<string,string|null>;
-  raw:string; works:Work[]; updated:string; visited?:string; favorite?:boolean; cover?:string|null; coverLocked?:boolean; created?:string; seedId?:string; seedName?:string; edited?:string[]; cloudId?:number;
+  raw:string; works:Work[]; updated:string; visited?:string; favorite?:boolean; cover?:string|null; coverLocked?:boolean; catalogCover?:CatalogCover; isHidden?:boolean; hiddenAt?:string; created?:string; seedId?:string; seedName?:string; edited?:string[]; cloudId?:number;
   locked?:boolean; mergedInto?:string
 }
 export type Issue = { row:number; externalId:string; name:string; reasons:string[]; raw:string }
