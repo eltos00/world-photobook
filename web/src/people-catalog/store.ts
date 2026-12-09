@@ -167,12 +167,12 @@ export function editCoverQueue(edit:(current:CoverQueue|undefined)=>CoverQueue|u
     return updated
   })
 }
-export function readCoverMiss(id:string) {
-  return transaction(['catalog_meta'],'readonly',tx=>result(tx.objectStore('catalog_meta').get('cover-miss:'+id)) as Promise<{until:number}|undefined>)
+export function readCoverMiss(id:string,provider:string) {
+  return transaction(['catalog_meta'],'readonly',tx=>result(tx.objectStore('catalog_meta').get('cover-miss-v2:'+provider+':'+id)) as Promise<{until:number}|undefined>)
 }
-export function rememberCoverMiss(id:string) {
+export function rememberCoverMiss(id:string,provider:string) {
   return transaction(['catalog_meta'],'readwrite',async tx=>{
-    await result(tx.objectStore('catalog_meta').put({id:'cover-miss:'+id,until:Date.now()+3*60*60*1000}))
+    await result(tx.objectStore('catalog_meta').put({id:'cover-miss-v2:'+provider+':'+id,until:Date.now()+3*60*60*1000}))
   })
 }
 export function recordCoverCard(cover:CatalogCover,displayed:boolean) {

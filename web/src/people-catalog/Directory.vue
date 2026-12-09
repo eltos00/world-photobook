@@ -46,6 +46,8 @@
                 @load="coverCard(person,true)" @error="coverCard(person,false)" />
               <img v-else-if="covers[person.id]" :src="covers[person.id]" :alt="person.name+'封面'" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
               <span v-else class="placeholder"><Icon name="user" :size="30" /><small>尚無照片</small></span>
+              <span v-if="person.catalogCover?.coverMatchStatus==='probable' && !person.catalogCover.needsRepair"
+                class="cover-reference">參考封面</span>
               <span v-if="selecting" class="pick-mark" aria-hidden="true">{{ selectedIds.has(person.id) ? '✓' : '' }}</span>
             </div>
             <b>{{ person.name }} <small v-if="person.favorite" class="gold" aria-label="已收藏">♥</small></b>
@@ -436,6 +438,7 @@ watch(displayed,async(items,_,cleanup)=>{
 .person-card {touch-action:pan-y pinch-zoom}
 .card-link {text-align:start}
 .card-link[role="button"] {cursor:pointer}
+.cover-reference {position:absolute;bottom:5px;left:5px;color:var(--gold);background:var(--bg);border-radius:5px;padding:2px 5px;font-size:.68rem}
 .cover.picked {border-color:var(--gold)}
 .pick-mark {position:absolute;top:7px;right:7px;width:24px;height:24px;border:1px solid var(--gold);border-radius:50%;background:var(--bg);display:grid;place-items:center;font-size:16px}
 .picked .pick-mark {background:var(--gold);color:var(--bg)}

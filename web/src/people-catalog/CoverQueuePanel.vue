@@ -19,13 +19,13 @@
           <summary>進階設定</summary>
           <label><input v-model="skipHidden" type="checkbox" /> 略過已隱藏人物</label>
           <label class="field">封面搜尋來源<select v-model="provider" class="select">
-            <option v-if="authState.isOwner" value="union">公開人物頁，必要時用既有圖片搜尋引擎</option>
+            <option v-if="authState.isOwner" value="union">Brave 圖片優先，公開人物頁備援</option>
             <option value="commons">Wikipedia／Wikimedia Commons（免登入）</option>
           </select></label>
         </details>
         <button class="btn primary" :disabled="!selection.length || (provider!=='commons' && !authState.isOwner)" @click="start">開始更新 {{ selection.length }} 名人物封面</button>
       </fieldset>
-      <p v-if="!authState.isOwner" class="muted">登入可使用已設定的圖片引擎。Wikimedia Commons 和上傳自訂封面可免登入使用。</p>
+      <p v-if="!authState.isOwner" class="muted">登入後可使用已設定的 Brave 圖片搜尋。Wikimedia Commons 和上傳自訂封面可免登入使用。</p>
       <p v-if="notice" role="alert">{{ notice }}</p>
     </Modal>
     <details v-if="queue" ref="progressPanel" :open="expanded" class="panel progress-panel" @toggle="expanded=($event.target as HTMLDetailsElement).open">

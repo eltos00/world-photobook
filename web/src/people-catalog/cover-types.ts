@@ -7,7 +7,7 @@ export type CatalogCover = {
   coverThumbnail:string
   coverSourceUrl:string
   coverSourceTitle:string
-  coverMatchStatus:'confirmed'|'pending'
+  coverMatchStatus:'confirmed'|'probable'|'pending'
   coverUpdatedAt:string
   coverLocked:boolean
   coverMode:'auto'|'manual'
