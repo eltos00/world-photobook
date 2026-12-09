@@ -8,6 +8,7 @@ import { normalizeName, personNames, type Person } from './import'
 const unsuitable=/偷拍|盜拍|paparazzi|creepshot|voyeur|多人|合照|團體照|遠景|全身照|截圖|浮水印|裸照|裸身|裸體|泳裝|比基尼|內衣|性感寫真|集合写真|水着|下着|group photo|full.body|watermark|screenshot|nude|lingerie|bikini|swimsuit/i
 const portrait=/人物照|肖像|宣傳照|大頭照|頭像|上半身|人物專訪|プロフィール|宣材|ポートレート|バストアップ|portrait|headshot|studio photo/i
 const official=/官方|經紀|出版社|公式|所属|事務所|official|agency|publisher/i
+const reusableLicense=/^(?:CC0(?:\s+\d+(?:\.\d+)?)?|CC BY(?:-SA)?(?:\s+\d+(?:\.\d+)?)?|Public Domain(?: Mark)?)$/i
 const quota=/daily.cap|quota|額度|rate.limit|too many|429/i
 export class CoverQuotaError extends Error {}
 
@@ -64,7 +65,7 @@ export async function uploadedCover(personId:string,file:File):Promise<CatalogCo
 }
 export async function embedCoverThumbnails(cover:CatalogCover) {
   // 只在來源明示允許重製時建立本機衍生圖。
-  if (!cover.image?.display || !/^(?:CC0|CC BY(?:-SA)?\b|Public Domain)/i.test(cover.license || '') ||
+  if (!cover.image?.display || !reusableLicense.test(cover.license || '') ||
       !/^(?:commons\.wikimedia\.org|openverse\.org)$/i.test(cover.image.sourceDomain)) return cover
   try {
     const image=await readImage(cover.coverImageUrl,true)
@@ -94,7 +95,7 @@ async function publicCommons(person:Person,attempt:number) {
     const meta=info?.extmetadata
     const license=trim(meta?.LicenseShortName?.value)
     if (!info || !/^image\/(jpeg|png|webp|avif)$/.test(info.mime) ||
-      !/^(?:CC0|CC BY(?:-SA)?\b|Public Domain)/i.test(license) || trim(meta?.Restrictions?.value)) return []
+      !reusableLicense.test(license) || trim(meta?.Restrictions?.value)) return []
     const title=trim(page.title).replace(/^File:/i,'').replace(/\.[a-z]+$/i,'')
     const desc=trim(meta?.ImageDescription?.value).slice(0,600)
     return [{title,description:desc,image_url:info.url,thumb_url:info.thumburl,page_url:info.descriptionurl,
