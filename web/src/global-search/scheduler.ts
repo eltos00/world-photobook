@@ -30,7 +30,7 @@ export async function schedule(round:Round,pref:Preference,seen:Set<string>,io:I
     const { photos,rejected }=collect(raw,task,seen,round.settings.minEdge,pref)
     const used=Math.max(0,Number(raw.api_calls)||0)
     attempts+=1
-    if (!raw.ok && !used && raw.switched?.some((switching:any)=>['disabled','no_key','quota','missing'].includes(switching.reason))) {
+    if (!raw.ok && !used && raw.switched?.some((switching:any)=>['disabled','no_key','quota','missing','image_permission','daily_cap','monthly_cap','total_cap'].includes(switching.reason))) {
       unavailable.add(task.source)
     }
     round.keys.push(...photos.map(p=>p.key))

@@ -51,6 +51,7 @@
         <div class="seg modes">
           <button v-for="(l, k) in MODES" :key="k" type="button" :class="{ on: mode === k }" @click="setMode(String(k))">{{ l }}</button>
         </div>
+        <label v-if="pick.includes('brave_images')" class="field">Brave 每次回傳<select v-model.number="braveCount" class="select"><option v-for="count in imageCounts" :key="count" :value="count">{{ count }}</option></select></label>
         <div class="engines">
           <label v-for="e in engineList" :key="e.key" class="check small" :class="{ dim: !e.ready || !e.enabled }">
             <input v-model="pick" type="checkbox" :value="e.key" :disabled="!e.ready || !e.enabled" />{{ e.name }}
@@ -239,6 +240,7 @@
 </template>
 
 <script setup lang="ts">
+import { braveImageBatch, imageCounts } from '../photo-browsing/image-search-service'
 import { imageSearchMode } from '../photo-browsing/modes'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -272,6 +274,7 @@ const st = ref<any>({})
 const errs = ref<any[]>([])
 const themes = ref<Record<string, string>>({})
 const regions = ref<Record<string, any>>({})
+const braveCount = ref<number>(50)
 const engineList = ref<any[]>([])
 const mode = ref(MODES[localStorage.getItem('wp-ms-mode2') || ''] ? localStorage.getItem('wp-ms-mode2')! : 'union')
 const orientation = ref(LS0('orient', ''))
@@ -612,9 +615,10 @@ async function search(only?: string[], previous?: any) {
         if ((stage === 'google_images' && page > 5) || (stage === 'stock' && page > 10)) continue
         const payload = { ...options, engines, seed: seedForRun, target: options.target - runCount.value, page }
         const startCount = runCount.value
-        const singleBrave = options.mode === 'brave' && engines.length === 1 && engines[0] === 'brave_images'
+        const singleBrave = stage === 'brave_images'
+        if (singleBrave && previous?.next_pages?.brave_images) continue
         const batch = singleBrave
-          ? await searchEngine('multi_search', payload)
+          ? await braveImageBatch({...payload,count:braveCount.value})
           : await freeCall('union', { ...payload, mode: options.mode === 'free' ? 'free' : 'union',
             brave_calls: engines.includes('brave_images') ? options.max_calls : 0 })
         const why = Object.values(batch.per_engine || {}).filter((x: any) => x.status === 'failed' && x.note).map((x: any) => `${x.name}：${x.note}`)
@@ -721,8 +725,7 @@ async function relatedSearch(q0: string) {
     // Brave 可用時用 Brave（1 次請求）；Brave 停用或額度用完時改用 Google 圖片（Serper／SerpApi，1 次請求）
     const braveOk = !!engineList.value.find((e: any) => e.key === 'brave_images' && e.ready && e.enabled)
     const googleOk = !!engineList.value.find((e: any) => e.key === 'google_images' && e.ready && e.enabled)
-    let r: any = braveOk ? await searchEngine('multi_search', { mode: 'brave', theme: 'custom', q, ...locale(q), target: 100, max_calls: 1, min_edge: minEdge.value,
-      engines: ['brave_images'], seed: '', exclude_seen: false }).catch(() => null) : null
+    let r: any = braveOk ? await braveImageBatch({q,...locale(q),count:braveCount.value}).catch(() => null) : null
     if ((!r || !r.items?.length) && googleOk) r = await freeCall('union', { mode: 'union', theme: 'custom', q, ...locale(q), target: 100, brave_calls: 0, min_edge: minEdge.value, engines: ['google_images'] })
     if (!r) throw new Error('目前沒有可用的全網搜尋來源（Brave 已停用或額度用完，且未設定 Google 圖片金鑰）')
     const seen = new Set((res.value?.items || []).map((x: any) => x.thumb_url))

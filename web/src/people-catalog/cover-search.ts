@@ -1,4 +1,4 @@
-import { searchEngine } from '../api'
+import { braveImageBatch } from '../photo-browsing/image-search-service'
 import { evidenceText } from '../image-analysis/person-evidence'
 import { normalizeSearchImage } from '../photo-browsing/search-result'
 import { indexedMatch } from './collection'
@@ -10,7 +10,7 @@ const unsuitable=/偷拍|盜拍|paparazzi|creepshot|voyeur|多人|合照|團體�
 const portrait=/人物照|肖像|宣傳照|大頭照|頭像|上半身|人物專訪|プロフィール|宣材|ポートレート|バストアップ|portrait|headshot|studio photo/i
 const official=/官方|經紀|出版社|公式|所属|事務所|official|agency|publisher/i
 const reusableLicense=/^(?:CC0(?:\s+\d+(?:\.\d+)?)?|CC BY(?:-SA)?(?:\s+\d+(?:\.\d+)?)?|Public Domain(?: Mark)?)$/i
-const quota=/daily.cap|monthly.cap|quota|額度|rate.limit|請求太頻繁|請求過多|too many|429/i
+const quota=/daily.cap|monthly.cap|quota|額度|rate.limit|請求太頻繁|請求過多|已達.*上限|too many|429/i
 export class CoverQuotaError extends Error {
   constructor(message:string,readonly retryAt=Date.now()+60_000){super(message)}
 }
@@ -305,8 +305,7 @@ export async function searchCover(person:Person,people:Person[],photos:Photo[],s
     const query=coverQuery(person)
     cover=await stage('Brave 圖片',query.q,async()=>{
       const data=await gate('gateway',signal,async()=>{
-        try {return await searchEngine('multi_search',{...query,mode:'brave',engines:['brave_images'],
-          theme:'custom',target:12,max_calls:1,exclude_seen:false},AbortSignal.any([signal,AbortSignal.timeout(8000)]))}
+        try {return await braveImageBatch({...query,count:20},AbortSignal.any([signal,AbortSignal.timeout(8000)]))}
         catch(error){
           const api=error as {status?:number;message?:string;retryAfter?:string}
           if (api.status===429 || quota.test(api.message || '')) throw new CoverQuotaError('Brave 已達速率或額度限制',retryAt(api.retryAfter))

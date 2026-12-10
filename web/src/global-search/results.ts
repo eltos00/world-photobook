@@ -1,8 +1,9 @@
+import { normalizeSearchImage } from '../photo-browsing/search-result'
 import { preservedPhotoText } from '../image-analysis/person-evidence'
 import type { Preference, Source, Task } from './plan'
 export type Photo = { key: string; image_url:string; thumb_url:string; page_url:string; title:string; description:string;
   article_title?:string; alt_text?:string; search_excerpt?:string; album_title?:string; brand?:string; site_name?:string; subject_names?:string[];
-  width:number; height:number; source:Source; host:string; license:string; author:string; topic:number; locale:string; at:number; relevance:number; favorite?:boolean; viewedAt?:number; display:true }
+  width:number; height:number; source:Source; host:string; license:string; author:string; topic:number; locale:string; at:number; relevance:number; favorite?:boolean; viewedAt?:number; display:boolean }
 export type Sort = 'personal' | 'relevant' | 'new' | 'quality' | 'random'
 export function safeUrl(value: unknown) {
   try { const u = new URL(String(value || '')); if (!['https:','http:'].includes(u.protocol) || u.username || u.password) return ''; u.hash=''; return u.href }
@@ -21,12 +22,12 @@ export function collect(raw: any, task: Task, seen: Set<string>, minEdge: number
   const reject = (why: string) => { rejected[why] = (rejected[why] || 0) + 1 }
   const words = task.query.toLowerCase().split(/\s+/).filter(word=>word.length>1)
   for (const row of raw.items || []) {
-    const url=safeUrl(row.image_url), page=safeUrl(row.page_url), thumb=safeUrl(row.thumb_url || row.thumb)
-    if (!url || !page || !thumb) { reject('無可用圖片或來源網址'); continue }
-    const host=new URL(page).hostname
+    const image=normalizeSearchImage(row)
+    if (!image) { reject('無可用圖片或來源網址'); continue }
+    const {sourcePageUrl:page,thumbnailUrl:thumb,sourceDomain:host}=image
     if (pref.blocked.some(block=>host === block || host.endsWith('.'+block))) { reject('已封鎖的來源'); continue }
-    if (row.display_allowed === false || ['paid','social','repost'].includes(row.type)) { reject('來源或展示限制'); continue }
-    const key=imageKey(url)
+    if (['paid','social','repost'].includes(row.type)) { reject('來源或展示限制'); continue }
+    const key=image.resultId
     if (seen.has(key)) { reject('重複圖片'); continue }
     const width=Number(row.width)||0, height=Number(row.height)||0
     if (minEdge && width && height && Math.max(width,height)<minEdge) { reject('低於指定解析度'); continue }
@@ -35,11 +36,11 @@ export function collect(raw: any, task: Task, seen: Set<string>, minEdge: number
     const relevance=words.length ? words.filter(word=>text.includes(word)).length / words.length : 0
     const sourceText = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 500) : ''
     seen.add(key)
-    photos.push({ key,image_url:url,thumb_url:thumb,page_url:page,title,description,width,height,
+    photos.push({ key,image_url:image.display ? image.imageUrl : '',thumb_url:thumb,page_url:page,title,description,width,height,
       ...preservedPhotoText(row),
       album_title:sourceText(row.album_title), brand:sourceText(row.brand), site_name:sourceText(row.site_name) || host,
       subject_names:Array.isArray(row.subject_names) ? row.subject_names.map(sourceText).filter(Boolean).slice(0, 6) : undefined,source:task.source,host,
-      license:String(row.license || ''),author:String(row.author || ''),topic:task.topic,locale:task.locale,at:Date.now(),relevance,display:true })
+      license:String(row.license || ''),author:String(row.author || ''),topic:task.topic,locale:task.locale,at:Date.now(),relevance,display:image.display })
   }
   return { photos, rejected }
 }

@@ -1,0 +1,119 @@
+"""照片優先探索與錯誤回歸。可選擇重播正式 Edge 的公開圖片回應，縮圖仍由原網址讀取。"""
+import base64
+import json
+import os
+import pathlib
+import time
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+BASE=os.getenv('WP_TEST_ORIGIN','http://127.0.0.1:5296/').rstrip('/')+'/'
+SOURCE='https://example.org/article'
+THUMB='https://imgs.search.brave.com/regression/'
+ENDPOINT='https://api.search.brave.com/res/v1/images/search'
+
+with sync_playwright() as playwright:
+    browser=playwright.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+    context=browser.new_context(viewport={'width':480,'height':900},has_touch=True,is_mobile=True,
+                                service_workers='block',ignore_https_errors=True)
+    session={'access_token':'local-fixture','refresh_token':'local-fixture','expires_at':int(time.time())+7200,
+             'user':{'id':'image-discovery-regression','email':'fixture@example.org'}}
+    context.add_init_script(f"localStorage.setItem('wp-auth',JSON.stringify({json.dumps(session)}));"
+                            "localStorage.setItem('wp-install-done','1')")
+    calls=[]
+    models=[]
+    mode='thumb'
+    live_fixtures=json.loads(pathlib.Path(os.environ['WP_LIVE_IMAGE_FIXTURE']).read_text()) if os.getenv('WP_LIVE_IMAGE_FIXTURE') else {}
+
+    def backend(route):
+        request=route.request
+        path=urlparse(request.url).path
+        if path.endswith('/wp_owner_status'):
+            return route.fulfill(json={'is_owner':True,'has_owner':True})
+        if path.endswith('/wp-gw'):
+            payload=request.post_data_json or {}
+            if payload.get('kind')=='images':
+                calls.append(payload)
+                if mode in live_fixtures:
+                    return route.fulfill(json=live_fixtures[mode])
+                if mode in ('permission','quota'):
+                    message='Brave 金鑰或方案未獲准使用圖片搜尋' if mode=='permission' else 'Brave 請求太頻繁（429）'
+                    return route.fulfill(json={'ok':False,'api_calls':1,'switched':[{'message':message,
+                        'reason':'image_permission' if mode=='permission' else 'quota','http_status':403 if mode=='permission' else 429}]})
+                thumb=THUMB+mode+'.png'
+                rows=[] if mode=='empty' else [{'page_url':SOURCE,'title':'海邊風景', 'thumb':thumb,'image_url':'','width':None,'height':None}]
+                return route.fulfill(json={'ok':True,'provider':'brave','items':rows,'raw':len(rows),
+                                           'endpoint':ENDPOINT,'api_calls':1,'http_status':200})
+            if payload.get('kind')=='web':
+                raise AssertionError('圖片探索不應送出一般網頁查詢')
+            return route.fulfill(json={'providers':[]})
+        return route.fulfill(json=[])
+
+    context.route('https://*.supabase.co/**',backend)
+    context.route('**/*smolvlm*',lambda route:(models.append(route.request.url),route.abort()))
+    page=context.new_page()
+    page.goto(BASE+'#/agent')
+    png=base64.b64decode(page.evaluate("""()=>{
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=480
+      canvas.getContext('2d').fillRect(10,10,300,440)
+      return canvas.toDataURL().split(',')[1]
+    }"""))
+    def thumbnail(route):
+        if mode=='broken':
+            return route.fulfill(status=404,body='')
+        return route.fulfill(body=png,content_type='image/png')
+    context.route(THUMB+'**',thumbnail)
+
+    def submit(term):
+        page.get_by_label('搜尋關鍵字').fill(term)
+        page.get_by_label('搜尋引擎').select_option('brave')
+        page.get_by_label('探索深度').select_option('custom')
+        page.get_by_label('API 次數上限').fill('1')
+        page.get_by_role('button',name='開始探索').click()
+        expect(page.get_by_role('button',name='繼續搜尋')).to_be_enabled(timeout=15000)
+
+    def reopen():
+        page.get_by_role('button',name='探索設定',exact=True).click()
+
+    submit('海邊風景')
+    wall=page.get_by_role('region',name='探索照片')
+    expect(wall.locator('img')).to_have_count(1)
+    assert wall.locator('img').evaluate('async image=>{await image.decode();return image.naturalWidth}')==320
+    assert calls[0]['kind']=='images' and calls[0]['prefer']=='brave' and calls[0]['count']==50 and 'page' not in calls[0]
+    expect(page.get_by_role('button',name='照片 1')).to_have_attribute('aria-pressed','true')
+    expect(page.get_by_role('button',name='來源 0')).to_be_visible()
+    expect(page.get_by_role('button',name='重新分析')).to_have_count(0)
+    wall.locator('button.photo').click()
+    expect(page.get_by_label('照片檢視器').locator('[data-quality=thumb]')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.get_by_label('照片檢視器')).to_have_count(0)
+    assert not models
+    print('圖片優先、未知尺寸縮圖、沉浸檢視與無模型驗證通過',flush=True)
+
+    for mode, message in (('permission','未獲准使用圖片搜尋'),('quota','請求太頻繁'),
+                          ('empty','圖片 API 沒有回傳照片'),('broken','縮圖無法載入')):
+        reopen()
+        submit('海邊風景 '+mode)
+        expect(page.locator('.result-head' if mode!='broken' else '.photo-wall')).to_contain_text(message)
+        expect(page.get_by_role('button',name='照片 '+('1' if mode=='broken' else '0'))).to_have_attribute('aria-pressed','true')
+    page.get_by_text('搜尋診斷 · 1 次 API',exact=True).click()
+    expect(page.locator('.result-head')).to_contain_text('圖片載入失敗 1')
+    print('HTTP 權限、429、零圖片、縮圖失效及診斷分流通過',flush=True)
+
+    for mode in live_fixtures:
+        reopen()
+        submit(mode)
+        images=wall.locator('img')
+        expect(images.first).to_be_visible(timeout=15000)
+        decoded=images.evaluate_all("""async images=>{
+          const visible=images.slice(0,3)
+          return (await Promise.all(visible.map(image=>{
+            image.loading='eager'
+            return image.decode().then(()=>image.naturalWidth>0,()=>false)
+          }))).filter(Boolean).length
+        }""")
+        assert decoded>0
+        print(f'正式 Brave 回應 {mode} · 原始 {live_fixtures[mode]["raw"]} 張 · 圖片牆 {images.count()} 個可顯示項目 · 抽驗 {decoded} 張成功解碼',flush=True)
+
+    browser.close()

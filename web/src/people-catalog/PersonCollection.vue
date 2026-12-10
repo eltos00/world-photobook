@@ -87,6 +87,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { braveImageBatch } from '../photo-browsing/image-search-service'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { authState, freeCall } from '../api'
 import { ageFromBirth } from '../image-analysis/profile-fields'
@@ -232,9 +233,16 @@ async function execute(initial:CollectionRun) {
         const diag:BatchDiagnostic={index:run.next,status:'ok',raw:0,images:0,links:0,duplicates:0,restricted:0,engines:[]}
         run.diagnostics=run.diagnostics.filter(item=>item.index!==run.next)
         run.diagnostics.push(diag)
-        const response=await freeCall('union',{mode:'union',theme:'custom',q:job.q,
-          region:props.person.region.toLowerCase(),lang:job.lang,target:36,brave_calls:1,exclude_seen:false,
-          engines:job.provider==='union' ? ['google_images','brave_images'] : [job.provider]})
+        const payload={q:job.q,region:props.person.region.toLowerCase(),lang:job.lang}
+        const brave=job.provider==='google_images' ? undefined : await braveImageBatch({...payload,count:50})
+        if (!authorized()) return
+        const needsGoogle=job.provider==='google_images' || job.provider==='union' && !brave?.items.length
+          && brave?.switched?.every((entry:{reason:string})=>!['quota','daily_cap','monthly_cap','total_cap'].includes(entry.reason))
+        const google=needsGoogle ? await freeCall('union',{...payload,mode:'union',theme:'custom',target:36,brave_calls:0,
+          exclude_seen:false,engines:['google_images']}) : undefined
+        const response={items:[...(brave?.items || []),...(google?.items || [])],
+          totals:{api_calls:Number(brave?.totals.api_calls || 0)+Number(google?.totals?.api_calls || 0)},
+          per_engine:{...(google?.per_engine || {}),...(brave?.per_engine || {})}}
         if (!authorized()) return
         run.apiCalls+=Number(response?.totals?.api_calls || 0)
         const items=Array.isArray(response?.items) ? response.items : []

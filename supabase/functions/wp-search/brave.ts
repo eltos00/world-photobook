@@ -1,9 +1,10 @@
+import { BRAVE_IMAGES_ENDPOINT, parseBraveImages } from '../_shared/brave-image-response.ts';
 // V2.5 Brave 圖片搜尋：官方 API（GET /res/v1/images/search），金鑰只在雲端後端讀取，不回傳前端、不寫入日誌
 // Brave 圖片搜尋沒有 offset 分頁：超過單次上限的目標改用不同的關鍵字組合，不假裝有下一頁
 import { db } from "./db.ts";
 import { dictionary, themesOf } from "./text.ts";
 
-const ENDPOINT = "https://api.search.brave.com/res/v1/images/search";
+const ENDPOINT = BRAVE_IMAGES_ENDPOINT;
 const UA = "WorldPhotobook/2.1 (https://eltos00.github.io/world-photobook/; private personal photo index)";
 
 export class BraveError extends Error {
@@ -138,7 +139,8 @@ export async function braveCall(q: string, opt: { country?: string; lang?: strin
     await bump(1, 0, r.ok ? 0 : 1);
     if (r.ok) {
       const j = JSON.parse(body);
-      const results = j.results || [];
+      if (!parseBraveImages(j)) throw new BraveError(200,"image_payload","Brave 圖片回應缺少頂層 results 陣列。");
+      const results = j.results;
       await bump(0, results.length, 0);
       await db().from("wp_engines").update({ last_ok_at: new Date().toISOString(), config: { ...(e.config || {}), key_status: "valid" },
         calls_total: (e.calls_total || 0) + 1, calls_ok: (e.calls_ok || 0) + 1, results_total: (e.results_total || 0) + results.length }).eq("key", "brave_images");
@@ -166,27 +168,20 @@ export const RELIABLE = /(^|\.)(vogue|harpersbazaar|elle|gq|si\.com|victoriassec
 export function parseResults(raw: any[], d: any, theme: string, query: string) {
   const out: any[] = [];
   let nsfw = 0, minor = 0;
-  for (const x of raw) {
-    const page = String(x.url || "");
-    const img = String(x.properties?.url || "");
-    const thumb = String(x.thumbnail?.src || "");
-    if (!page || !thumb) continue;
-    const title = String(x.title || "");
-    const description = typeof x.description === "string" ? x.description.replace(/<[^>]+>/g, "").slice(0, 500) : "";
-    const alt = x.properties?.alt || x.alt;
-    const alt_text = typeof alt === "string" ? alt.replace(/<[^>]+>/g, "").slice(0, 300) : "";
+  for (const x of parseBraveImages({results:raw})?.items || []) {
+    const page=x.page_url, img=x.image_url, thumb=x.thumb, title=x.title, description=x.desc, alt_text=x.alt_text;
     const text = `${title} ${description} ${alt_text} ${page} ${img}`;
     if (NSFW.test(text)) { nsfw++; continue; }
     if (MINOR.test(text)) { minor++; continue; }
     let host = ""; try { host = new URL(page).hostname.replace(/^www\./, ""); } catch { /* 略過 */ }
-    const w = Number(x.properties?.width || x.thumbnail?.width || 0) || null;
-    const h = Number(x.properties?.height || x.thumbnail?.height || 0) || null;
-    const fromProps = !!(x.properties?.width && x.properties?.height);
+    const w = x.width;
+    const h = x.height;
+    const fromProps = !!(w && h);
     const themes = themesOf(d, title, page);
     const edge = fromProps ? Math.max(w || 0, h || 0) : 0;
     const score = (themes.length ? 30 : 0) + (theme && themes.includes(theme === "swimwear" ? "swimsuit" : theme) ? 15 : 0) + Math.min(edge, 4000) / 4000 * 30 + (RELIABLE.test(host) ? 10 : 0) + (SOCIAL.test(host) ? 3 : 0);
     out.push({
-      id: "b:" + (img || page), engine: "brave_images", title, description, alt_text, article_title: typeof x.article_title === "string" ? x.article_title.slice(0, 500) : title, site_name: String(x.source || host).slice(0, 200), page_url: page, source: String(x.source || host), host,
+      id: "b:" + (img || page), engine: "brave_images", title, description, alt_text, article_title: x.article_title || title, site_name: x.site_name || host, page_url: page, source: x.site_name || host, host,
       thumb_url: thumb, image_url: img, width: fromProps ? w : null, height: fromProps ? h : null, size_known: fromProps,
       // Brave 的來源圖片網址是網頁上的圖片，不一定是攝影者原始檔，只在原站觀看；站內只顯示 Brave 提供的縮圖
       display: false, grade: "C", source_kind: SOCIAL.test(host) ? "social" : "web", themes, score: Math.round(score * 10) / 10, query,

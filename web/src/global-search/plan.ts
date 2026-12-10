@@ -21,12 +21,12 @@ export type Source = typeof sources[number]
 export const sourceNames: Record<Source, string> = { commons:'Wikimedia Commons', brave:'Brave', serper:'Google Serper', serpapi:'SerpApi' }
 export type Mode = 'smart' | 'favorite' | 'fresh' | 'balanced' | 'custom'
 export const modes: Record<Mode, string> = { smart:'智慧推薦', favorite:'最愛優先', fresh:'新鮮探索', balanced:'全球均衡', custom:'自訂搜尋' }
-export type Settings = { topics: number[]; languages: Locale[]; providers: Source[]; target: number; maxCalls: number; q: string; mode: Mode; minEdge: number; region: string }
+export type Settings = { topics: number[]; languages: Locale[]; providers: Source[]; target: number; imageCount?:number; maxCalls: number; q: string; mode: Mode; minEdge: number; region: string }
 export type Task = { query: string; locale: Locale; country: string; topic: number; source: Source; page: number; cursor?: number }
 export type Preference = { scores: Record<string, number>; recent: Record<string, number>; blocked: string[]; locked: string[]; paused: boolean; ratios: number[] }
 export const preferenceWeights = { favorite:10, search:8, person:8, series:6, zoom:3, revisit:3, view:1, dislike:-10 } as const
 export const defaultPreference = (): Preference => ({ scores:{}, recent:{}, blocked:[], locked:[], paused:false, ratios:[70,20,10] })
-export const defaultSettings = (): Settings => ({ topics:[0,1,2,3,4,5,6,7,8,9], languages:['zh-hant','en','ja','ko'], providers:['commons','brave'], target:100, maxCalls:12, q:'', mode:'smart', minEdge:0, region:'' })
+export const defaultSettings = (): Settings => ({ topics:[0,1,2,3,4,5,6,7,8,9], languages:['zh-hant','en','ja','ko'], providers:['commons','brave'], target:100, imageCount:50, maxCalls:12, q:'', mode:'smart', minEdge:0, region:'' })
 export function learn(p: Preference, action: keyof typeof preferenceWeights, key: string, item: string, now = Date.now()) {
   const event = JSON.stringify([action,key,item])
   if (p.paused || p.locked.includes(key) || (p.recent[event] != null && now - p.recent[event] < 300_000)) return
