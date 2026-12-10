@@ -157,6 +157,22 @@ with sync_playwright() as playwright:
     title=restored.get_attribute('aria-label')
     restored.click()
     expect(page.locator('.iv .ttl .name')).to_have_text(title)
+    page.keyboard.press('h')
+    expect(page.get_by_role('button',name='人物資訊',exact=True)).to_have_count(0)
+    expect(page.get_by_role('button',name='收藏照片',exact=True)).to_be_visible()
+    page.get_by_role('button',name='網頁標題',exact=True).click()
+    source_panel=page.get_by_role('complementary',name='網頁標題')
+    expect(source_panel.locator('.source-title')).to_have_text(title)
+    expect(source_panel.get_by_role('link',name='開啟原始網頁',exact=False)).to_have_attribute('href',SOURCE)
+    source_panel.get_by_role('button',name='收合',exact=True).click()
+    page.get_by_role('button',name='下一張',exact=True).click()
+    page.wait_for_function("(previous) => document.querySelector('.iv .ttl .name')?.textContent !== previous",arg=title)
+    next_title=page.locator('.iv .ttl .name').text_content()
+    if not page.get_by_role('button',name='網頁標題',exact=True).is_visible():
+        page.keyboard.press('h')
+    page.get_by_role('button',name='網頁標題',exact=True).click()
+    expect(source_panel.locator('.source-title')).to_have_text(next_title)
+    print('探索檢視器顯示完整來源網頁標題，切換照片時更新，收藏保留',flush=True)
     page.keyboard.press('Escape')
     expect(page.get_by_label('照片檢視器')).to_have_count(0)
     page.get_by_role('button',name='歷史探索',exact=True).click()
@@ -199,7 +215,7 @@ with sync_playwright() as playwright:
     assert len(calls)==before
     page.get_by_role('button',name='補回照片（最多 2 次 Google）',exact=True).click()
     expect(page.get_by_role('button',name='照片 16',exact=True)).to_be_visible(timeout=15000)
-    expect(page.get_by_text('已為這筆紀錄補建 16 張照片。',exact=False)).to_be_visible()
+    expect(page.locator('.result-head').get_by_text('已為這筆紀錄補建 16 張照片。',exact=False)).to_be_visible()
     assert [(call['prefer'],call['kind'],call['q']) for call in calls[before:]]==[
         ('serper','images','內衣代言'),('serper','images','內衣代言 人像圖輯'),
     ]

@@ -65,7 +65,9 @@
       <button v-if="srBusy" class="chip" @click="srCancel">取消</button>
       <button v-else class="chip" @click="srMsg = ''; srDetail = ''">關閉</button>
     </div>
-    <PhotoPersonTools v-if="!advancedPerson" :photo="cur" :visible="ui" :src="src" @advanced="advancedPerson=true" />
+    <PhotoPersonTools v-if="!advancedPerson" :photo="cur" :visible="ui" :src="src"
+      :source-details="showSourceTitle ? { title: cur.title || '', url: currentSource.sourcePageUrl } : undefined"
+      @advanced="advancedPerson=true" />
     <button v-if="advancedPerson && ui" class="return-person chip" @pointerdown.stop @click="advancedPerson=false">返回人物資料庫</button>
     <PersonaPanel v-if="advancedPerson && cur" :initially-open="true" :photo="cur" :src="src" :loaded="loaded" :visible="ui"
       :album-photos="sameAlbum ? photos : undefined" />
@@ -88,7 +90,7 @@ import { activePhotoViewers } from '../photo-browsing/fullscreen'
 import { resolvePhotoSource, resolutionLabel, type PhotoKind } from '../photo-browsing/photo-source'
 import { progressivePhotos, type DecodedPhoto } from '../photo-browsing/progressive-photo'
 
-const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean; routeManaged?: boolean }>()
+const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean; routeManaged?: boolean; showSourceTitle?: boolean }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number): void; (e: 'controls', visible: boolean): void }>()
 
 const GAP = 24
