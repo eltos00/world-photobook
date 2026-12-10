@@ -64,9 +64,9 @@
         </details>
       </header>
       <section v-if="resultKind==='images'" class="photo-wall" data-photo-wall aria-label="探索照片">
-        <article v-for="item in shownPhotos" :key="item.key" class="tile">
+        <article v-for="item in groupedPhotos" :key="item.key" class="tile">
           <button v-if="canView(item)" class="photo" @click="openPhoto(item)" :aria-label="photoTitle(item)">
-            <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" loading="lazy" referrerpolicy="no-referrer" :alt="photoTitle(item)" @load="markThumbnail(item.key,true)" @error="markThumbnail(item.key,false)" />
+            <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" :class="{'unsized':!item.width || !item.height}" loading="lazy" referrerpolicy="no-referrer" :alt="photoTitle(item)" @load="markThumbnail(item.key,true)" @error="markThumbnail(item.key,false)" />
           </button>
           <div v-else class="photo row muted" role="status">
             縮圖無法載入
@@ -97,7 +97,6 @@
         </article>
         <p v-if="!sourceResults.length && !exploration.running" class="muted small">沒有符合條件的公開來源。</p>
       </section>
-      <button v-if="resultKind==='images' && groupedPhotos.length>shownPhotos.length" class="btn small gallery-chrome" @click="visibleCount+=30">顯示更多照片</button>
     </template>
 
     <form v-if="expanded" class="panel composer" data-photo-controls @submit.prevent="submit">
@@ -182,7 +181,6 @@ const tab=ref<Tab>('recommend')
 const expanded=ref(true)
 const blockedHost=ref('')
 const resultKind=ref<'images'|'sources'>('images')
-const visibleCount=ref(36)
 const broken=ref(new Set<string>())
 const copyState=ref('')
 const viewer=ref<{items:Result[];index:number}|null>(null)
@@ -208,7 +206,6 @@ const series=computed(()=>{
   return [...groups.values()].filter(group=>group.count>=2)
 })
 const groupedPhotos=computed(()=>run.value?.group ? photos.value.filter(item=>item.page_url===run.value.group) : photos.value)
-const shownPhotos=computed(()=>groupedPhotos.value.slice(0,visibleCount.value))
 const sourceResults=computed(()=>{
   const rows=results.value.filter(item=>item.kind==='source')
   return [...new Map(rows.map(item=>[item.page_url,item])).values()]
@@ -234,7 +231,6 @@ function newKeyword() {
 function changeTab(next:Tab) {
   if (tab.value===next) return
   tab.value=next
-  visibleCount.value=36
   if (next==='current' && run.value) void restoreExplorationPhotos(run.value)
 }
 function showResults() { changeTab('current'); expanded.value=false }
@@ -284,7 +280,7 @@ watch([expanded,tab,()=>route.name,()=>exploration.running,()=>photos.value.leng
     tab.value==='recommend' || photos.value.length ? 'SEARCH_RESULTS' : exploration.running ? 'SEARCH_RUNNING' : 'SEARCH_RESULTS'
 },{immediate:true})
 watch(()=>run.value?.id,()=>{broken.value=new Set();copyState.value=''})
-const diagnostics=computed(()=>run.value ? explorationDiagnostics(run.value,shownPhotos.value.filter(item=>canView(item) && run.value?.thumbnails?.[item.key]==='loaded').length,photos.value.length) : undefined)
+const diagnostics=computed(()=>run.value ? explorationDiagnostics(run.value,groupedPhotos.value.filter(item=>canView(item) && run.value?.thumbnails?.[item.key]==='loaded').length,photos.value.length) : undefined)
 function markThumbnail(key:string,loaded:boolean) {
   if (!run.value) return
   if (loaded) broken.value.delete(key)
@@ -324,6 +320,7 @@ onDeactivated(()=>{ void saveExploreForm(true); stopExploration() })
 .tile { margin:0 0 8px; break-inside:avoid; overflow:hidden; border-radius:12px; background:var(--panel); }
 .photo { width:100%; border:0; padding:0; background:#090909; color:inherit; cursor:zoom-in; display:block; }
 .photo img { display:block; width:100%; height:auto; }
+.photo img.unsized { aspect-ratio:auto 3 / 4; }
 .tile-controls { padding:7px; display:grid; gap:5px; min-width:0; }
 .tile-controls a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.83rem; }
 .tile-controls .chip { font-size:.72rem; padding:3px 6px; }
