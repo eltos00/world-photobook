@@ -82,3 +82,15 @@ export function syncSearchMemory(owner: string) {
   syncs.set(owner,sync)
   return sync
 }
+
+// 搜尋縮圖參考和雲端同步紀錄使用不同的鍵值。
+const previewKey=(owner:string,runId:string)=>'explore-preview:'+owner+':'+runId
+export function readLocalSearchPreviews<T>(owner:string,runId:string) {
+  return transact<T[]|undefined>(previewKey(owner,runId),'readonly',(store,key)=>store.get(key))
+}
+export function writeLocalSearchPreviews<T>(owner:string,runId:string,items:T[]) {
+  return transact(previewKey(owner,runId),'readwrite',(store,key)=>store.put(clean(items),key))
+}
+export function deleteLocalSearchPreviews(owner:string,runId:string) {
+  return transact(previewKey(owner,runId),'readwrite',(store,key)=>store.delete(key))
+}

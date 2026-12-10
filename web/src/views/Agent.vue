@@ -19,15 +19,15 @@
       <p v-if="!history.length" class="muted small">還沒有探索紀錄。</p>
       <div v-for="entry in history" :key="entry.id" class="panel history-row">
         <button class="history-open" @click="openHistory(entry)">
-          <b>{{ entry.intent.query || entry.intent.person || entry.intent.brand }}</b>
-          <small class="muted">{{ new Date(entry.at).toLocaleString('zh-TW') }} · {{ engines[entry.engine] }} · {{ entry.results.length }} 筆可瀏覽</small>
+          <b>{{ entry.intent.query || entry.intent.pageTitle || entry.intent.person || entry.intent.brand }}</b>
+          <small class="muted">{{ new Date(entry.at).toLocaleString('zh-TW') }} · {{ engines[entry.engine] }} · {{ entry.intent.aim==='web' ? entry.results.length+' 筆來源' : '曾找到 '+historyPhotoCount(entry)+' 張照片' }}</small>
         </button>
         <button class="btn small" :disabled="exploration.running" :aria-label="'刪除探索 ' + entry.intent.query" @click="deleteEntry(entry)">刪除</button>
       </div>
     </section>
     <template v-else-if="run">
       <header class="result-head gallery-chrome" data-photo-controls>
-        <strong>{{ run.intent.query || run.intent.person || run.intent.brand }}</strong>
+        <strong>{{ run.intent.query || run.intent.pageTitle || run.intent.person || run.intent.brand }}</strong>
         <div class="muted small" role="status">{{ run.message }}<span v-if="run.omitted"> · {{ run.omitted }} 筆只供當次瀏覽的來源未保存在歷史。</span></div>
 
         <div class="row tabs">
@@ -43,7 +43,7 @@
           </label>
         </div>
         <small v-if="run.storageError" role="alert" class="muted">{{ run.storageError }}</small>
-        <p v-if="lostPreviews" class="muted small">這筆紀錄的外部縮圖只在原搜尋工作階段顯示。按「重新搜尋」可重新取得照片。</p>
+        <p v-if="lostPreviews" class="muted small">這筆紀錄沒有可還原的縮圖。按「重新搜尋」可重新取得照片。</p>
         <div class="row tabs">
           <button v-if="!lostPreviews" class="btn small" :disabled="exploration.running" @click="runAgain(run,true)">繼續搜尋</button>
           <button v-if="photos.some(item=>item.analysis_allowed)" class="btn small" :disabled="exploration.running" @click="analyzeExploration(run)">重新分析</button>
@@ -64,15 +64,15 @@
       </header>
       <section v-if="resultKind==='images'" class="photo-wall" data-photo-wall aria-label="探索照片">
         <article v-for="item in shownPhotos" :key="item.key" class="tile">
-          <button v-if="canView(item)" class="photo" @click="openPhoto(item)" :aria-label="item.title">
-            <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" loading="lazy" referrerpolicy="no-referrer" :alt="item.title" @load="markThumbnail(item.key,true)" @error="markThumbnail(item.key,false)" />
+          <button v-if="canView(item)" class="photo" @click="openPhoto(item)" :aria-label="photoTitle(item)">
+            <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" loading="lazy" referrerpolicy="no-referrer" :alt="photoTitle(item)" @load="markThumbnail(item.key,true)" @error="markThumbnail(item.key,false)" />
           </button>
           <div v-else class="photo row muted" role="status">
             縮圖無法載入
             <button class="btn small" @click="retryThumbnail(item.key)">重試縮圖</button>
           </div>
           <div class="tile-controls gallery-chrome" data-photo-controls>
-            <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold" :title="item.title">{{ item.title }} ↗</a>
+            <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold" :title="photoTitle(item)">{{ photoTitle(item) }} ↗</a>
             <small class="muted">{{ item.host }} · {{ accessLabels[item.access] }}<template v-if="item.license"> · {{ item.license }} {{ item.author }}</template></small>
             <div class="row tabs" v-if="exploration.pref.enabled">
               <button class="chip" @click="exploreFeedback(item,'like')">{{ (exploration.pref.favorites[item.key] || sessionFavorites.has(item.key)) ? '已喜歡' : '喜歡' }}</button>
@@ -115,9 +115,9 @@
         <label v-if="form.depth==='custom'">API 次數上限<input v-model.number="form.custom" class="input" type="number" min="1" max="50" /></label>
       </div>
       <details>
-        <summary>指定對象與進階設定</summary>
+        <summary>來源與進階設定</summary>
         <div class="compose-selects">
-          <label>指定人物<input v-model.trim="form.person" class="input" maxlength="70" /></label>
+          <label>圖片網頁名稱<input v-model.trim="form.pageTitle" class="input" maxlength="70" /></label>
           <label>指定品牌<input v-model.trim="form.brand" class="input" maxlength="70" /></label>
           <label>地區<select v-model="form.country" class="select"><option value="">自動</option><option v-for="(label,key) in countries" :key="key" :value="key">{{ label }}</option></select></label>
           <label>語言<select v-model="form.language" class="select"><option value="">自動</option><option v-for="(label,key) in languages" :key="key" :value="key">{{ label }}</option></select></label>
@@ -142,7 +142,7 @@
         <div class="row tabs"><button v-for="host in exploration.pref.blocked" :key="host" type="button" class="chip" @click="removeExploreHost(host)">{{ host }} ×</button></div>
       </details>
       <div class="row compose-submit">
-        <button class="btn primary" :disabled="exploration.running || !exploration.ready || !(form.q.trim() || form.person || form.brand)">開始探索</button>
+        <button class="btn primary" :disabled="exploration.running || !exploration.ready || !(form.q.trim() || form.pageTitle || form.brand)">開始探索</button>
         <router-link to="/api-center" class="muted small">{{ quota || '額度設定' }}</router-link>
       </div>
       <small v-if="exploration.status" class="muted" role="status">{{ exploration.status }}</small>
@@ -156,7 +156,7 @@
       <span class="muted small">{{ run?.intent.query || quota || '搜尋相簿與照片' }}</span>
     </div>
 
-    <ImmersiveViewer v-if="viewer" :photos="viewer.items" :start="viewer.index" :title="run?.intent.query || 'AI 探索'"
+    <ImmersiveViewer v-if="viewer" :photos="viewer.items" :start="viewer.index"
       @index="viewPhotoAt" @close="viewer=null" />
   </div>
 </template>
@@ -169,11 +169,10 @@ import AlbumCard from '../components/AlbumCard.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
 import { aims, depths, engines, parseIntent } from '../exploration/intent'
-import { analyzeExploration, blockExploreHost, changePersonalization, exploration, explorationPersonContext, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
+import { analyzeExploration, blockExploreHost, changePersonalization, exploration, restoreExplorationPhotos, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
   removeExploration, removeExploreHost, resetExplorePreferences, saveExploreForm, selectExploration, sessionExcluded, sessionFavorites,
   sortExploration, groupExploration, startExploration, stopExploration, recordExploreThumbnail, explorationDiagnostics } from '../exploration/engine'
 import type { Result, Sort } from '../exploration/quality'
-import { photoSearchContext } from '../image-analysis/person-search-context'
 
 defineOptions({name:'Agent'})
 const route=useRoute()
@@ -188,6 +187,10 @@ const copyState=ref('')
 const viewer=ref<{items:Result[];index:number}|null>(null)
 const form=computed(()=>exploration.form)
 const run=computed(()=>exploration.runs[exploration.active])
+const historyPhotoCount=(entry:NonNullable<typeof run.value>)=>Math.max(
+  entry.results.filter(item=>item.kind==='image').length,
+  entry.log.filter(item=>item.kind==='images').reduce((count,item)=>count+item.accepted,0),
+)
 const history=computed(()=>Object.values(exploration.runs).sort((a,b)=>b.at-a.at))
 const recommendations=computed(()=>recommendedAlbums().slice(0,12))
 const results=computed(()=>run.value ? explorationRanker(run.value).rank(run.value.results,run.value.sort).map(row=>row.item).filter(item=>!sessionExcluded.has(item.key)) : [])
@@ -235,13 +238,15 @@ function submit() {
     return
   }
   lastSearch=input.q.trim()
-  const intent=parseIntent(input.q,input,input.aim)
+  const intent={...parseIntent(input.q,{...input,person:''},input.aim),person:'',pageTitle:input.pageTitle}
   resultKind.value=intent.aim==='web'?'sources':'images'
   showResults()
   void startExploration(intent,input)
 }
-function openHistory(entry:NonNullable<typeof run.value>) {
+async function openHistory(entry:NonNullable<typeof run.value>) {
   selectExploration(entry.id)
+  await restoreExplorationPhotos(entry)
+  if (exploration.active!==entry.id || tab.value!=='history') return
   resultKind.value=entry.intent.aim==='web' ? 'sources' : 'images'
   showResults()
 }
@@ -252,11 +257,11 @@ function runAgain(entry:NonNullable<typeof run.value>,more:boolean) {
 function deleteEntry(entry:NonNullable<typeof run.value>) {
   if (window.confirm(`刪除「${entry.intent.query}」的探索紀錄？`)) void removeExploration(entry.id)
 }
+const photoTitle=(item:Result)=>item.article_title || item.title || item.host
 function canView(item:Result) { return item.access!=='source' && item.thumb_url && !broken.value.has(item.key) }
 function openPhoto(photo:Result) {
   const items=groupedPhotos.value.filter(canView)
-  const context=run.value ? explorationPersonContext(run.value) : undefined
-  viewer.value={items:context ? items.map(item=>({...item,personSearch:photoSearchContext(item,context)})) : items,index:items.findIndex(item=>item.key===photo.key)}
+  viewer.value={items:items.map(item=>({...item,title:photoTitle(item)})),index:items.findIndex(item=>item.key===photo.key)}
   exploreFeedback(photo,'view')
 }
 function viewPhotoAt(index:number) {
