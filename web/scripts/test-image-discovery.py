@@ -166,4 +166,49 @@ with sync_playwright() as playwright:
     assert len(calls)==before+8
     assert synced and 'encrypted-tbn0.gstatic.com' not in json.dumps(synced)
     print('Google 縮圖重新開啟仍有 48 張，照片採圖片網頁名稱，Brave 僅保留搜尋紀錄，歷史未增加 API 呼叫',flush=True)
+    # 模擬手機截圖中 V8.0.41 的紀錄：只有統計與原始批次，沒有保存任何照片網址。
+    page.evaluate("""() => new Promise((resolve,reject)=>{
+      const open=indexedDB.open('wp-global-search-memory',1)
+      open.onsuccess=()=>{
+        const db=open.result, tx=db.transaction('records','readwrite'), store=tx.objectStore('records')
+        const read=store.get('image-discovery-regression')
+        read.onsuccess=()=>{
+          const bag=read.result
+          const item_key='explore:run:legacy'
+          const from=Object.values(bag).find(row=>row.payload?.intent?.query==='品牌官方形象照').payload
+          const query='內衣代言'
+          const log=[
+            {provider:'brave',kind:'images',query,accepted:0,calls:1,received:0,error:''},
+            {provider:'serper',kind:'images',query,accepted:8,calls:1,received:10,error:''},
+            {provider:'brave',kind:'web',query,accepted:9,calls:1,received:10,error:''},
+            {provider:'serper',kind:'images',query:query+' 人像圖輯',accepted:8,calls:1,received:10,error:''},
+          ]
+          bag[item_key]={item_key,revision:Date.now(),payload:{...from,id:'legacy',key:'legacy',at:Date.now(),
+            intent:{...from.intent,query},results:[],omitted:47,log,calls:10,thumbnails:{}}}
+          store.put(bag,'image-discovery-regression')
+        }
+        tx.oncomplete=()=>{db.close();resolve()}
+        tx.onabort=()=>reject(tx.error)
+      }
+    })""")
+    page.reload()
+    before=len(calls)
+    page.get_by_role('button',name='歷史探索',exact=True).click()
+    page.locator('.history-open').filter(has_text='內衣代言').click()
+    expect(page.get_by_role('button',name='照片 0',exact=True)).to_be_visible()
+    assert len(calls)==before
+    page.get_by_role('button',name='補回照片（最多 2 次 Google）',exact=True).click()
+    expect(page.get_by_role('button',name='照片 16',exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_text('已為這筆紀錄補建 16 張照片。',exact=False)).to_be_visible()
+    assert [(call['prefer'],call['kind'],call['q']) for call in calls[before:]]==[
+        ('serper','images','內衣代言'),('serper','images','內衣代言 人像圖輯'),
+    ]
+    page.reload()
+    page.get_by_role('button',name='歷史探索',exact=True).click()
+    page.locator('.history-open').filter(has_text='內衣代言').click()
+    expect(page.get_by_role('button',name='照片 16',exact=True)).to_be_visible()
+    assert wall.locator('img').first.evaluate('async image=>{await image.decode();return image.naturalWidth}')>0
+    assert len(calls)==before+2
+    print('舊紀錄補建 16 張照片，僅重送 2 次當時有效的 Google 圖片查詢；再開同一筆不呼叫 API',flush=True)
+
     browser.close()

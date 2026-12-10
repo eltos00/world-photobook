@@ -43,8 +43,9 @@
           </label>
         </div>
         <small v-if="run.storageError" role="alert" class="muted">{{ run.storageError }}</small>
-        <p v-if="lostPreviews" class="muted small">這筆紀錄沒有可還原的縮圖。按「重新搜尋」可重新取得照片。</p>
+        <p v-if="lostPreviews" class="muted small">這筆舊紀錄保存了搜尋次數與張數。{{ recoveryCount ? '可補查當時有圖片的 Google 批次，補回同一筆紀錄，結果可能與當時不同。' : '這筆紀錄沒有可還原的縮圖。' }}</p>
         <div class="row tabs">
+          <button v-if="lostPreviews && recoveryCount" class="btn primary small" @click="recoverExplorationPhotos(run)">補回照片（最多 {{ recoveryCount }} 次 Google）</button>
           <button v-if="!lostPreviews" class="btn small" :disabled="exploration.running" @click="runAgain(run,true)">繼續搜尋</button>
           <button v-if="photos.some(item=>item.analysis_allowed)" class="btn small" :disabled="exploration.running" @click="analyzeExploration(run)">重新分析</button>
           <button class="btn small" :disabled="exploration.running" @click="runAgain(run,false)">重新搜尋</button>
@@ -169,7 +170,7 @@ import AlbumCard from '../components/AlbumCard.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
 import { aims, depths, engines, parseIntent } from '../exploration/intent'
-import { analyzeExploration, blockExploreHost, changePersonalization, exploration, restoreExplorationPhotos, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
+import { analyzeExploration, blockExploreHost, changePersonalization, exploration, restoreExplorationPhotos, recoverExplorationPhotos, explorationPhotoRecoveryJobs, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
   removeExploration, removeExploreHost, resetExplorePreferences, saveExploreForm, selectExploration, sessionExcluded, sessionFavorites,
   sortExploration, groupExploration, startExploration, stopExploration, recordExploreThumbnail, explorationDiagnostics } from '../exploration/engine'
 import type { Result, Sort } from '../exploration/quality'
@@ -196,6 +197,7 @@ const recommendations=computed(()=>recommendedAlbums().slice(0,12))
 const results=computed(()=>run.value ? explorationRanker(run.value).rank(run.value.results,run.value.sort).map(row=>row.item).filter(item=>!sessionExcluded.has(item.key)) : [])
 const photos=computed(()=>results.value.filter(item=>item.kind==='image' && item.access!=='source'))
 const lostPreviews=computed(()=>!!run.value && run.value.omitted>0 && !photos.value.length && run.value.log.some(entry=>entry.kind==='images' && entry.accepted>0) && !exploration.running)
+const recoveryCount=computed(()=>run.value ? explorationPhotoRecoveryJobs(run.value).length : 0)
 const series=computed(()=>{
   const groups=new Map<string,{url:string;title:string;count:number}>()
   for (const item of photos.value) {
@@ -229,7 +231,12 @@ function newKeyword() {
   form.value.country=''
   form.value.language=''
 }
-function changeTab(next:Tab) { if (tab.value!==next) { tab.value=next; visibleCount.value=36 } }
+function changeTab(next:Tab) {
+  if (tab.value===next) return
+  tab.value=next
+  visibleCount.value=36
+  if (next==='current' && run.value) void restoreExplorationPhotos(run.value)
+}
 function showResults() { changeTab('current'); expanded.value=false }
 function submit() {
   const input=form.value

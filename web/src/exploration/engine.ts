@@ -187,6 +187,66 @@ function initialProviders(mode:Engine): ('serper'|'brave')[] {
   return mode==='google' ? ['serper'] : mode==='brave' ? ['brave'] : ['brave','serper']
 }
 const jobKey = (job:Job) => JSON.stringify([job.provider,job.kind,job.query,job.page || 1])
+export function explorationPhotoRecoveryJobs(run:Run) {
+  const jobs=new Map<string,Job>()
+  for (const entry of run.log) {
+    if (entry.provider!=='serper' || entry.kind!=='images' || !entry.accepted || entry.error || !entry.query?.trim()) continue
+    const job:Job={provider:'serper',kind:'images',query:entry.query,page:entry.page}
+    jobs.set(jobKey(job),job)
+  }
+  return [...jobs.values()]
+}
+
+export async function recoverExplorationPhotos(run:Run) {
+  if (exploration.running || !exploration.ready || exploration.active!==run.id) return
+  const owner=exploration.owner
+  const jobs=explorationPhotoRecoveryJobs(run)
+  if (!owner || !jobs.length) return
+  const ctl=request=new AbortController()
+  const active=()=>request===ctl && exploration.owner===owner && !ctl.signal.aborted
+  exploration.running=true
+  run.storageError=undefined
+  const keys=new Set(run.results.map(item=>item.key))
+  let added=0
+  let failed=''
+  try {
+    for (const [index,job] of jobs.entries()) {
+      if (!active()) break
+      run.message=`正在補建歷史照片 ${index+1}／${jobs.length}`
+      const response=await requestImages({provider:job.provider,q:job.query,lang:run.intent.language,
+        country:run.intent.country,page:job.page,count:run.imageCount || 50},ctl.signal)
+      if (!active()) break
+      if (!response.ok) {
+        failed=response.error || 'Google 圖片搜尋暫不可用'
+        break
+      }
+      const photos:Result[]=[]
+      for (const row of response.items) {
+        const item=normalizeResult(row,job.provider,job.kind,run.intent)
+        if (!item || !localPreview(item) || keys.has(item.key) || isBlocked(item.host,exploration.pref)) continue
+        keys.add(item.key)
+        photos.push(item)
+      }
+      run.results.push(...photos)
+      added+=photos.length
+      run.omitted=Math.max(0,run.omitted-photos.length)
+      await checkpoint(run,owner)
+    }
+  } catch(error) {
+    if (active()) failed=(error as Error).message
+  } finally {
+    if (request===ctl && exploration.owner===owner) {
+      run.message=added ? `已為這筆紀錄補建 ${added} 張照片。${failed ? '後續查詢停止：'+failed : ''}` :
+        ctl.signal.aborted ? '已停止補建照片。' : failed || 'Google 這次沒有回傳可保存的縮圖。'
+      await checkpoint(run,owner)
+      if (request===ctl) {
+        request=undefined
+        exploration.running=false
+      }
+    }
+  }
+}
+
 const targetFor=(depth:Depth)=>depth==='quick' ? 20 : 48
 function photoCount(run:Run) {
   return explorationRanker(run).rank(run.results).filter(({item})=>item.kind==='image' && item.access!=='source' &&
