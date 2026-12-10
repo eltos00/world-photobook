@@ -40,6 +40,19 @@ with sync_playwright() as playwright:
             payload=request.post_data_json or {}
             if payload.get('kind')=='images':
                 calls.append(payload)
+                if mode=='social':
+                    instagram='site:instagram.com' in payload['q']
+                    domain='instagram.com' if instagram else 'threads.com'
+                    post='https://www.instagram.com/p/lighting/' if instagram else 'https://www.threads.net/@studio/post/lighting'
+                    rows=[
+                        {'page_url':post,'type':'social','title':domain+' 公開攝影貼文',
+                         'thumb':'https://encrypted-tbn0.gstatic.com/regression/social.png','image_url':'https://images.example/social-original.jpg'},
+                        {'page_url':f'https://www.{domain}/accounts/login/','type':'social','title':'登入或私人頁面','thumb':THUMB+'ignored.png'},
+                        {'page_url':post.replace('/lighting','/withoutpreview'),'type':'social','title':'公開來源沒有縮圖',
+                         'thumb':'https://images.example/no-preview.jpg'},
+                        {'page_url':'https://example.com/p/unrelated/','type':'web','title':'無關外站','thumb':THUMB+'ignored.png'},
+                    ]
+                    return route.fulfill(json={'ok':True,'items':rows,'raw':4,'api_calls':1})
                 if mode=='large':
                     rows=[{'page_url':SOURCE,'title':f'風景 {index}','thumb':THUMB+f'wall-{index}.png'} for index in range(99)]
                     return route.fulfill(json={'ok':True,'items':[*rows,rows[0]],'raw':100,'api_calls':1})
@@ -252,5 +265,30 @@ with sync_playwright() as playwright:
     expect(page.get_by_label('照片檢視器').locator('.ttl .tiny')).to_have_text('99 / 99')
     assert len(calls)==before+1
     print('手機沉浸照片牆完整排列 99 張，滑到底可直接開啟第 99 張，沒有新增搜尋請求',flush=True)
+
+    page.keyboard.press('Escape')
+    expect(page.get_by_label('照片檢視器')).to_have_count(0)
+    wall.locator('img').last.dispatch_event('wheel',{'deltaY':-650,'bubbles':True})
+    mode='social'
+    external_images=[]
+    context.on('request',lambda request:external_images.append(request.url) if request.url.startswith('https://images.example/') else None)
+    for scope,site,origin in (
+        ('instagram','site:instagram.com','https://www.instagram.com/p/lighting/'),
+        ('threads','(site:threads.com OR site:threads.net)','https://www.threads.net/@studio/post/lighting'),
+    ):
+        reopen()
+        page.get_by_label('搜尋範圍').select_option(scope)
+        page.get_by_label('搜尋關鍵字').fill('公開攝影 '+scope)
+        page.get_by_label('搜尋引擎').select_option('smart')
+        page.get_by_role('button',name='開始探索').click()
+        expect(page.get_by_role('button',name='照片 1',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='來源 1',exact=True)).to_be_visible()
+        assert site in calls[-1]['q'] and calls[-1]['prefer']=='serper'
+        assert wall.locator('img').first.evaluate('async image=>{await image.decode();return image.naturalWidth}')>0
+        expect(wall.get_by_role('link',name='公開攝影貼文',exact=False)).to_have_attribute('href',origin)
+        page.get_by_role('button',name='來源 1',exact=True).click()
+        expect(page.get_by_role('region',name='公開來源').get_by_role('link',name='公開來源沒有縮圖',exact=False)).to_be_visible()
+        assert not external_images,external_images
+    print('Instagram、Threads 範圍會查站內公開貼文，縮圖可解碼，無可用縮圖的貼文仍可開啟原站',flush=True)
 
     browser.close()
