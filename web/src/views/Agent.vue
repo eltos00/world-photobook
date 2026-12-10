@@ -43,8 +43,9 @@
           </label>
         </div>
         <small v-if="run.storageError" role="alert" class="muted">{{ run.storageError }}</small>
+        <p v-if="lostPreviews" class="muted small">這筆紀錄的外部縮圖只在原搜尋工作階段顯示。按「重新搜尋」可重新取得照片。</p>
         <div class="row tabs">
-          <button class="btn small" :disabled="exploration.running" @click="runAgain(run,true)">繼續搜尋</button>
+          <button v-if="!lostPreviews" class="btn small" :disabled="exploration.running" @click="runAgain(run,true)">繼續搜尋</button>
           <button v-if="photos.some(item=>item.analysis_allowed)" class="btn small" :disabled="exploration.running" @click="analyzeExploration(run)">重新分析</button>
           <button class="btn small" :disabled="exploration.running" @click="runAgain(run,false)">重新搜尋</button>
         </div>
@@ -80,7 +81,7 @@
             </div>
           </div>
         </article>
-        <p v-if="!photos.length && !exploration.running" class="muted small">{{ run.message }}</p>
+        <p v-if="!photos.length && !lostPreviews && !exploration.running" class="muted small">{{ run.message }}</p>
       </section>
       <section v-else class="source-wall" aria-label="公開來源">
         <article v-for="item in sourceResults" :key="item.key" class="panel source-result">
@@ -191,6 +192,7 @@ const history=computed(()=>Object.values(exploration.runs).sort((a,b)=>b.at-a.at
 const recommendations=computed(()=>recommendedAlbums().slice(0,12))
 const results=computed(()=>run.value ? explorationRanker(run.value).rank(run.value.results,run.value.sort).map(row=>row.item).filter(item=>!sessionExcluded.has(item.key)) : [])
 const photos=computed(()=>results.value.filter(item=>item.kind==='image' && item.access!=='source'))
+const lostPreviews=computed(()=>!!run.value && run.value.omitted>0 && !photos.value.length && run.value.log.some(entry=>entry.kind==='images' && entry.accepted>0) && !exploration.running)
 const series=computed(()=>{
   const groups=new Map<string,{url:string;title:string;count:number}>()
   for (const item of photos.value) {
@@ -270,7 +272,7 @@ watch([expanded,tab,()=>route.name,()=>exploration.running,()=>photos.value.leng
     tab.value==='recommend' || photos.value.length ? 'SEARCH_RESULTS' : exploration.running ? 'SEARCH_RUNNING' : 'SEARCH_RESULTS'
 },{immediate:true})
 watch(()=>run.value?.id,()=>{broken.value=new Set();copyState.value=''})
-const diagnostics=computed(()=>run.value ? explorationDiagnostics(run.value,shownPhotos.value.filter(canView).length) : undefined)
+const diagnostics=computed(()=>run.value ? explorationDiagnostics(run.value,shownPhotos.value.filter(item=>canView(item) && run.value?.thumbnails?.[item.key]==='loaded').length,photos.value.length) : undefined)
 function markThumbnail(key:string,loaded:boolean) {
   if (!run.value) return
   if (loaded) broken.value.delete(key)
