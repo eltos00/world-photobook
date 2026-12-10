@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import time
 from urllib.parse import urlparse
 
@@ -39,6 +40,9 @@ with sync_playwright() as playwright:
             payload=request.post_data_json or {}
             if payload.get('kind')=='images':
                 calls.append(payload)
+                if mode=='large':
+                    rows=[{'page_url':SOURCE,'title':f'風景 {index}','thumb':THUMB+f'wall-{index}.png'} for index in range(99)]
+                    return route.fulfill(json={'ok':True,'items':[*rows,rows[0]],'raw':100,'api_calls':1})
                 if mode=='yield':
                     if payload['prefer']=='brave':
                         return route.fulfill(json={'ok':True,'items':[],'raw':0,'api_calls':1})
@@ -226,5 +230,27 @@ with sync_playwright() as playwright:
     assert wall.locator('img').first.evaluate('async image=>{await image.decode();return image.naturalWidth}')>0
     assert len(calls)==before+2
     print('舊紀錄補建 16 張照片，僅重送 2 次當時有效的 Google 圖片查詢；再開同一筆不呼叫 API',flush=True)
+
+    mode='large'
+    reopen()
+    page.get_by_label('結果類型').select_option('images')
+    page.get_by_label('每次圖片數').select_option('100')
+    before=len(calls)
+    submit('全部風景照片')
+    tiles=wall.locator('.tile')
+    expect(page.get_by_role('button',name='照片 99',exact=True)).to_be_visible()
+    expect(tiles).to_have_count(99)
+    assert len(calls)==before+1 and calls[-1]['count']==100
+    wall.locator('img').first.scroll_into_view_if_needed()
+    wall.locator('img').first.dispatch_event('wheel',{'deltaY':650,'bubbles':True})
+    expect(page.locator('.shell')).to_have_class(re.compile(r'gallery-hidden'))
+    page.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')
+    last=tiles.last.locator('button.photo')
+    last.scroll_into_view_if_needed()
+    assert last.locator('img').evaluate('async image=>{await image.decode();return image.naturalWidth}')>0
+    last.click()
+    expect(page.get_by_label('照片檢視器').locator('.ttl .tiny')).to_have_text('99 / 99')
+    assert len(calls)==before+1
+    print('手機沉浸照片牆完整排列 99 張，滑到底可直接開啟第 99 張，沒有新增搜尋請求',flush=True)
 
     browser.close()
