@@ -69,7 +69,7 @@ async function persist(values:Record<string,unknown>, owner=exploration.owner) {
 function savedRun(run:Run) {
   // Brave 搜尋結果與短期外部縮圖不進入永久儲存。Commons 只保存經 API 核對可索引的照片資訊。
   const results = run.results.filter(item=>item.albumId || (item.access==='licensed' && item.provider==='commons'))
-  return {...run,results,group:results.some(item=>item.page_url===run.group)?run.group:'',omitted: run.omitted + run.results.length-results.length}
+  return {...run,results,group:results.some(item=>item.page_url===run.group)?run.group:'',omitted:run.omitted + run.results.length-results.length}
 }
 const formRecord = () => ({form:exploration.form,active:exploration.active})
 export function saveExploreForm(immediate = false) {
@@ -91,13 +91,13 @@ export function recordExploreThumbnail(run:Run,key:string,loaded:boolean) {
   const owner=exploration.owner
   thumbnailTimer=window.setTimeout(()=>void checkpoint(run,owner),500)
 }
-export function explorationDiagnostics(run:Run,shown:number) {
+export function explorationDiagnostics(run:Run,shown:number,available:number) {
   const thumbnails=Object.values(run.thumbnails || {})
   const sum=(field:'rawImages'|'rawWeb'|'accepted'|'ms')=>run.log.reduce((count,entry)=>count+(entry[field] || 0),0)
   return {search:run.intent.query,mode:run.intent.aim,apiCalls:run.calls,rawImages:sum('rawImages'),rawWeb:sum('rawWeb'),
     parsedImages:run.log.filter(entry=>entry.kind==='images').reduce((count,entry)=>count+entry.accepted,0),
     loadedThumbnails:thumbnails.filter(value=>value==='loaded').length,failedThumbnails:thumbnails.filter(value=>value==='failed').length,
-    shown,ms:sum('ms'),storageError:run.storageError,requests:run.log}
+    shown,availablePhotos:available,sessionOnlyOmitted:run.omitted,ms:sum('ms'),storageError:run.storageError,requests:run.log}
 }
 const onAuth = () => sb.auth.onAuthStateChange((_event,session) => {
   if (!exploration.owner || session?.user.id===exploration.owner) return
@@ -156,42 +156,57 @@ function initialProviders(mode:Engine): ('serper'|'brave')[] {
   return mode==='google' ? ['serper'] : mode==='brave' ? ['brave'] : ['brave','serper']
 }
 const jobKey = (job:Job) => JSON.stringify([job.provider,job.kind,job.query,job.page || 1])
-const kindOrder = (intent:Intent):Kind[] => intent.aim==='web' ? ['web'] : intent.aim==='images' ? ['images'] : ['images','web']
-
-function chooseJob(run:Run, ready:Provider[], failed:Set<Provider>):Job|undefined {
-  const used = new Set(run.log.map(jobKey))
-  const order = kindOrder(run.intent)
-  const available = ready.filter(provider=>!failed.has(provider))
-  const primary = available[0]
-  const candidates:Job[] = []
-  function add(provider:Provider|undefined,kind:Kind,phase=0,page=1) {
-    if (!provider) return
-    candidates.push({provider,kind,query:queryFor(run.intent,kind,phase),...(page>1?{page}:{})})
-  }
-  add(primary,order[0])
-  if (run.engine==='dual') for (const provider of available.slice(1)) add(provider,order.length===2 ? 'images' : order[0])
-  const rank = explorationRanker(run).rank(run.results)
-  const need:Kind = order.length===1 ? order[0] : rank.filter(row=>row.item.kind==='image' && row.relevance>=.52).length < run.target ? 'images' : 'web'
-  if (order.includes('images')) for (const provider of available) add(provider,'images')
-  if (order.includes('web') && (order.length===1 || run.results.some(result=>result.kind==='image'))) add(primary,'web')
-  for (const provider of available) {
-    for (const kind of [need,...order.filter(item=>item!==need)]) {
-      if (kind==='images' || order.length===1 || run.results.some(result=>result.kind==='image')) add(provider,kind,1)
-    }
-    if (order.includes('images') && provider==='serper') for (let page=2;page<=5;page++) add(provider,'images',0,page)
-    if (order.includes('web') && (order.length===1 || run.results.some(result=>result.kind==='image'))) for (const phase of [2,3]) add(provider,'web',phase)
-  }
-  return candidates.find(job=>!used.has(jobKey(job)))
+const targetFor=(depth:Depth)=>depth==='quick' ? 20 : 48
+function photoCount(run:Run) {
+  return explorationRanker(run).rank(run.results).filter(({item})=>item.kind==='image' && item.access!=='source' &&
+    run.thumbnails?.[item.key]!=='failed' && !sessionExcluded.has(item.key)).length
 }
 
-function enough(run:Run, providers:Provider[]) {
-  const candidates=explorationRanker(run).rank(run.results).filter(row=>row.relevance>=.55)
-  const images=candidates.filter(row=>row.item.kind==='image' && row.item.access!=='source').length
-  const sources=candidates.filter(row=>row.item.kind==='source').length
-  const tried = new Set(run.log.filter(log=>log.calls).map(log=>log.provider))
-  if (run.engine==='dual' && providers.some(provider=>!tried.has(provider))) return false
-  return run.intent.aim==='web' ? sources>=Math.min(5,run.target) :
-    images>=run.target && (run.intent.aim!=='mixed' || sources>=1)
+function chooseJob(run:Run, ready:Provider[], failed:Set<string>, baseJobs:number):Job|undefined {
+  const completed=new Map(run.log.map(entry=>[jobKey(entry),entry]))
+  const available=(kind:Kind)=>ready.filter(provider=>!failed.has(provider+':'+kind))
+  const photoProviders=available('images')
+  const candidates:Job[]=[]
+  const add=(provider:Provider|undefined,kind:Kind,phase=0,page=1)=>{
+    if (provider) candidates.push({provider,kind,query:queryFor(run.intent,kind,phase),...(page>1 ? {page} : {})})
+  }
+  const next=()=>candidates.find(job=>!completed.has(jobKey(job)))
+  if (run.intent.aim==='web') {
+    for (const phase of [0,1,2,3]) for (const provider of available('web')) add(provider,'web',phase)
+    return next()
+  }
+  const count=photoCount(run)
+  const needsOther=run.engine==='dual' && photoProviders.some(provider=>!run.log.some(entry=>entry.provider===provider && entry.kind==='images'))
+  if (count<run.target || needsOther) {
+    for (const provider of photoProviders) add(provider,'images')
+    if (next()) return next()
+    // 先延伸有回傳圖片的 Google 查詢。Brave 圖片沒有分頁。
+    for (const phase of [0,1]) {
+      if (!photoProviders.includes('serper')) break
+      const query=queryFor(run.intent,'images',phase)
+      for (let page=2;page<=5;page++) {
+        const previous=completed.get(jobKey({provider:'serper',kind:'images',query,page:page-1}))
+        if (!previous || previous.error || (previous.rawImages ?? previous.received)<10) break
+        add('serper','images',phase,page)
+      }
+      if (phase===0) add('serper','images',1)
+    }
+    if (next()) return next()
+    const braveYield=run.log.some(entry=>entry.provider==='brave' && entry.kind==='images' && entry.accepted>0)
+    if (photoProviders.includes('brave') && (!count || braveYield || run.engine==='brave')) add('brave','images',1)
+    if (next()) return next()
+    if (!count && run.engine==='smart' && !failed.has('commons:images')) add('commons','images')
+    if (next()) return next()
+  }
+  // 混合模式最多用一筆查詢補來源，且只在圖片已達目標或已無可用圖片工作後執行。
+  if (run.intent.aim==='mixed' && count && !run.log.slice(baseJobs).some(entry=>entry.kind==='web')) {
+    add(available('web')[0],'web')
+  }
+  return next()
+}
+
+function enough(run:Run) {
+  return run.intent.aim==='web' && explorationRanker(run).rank(run.results).filter(row=>row.item.kind==='source').length>=5
 }
 function ageSort(current:Run,newer:Run) { return newer.at-current.at }
 export function explorationPersonContext(run:Run) {
@@ -323,18 +338,18 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
   if (options.engine==='dual' && limit<2) { exploration.status='雙引擎探索最少需要 2 次查詢。';return }
   const ctl=request=new AbortController()
   exploration.running=true
-  const run=reactive<Run>(resume || {id:crypto.randomUUID(),key:signature,intent,engine:options.engine,depth:options.depth,limit,target:options.depth==='deep'?18:6,at:Date.now(),sort:'rank',imageCount:options.imageCount || 50,
+  const run=reactive<Run>(resume || {id:crypto.randomUUID(),key:signature,intent,engine:options.engine,depth:options.depth,limit,target:targetFor(options.depth),at:Date.now(),sort:'rank',imageCount:options.imageCount || 50,
     phase:'idle',calls:0,examined:0,results:[],log:[],message:'',omitted:0,vision:0})
   exploration.runs[run.id]=run
   exploration.active=run.id
   const context=explorationPersonContext(run)
   run.personSearch=await resolveTarget(context).catch(()=>context)
   if (run.personSearch.targetPersonId && !run.intent.person) run.intent={...run.intent,person:run.personSearch.targetPersonName}
-  if (resume) run.target=Math.max(run.target+4,run.results.filter(item=>item.kind==='image').length+4)
+  if (resume) run.target=Math.max(run.target+targetFor(run.depth),photoCount(run)+targetFor(run.depth))
   const baseCalls=run.calls
   const baseJobs=run.log.length
   const providers=initialProviders(run.engine)
-  const failed=new Set<Provider>()
+  const failed=new Set<string>()
   const index=new Map(run.results.map(item=>[item.key,item]))
   const albums=recommendedAlbums()
   if (run.intent.aim!=='images') for (const album of albums) {
@@ -379,7 +394,7 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
     run.results=[...index.values()]
     if (admitted.length) void import('../people-catalog/associate')
       .then(({indexPersonPhotos})=>indexPersonPhotos(admitted,ctl.signal)).catch(()=>{run.storageError='人物照片索引寫入失敗'})
-    if (!response?.ok) failed.add(job.provider)
+    if (!response?.ok || response?.http_status===429) failed.add(job.provider+':'+job.kind)
     run.log.push({...job,calls,received:raw.length,accepted,excluded,rawImages:job.kind==='images'?rawCount:0,rawWeb:job.kind==='web'?rawCount:0,
       endpoint:job.kind==='images' ? imageEndpoint(job.provider) : job.provider==='brave' ? 'https://api.search.brave.com/res/v1/web/search' : 'https://google.serper.dev/search',
       http:response?.http_status,ms:Math.round(performance.now()-started),responseType:response?.response_type || (response?.ok ? job.kind : 'error'),
@@ -388,10 +403,8 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
   }
   try {
     // 每次執行只派發單一供應商。服務端也限制每個工作最多一個付費來源。
-    while (!ctl.signal.aborted && run.calls-baseCalls<limit && run.log.length-baseJobs<limit && !enough(run,providers)) {
-      const useCommons = run.engine==='smart' && run.intent.aim!=='web' && run.log.length-baseJobs>=Math.max(1,Math.min(3,limit-1)) &&
-        !run.log.some(log=>log.provider==='commons') && !run.results.some(item=>item.access==='licensed')
-      const job:Job|undefined=useCommons ? {provider:'commons',kind:'images',query:queryFor(run.intent,'images',0)} : chooseJob(run,providers,failed)
+    while (!ctl.signal.aborted && run.calls-baseCalls<limit && run.log.length-baseJobs<limit && !enough(run)) {
+      const job=chooseJob(run,providers,failed,baseJobs)
       if (!job) break
       run.phase=run.log.length>2?'refine':job.kind==='web'?'sources':'images'
       run.message=run.phase==='refine'?'根據結果品質補充搜尋':job.kind==='web'?'正在尋找公開人物及相簿來源':'正在取得照片'
@@ -408,7 +421,7 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
       else if (run.phase==='error') run.message=run.log.find(log=>log.error)?.error || '搜尋服務暫不可用。'
       else if (!count) run.message=run.intent.aim==='web' ? '未找到符合條件的來源。' :
         run.log.some(log=>log.rawImages) ? '圖片回應已收到，但解析或來源過濾後沒有可顯示的照片。' : '圖片 API 沒有回傳照片。'
-      else if (!run.vision) run.message='搜尋完成'
+      else if (!run.vision) run.message=run.intent.aim==='web' ? '搜尋完成' : `本次找到 ${photoCount(run)} 張可瀏覽照片。`
       exploration.running=false
       request=undefined
       await checkpoint(run,owner)

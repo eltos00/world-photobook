@@ -35,6 +35,15 @@ with sync_playwright() as playwright:
             payload=request.post_data_json or {}
             if payload.get('kind')=='images':
                 calls.append(payload)
+                if mode=='yield':
+                    if payload['prefer']=='brave':
+                        return route.fulfill(json={'ok':True,'items':[],'raw':0,'api_calls':1})
+                    seed='alternate' if '人像圖輯' in payload['q'] else 'primary'
+                    page_number=payload.get('page',1)
+                    rows=[{'page_url':SOURCE,'title':f'官方形象照 {seed} {page_number} {i}',
+                           'thumb':f'https://encrypted-tbn0.gstatic.com/regression/{seed}-{page_number}-{i}.png','image_url':''}
+                          for i in range(8)]
+                    return route.fulfill(json={'ok':True,'items':rows,'raw':10,'api_calls':1})
                 if mode in live_fixtures:
                     return route.fulfill(json=live_fixtures[mode])
                 if mode in ('permission','quota'):
@@ -46,6 +55,9 @@ with sync_playwright() as playwright:
                 return route.fulfill(json={'ok':True,'provider':'brave','items':rows,'raw':len(rows),
                                            'endpoint':ENDPOINT,'api_calls':1,'http_status':200})
             if payload.get('kind')=='web':
+                if mode=='yield':
+                    calls.append(payload)
+                    return route.fulfill(json={'ok':True,'results':[],'raw':0,'api_calls':1})
                 raise AssertionError('圖片探索不應送出一般網頁查詢')
             return route.fulfill(json={'providers':[]})
         return route.fulfill(json=[])
@@ -116,4 +128,28 @@ with sync_playwright() as playwright:
         assert decoded>0
         print(f'正式 Brave 回應 {mode} · 原始 {live_fixtures[mode]["raw"]} 張 · 圖片牆 {images.count()} 個可顯示項目 · 抽驗 {decoded} 張成功解碼',flush=True)
 
+    mode='yield'
+    context.route('https://encrypted-tbn0.gstatic.com/regression/**',thumbnail)
+    reopen()
+    page.get_by_label('搜尋關鍵字').fill('品牌官方形象照')
+    page.get_by_label('搜尋引擎').select_option('smart')
+    page.get_by_label('探索深度').select_option('deep')
+    page.get_by_label('結果類型').select_option('mixed')
+    before=len(calls)
+    page.get_by_role('button',name='開始探索').click()
+    expect(page.get_by_role('button',name='照片 48',exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_role('button',name='繼續搜尋')).to_be_enabled()
+    batch=calls[before:]
+    assert len(batch)==8 and batch[0]['prefer']=='brave' and batch[-1]['kind']=='web',batch
+    assert [call['page'] for call in batch[1:-1]]==[1,2,3,4,5,1],batch
+    assert all(call['kind']=='images' and call['prefer']=='serper' for call in batch[1:-1]),batch
+    wall.locator('img').first.evaluate('image=>image.decode()')
+    page.reload()
+    page.get_by_role('button',name='歷史探索',exact=True).click()
+    page.locator('.history-open').filter(has_text='品牌官方形象照').click()
+    expect(page.get_by_text('這筆紀錄的外部縮圖只在原搜尋工作階段顯示。',exact=False)).to_be_visible()
+    expect(page.get_by_role('button',name='照片 0',exact=True)).to_be_visible()
+    expect(page.get_by_role('button',name='繼續搜尋')).to_have_count(0)
+    assert len(calls)==before+8
+    print('Brave 為零時優先翻查 Google；8 次共 48 張，混合模式最後只查 1 次網頁；重開歷史無額外呼叫',flush=True)
     browser.close()
