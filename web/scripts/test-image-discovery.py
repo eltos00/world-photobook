@@ -22,6 +22,7 @@ with sync_playwright() as playwright:
     context.add_init_script(f"localStorage.setItem('wp-auth',JSON.stringify({json.dumps(session)}));"
                             "localStorage.setItem('wp-install-done','1')")
     calls=[]
+    synced=[]
     models=[]
     mode='thumb'
     live_fixtures=json.loads(pathlib.Path(os.environ['WP_LIVE_IMAGE_FIXTURE']).read_text()) if os.getenv('WP_LIVE_IMAGE_FIXTURE') else {}
@@ -29,6 +30,9 @@ with sync_playwright() as playwright:
     def backend(route):
         request=route.request
         path=urlparse(request.url).path
+        if path.endswith('/wp_write_search_memory'):
+            synced.extend(request.post_data_json['records'])
+            return route.fulfill(json=True)
         if path.endswith('/wp_owner_status'):
             return route.fulfill(json={'is_owner':True,'has_owner':True})
         if path.endswith('/wp-gw'):
@@ -40,7 +44,7 @@ with sync_playwright() as playwright:
                         return route.fulfill(json={'ok':True,'items':[],'raw':0,'api_calls':1})
                     seed='alternate' if '人像圖輯' in payload['q'] else 'primary'
                     page_number=payload.get('page',1)
-                    rows=[{'page_url':SOURCE,'title':f'官方形象照 {seed} {page_number} {i}',
+                    rows=[{'page_url':SOURCE,'title':f'圖片描述 {seed} {page_number} {i}','article_title':f'官方形象照網頁 {seed} {page_number} {i}',
                            'thumb':f'https://encrypted-tbn0.gstatic.com/regression/{seed}-{page_number}-{i}.png','image_url':''}
                           for i in range(8)]
                     return route.fulfill(json={'ok':True,'items':rows,'raw':10,'api_calls':1})
@@ -147,9 +151,19 @@ with sync_playwright() as playwright:
     page.reload()
     page.get_by_role('button',name='歷史探索',exact=True).click()
     page.locator('.history-open').filter(has_text='品牌官方形象照').click()
-    expect(page.get_by_text('這筆紀錄的外部縮圖只在原搜尋工作階段顯示。',exact=False)).to_be_visible()
+    expect(page.get_by_role('button',name='照片 48',exact=True)).to_be_visible()
+    restored=wall.get_by_role('button',name='官方形象照網頁',exact=False).first
+    expect(restored).to_be_visible()
+    title=restored.get_attribute('aria-label')
+    restored.click()
+    expect(page.locator('.iv .ttl .name')).to_have_text(title)
+    page.keyboard.press('Escape')
+    expect(page.get_by_label('照片檢視器')).to_have_count(0)
+    page.get_by_role('button',name='歷史探索',exact=True).click()
+    page.locator('.history-open').filter(has_text='海邊風景').filter(has_not_text='permission').filter(has_not_text='quota').filter(has_not_text='empty').filter(has_not_text='broken').click()
+    expect(page.get_by_text('這筆紀錄沒有可還原的縮圖。',exact=False)).to_be_visible()
     expect(page.get_by_role('button',name='照片 0',exact=True)).to_be_visible()
-    expect(page.get_by_role('button',name='繼續搜尋')).to_have_count(0)
     assert len(calls)==before+8
-    print('Brave 為零時優先翻查 Google；8 次共 48 張，混合模式最後只查 1 次網頁；重開歷史無額外呼叫',flush=True)
+    assert synced and 'encrypted-tbn0.gstatic.com' not in json.dumps(synced)
+    print('Google 縮圖重新開啟仍有 48 張，照片採圖片網頁名稱，Brave 僅保留搜尋紀錄，歷史未增加 API 呼叫',flush=True)
     browser.close()

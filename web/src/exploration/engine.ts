@@ -1,9 +1,8 @@
 import { reactive } from 'vue'
 import { imageEndpoint, requestImages } from '../photo-browsing/image-search-service'
 import { get, gwCall } from '../api'
-import { resolveTarget, searchContext, type PersonSearchContext } from '../image-analysis/person-search-context'
 import { sb } from '../sb'
-import { readSearchMemory, syncSearchMemory, writeSearchMemory } from '../global-search/memory'
+import { readSearchMemory, syncSearchMemory, writeSearchMemory, readLocalSearchPreviews, writeLocalSearchPreviews, deleteLocalSearchPreviews } from '../global-search/memory'
 import { capState, describe, getCaption } from '../caption'
 import { smolCachedModel } from '../image-analysis/model-cache'
 import { resolveImageInput } from '../image-analysis/image-input'
@@ -16,11 +15,11 @@ type Log = Job & { calls:number; received:number; accepted:number; error:string;
 type Run = {
   id:string; key:string; intent:Intent; engine:Engine; depth:Depth; limit:number; target:number; at:number; sort:Sort; group?:string;
   phase:Phase; calls:number; examined:number; results:Result[]; log:Log[]; message:string; omitted:number; vision:number;
-  personSearch?:PersonSearchContext; imageCount?:number; thumbnails?:Record<string,'loaded'|'failed'>; storageError?:string;
+  imageCount?:number; thumbnails?:Record<string,'loaded'|'failed'>; storageError?:string;
 }
 type Options = {engine:Engine;depth:Depth;custom:number;visual:boolean;imageCount?:number}
-type Form = {q:string;engine:Engine;depth:Depth;custom:number;visual:boolean;aim:'mixed'|'web'|'images';person:string;brand:string;country:string;language:string;imageCount:number}
-const blankForm = ():Form => ({q:'',engine:'smart',depth:'quick',custom:5,visual:false,aim:'images',imageCount:50,person:'',brand:'',country:'',language:''})
+type Form = {q:string;engine:Engine;depth:Depth;custom:number;visual:boolean;aim:'mixed'|'web'|'images';pageTitle:string;brand:string;country:string;language:string;imageCount:number}
+const blankForm = ():Form => ({q:'',engine:'smart',depth:'quick',custom:5,visual:false,aim:'images',imageCount:50,pageTitle:'',brand:'',country:'',language:''})
 export const exploration = reactive({ owner:'',ready:false,running:false,active:'', runs:{} as Record<string,Run>,
   form:blankForm(), pref:emptyPreferences(), albums:[] as any[], status:'', usage:[] as any[] })
 const runKey = (id:string) => 'explore:run:'+id
@@ -35,7 +34,10 @@ let initialized:Promise<void>|undefined
 
 function mergeMemory(records:Awaited<ReturnType<typeof readSearchMemory>>, replace:boolean) {
   const saved = records[settingsKey]?.payload as {form?:Form;active?:string}|undefined
-  if (replace && saved?.form) exploration.form = { ...blankForm(), ...saved.form }
+  if (replace && saved?.form) {
+    const {person:_legacyPerson,...form}=saved.form as Form & {person?:string}
+    exploration.form = {...blankForm(),...form}
+  }
   const preferences = records[preferenceKey]?.payload as Preferences|undefined
   if (replace && preferences) exploration.pref = {...emptyPreferences(),...preferences}
   for (const [key,row] of Object.entries(records)) {
@@ -71,6 +73,29 @@ function savedRun(run:Run) {
   const results = run.results.filter(item=>item.albumId || (item.access==='licensed' && item.provider==='commons'))
   return {...run,results,group:results.some(item=>item.page_url===run.group)?run.group:'',omitted:run.omitted + run.results.length-results.length}
 }
+function localPreview(item:Result) {
+  if (item.kind!=='image' || item.provider!=='serper' || item.access!=='thumbnail') return false
+  try {
+    const thumb=new URL(item.thumb_url)
+    const page=new URL(item.page_url)
+    return thumb.protocol==='https:' && /^encrypted-tbn\d+\.gstatic\.com$/i.test(thumb.hostname) &&
+      !thumb.username && !thumb.password && /^(https?):$/.test(page.protocol) && !page.username && !page.password
+  } catch {return false}
+}
+export async function restoreExplorationPhotos(run:Run) {
+  const owner=exploration.owner
+  if (!owner) return
+  try {
+    const saved=await readLocalSearchPreviews<Result>(owner,run.id)
+    if (owner!==exploration.owner || exploration.runs[run.id]!==run || !saved?.length) return
+    const keys=new Set(run.results.map(item=>item.key))
+    const restored=saved.filter(item=>localPreview(item) && !keys.has(item.key))
+    run.results.push(...restored)
+    run.omitted=Math.max(0,run.omitted-restored.length)
+  } catch {
+    if (owner===exploration.owner) run.storageError='無法讀取這筆紀錄的本機縮圖'
+  }
+}
 const formRecord = () => ({form:exploration.form,active:exploration.active})
 export function saveExploreForm(immediate = false) {
   clearTimeout(formTimer)
@@ -79,7 +104,13 @@ export function saveExploreForm(immediate = false) {
   formTimer = window.setTimeout(()=>void persist({[settingsKey]:formRecord()},owner),200)
 }
 async function checkpoint(run:Run,owner:string) {
-  if (await persist({[runKey(run.id)]:savedRun(run),[settingsKey]:formRecord()},owner)===false)
+  if (!owner || owner!==exploration.owner || exploration.runs[run.id]!==run) return
+  const previews=run.results.filter(localPreview).map(item=>({...item,image_url:'',display:false,analysis_allowed:false}))
+  const saved=await Promise.allSettled([
+    persist({[runKey(run.id)]:savedRun(run),[settingsKey]:formRecord()},owner),
+    previews.length ? writeLocalSearchPreviews(owner,run.id,previews) : Promise.resolve(),
+  ])
+  if (saved.some(result=>result.status==='rejected' || result.value===false))
     run.storageError='探索結果無法寫入本機紀錄'
 }
 export function recordExploreThumbnail(run:Run,key:string,loaded:boolean) {
@@ -150,7 +181,7 @@ export async function refreshExploreQuota() {
   } catch { /* 既有查詢操作仍可使用 */ }
 }
 
-const configKey = (intent:Intent,options:Options) => JSON.stringify([intent.query,intent.person,intent.brand,intent.language,intent.country,intent.aim,options.engine,options.depth,limitFor(options.depth,options.custom),options.imageCount || 50])
+const configKey = (intent:Intent,options:Options) => JSON.stringify([intent.query,intent.pageTitle,intent.person,intent.brand,intent.language,intent.country,intent.aim,options.engine,options.depth,limitFor(options.depth,options.custom),options.imageCount || 50])
 export const explorationRanker = (run:Run) => new ResultQualityRanker(run.intent,exploration.pref)
 function initialProviders(mode:Engine): ('serper'|'brave')[] {
   return mode==='google' ? ['serper'] : mode==='brave' ? ['brave'] : ['brave','serper']
@@ -209,9 +240,6 @@ function enough(run:Run) {
   return run.intent.aim==='web' && explorationRanker(run).rank(run.results).filter(row=>row.item.kind==='source').length>=5
 }
 function ageSort(current:Run,newer:Run) { return newer.at-current.at }
-export function explorationPersonContext(run:Run) {
-  return run.personSearch || searchContext(run.id,run.intent.query,run.engine==='smart' ? 'dual' : run.engine,run.intent.person)
-}
 export function selectExploration(id:string) {
   if (!exploration.runs[id]) return
   exploration.active=id
@@ -221,6 +249,7 @@ export async function removeExploration(id:string) {
   if (exploration.running) return
   delete exploration.runs[id]
   if (exploration.active===id) exploration.active=Object.values(exploration.runs).sort(ageSort)[0]?.id || ''
+  await deleteLocalSearchPreviews(exploration.owner,id).catch(()=>{exploration.status='無法移除本機縮圖索引'})
   await persist({[runKey(id)]:null,[settingsKey]:formRecord()})
 }
 export async function sortExploration(run:Run,sort:Sort) {
@@ -325,7 +354,7 @@ export async function analyzeExploration(run:Run) {
 }
 
 export async function startExploration(intent:Intent,options:Options,resume?:Run,force=false) {
-  if (exploration.running || !exploration.ready || !(intent.query || intent.person || intent.brand)) return
+  if (exploration.running || !exploration.ready || !(intent.query || intent.pageTitle || intent.person || intent.brand)) return
   const owner=exploration.owner
   const signature=configKey(intent,options)
   const existing=Object.values(exploration.runs).sort(ageSort).find(run=>run.key===signature)
@@ -342,9 +371,6 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
     phase:'idle',calls:0,examined:0,results:[],log:[],message:'',omitted:0,vision:0})
   exploration.runs[run.id]=run
   exploration.active=run.id
-  const context=explorationPersonContext(run)
-  run.personSearch=await resolveTarget(context).catch(()=>context)
-  if (run.personSearch.targetPersonId && !run.intent.person) run.intent={...run.intent,person:run.personSearch.targetPersonName}
   if (resume) run.target=Math.max(run.target+targetFor(run.depth),photoCount(run)+targetFor(run.depth))
   const baseCalls=run.calls
   const baseJobs=run.log.length

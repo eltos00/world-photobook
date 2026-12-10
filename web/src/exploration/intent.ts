@@ -8,7 +8,7 @@ export type Provider = 'serper' | 'brave' | 'commons'
 export type Kind = 'web' | 'images'
 export type Job = { provider: Provider; kind: Kind; query: string; page?: number }
 export type Target = { person: string; brand: string; country: string; language: string }
-export type Intent = Target & { query:string; topics:string[]; aim:Aim; minEdge:number; complete:boolean; period:'new'|'classic'|''; excludes:string[] }
+export type Intent = Target & { query:string; pageTitle?:string; topics:string[]; aim:Aim; minEdge:number; complete:boolean; period:'new'|'classic'|''; excludes:string[] }
 
 const regions: Array<[RegExp,string,string]> = [
   [/台灣|臺灣|台湾|\btaiwan\b/iu,'TW','zh-hant'], [/日本|\bjapan(?:ese)?\b/iu,'JP','jp'],
@@ -68,7 +68,7 @@ export function possiblePersonMention(intent:Intent) {
 
 function phrase(s:string) { return /\s/.test(s) ? '"' + s.replace(/"/g,'') + '"' : s }
 export function queryFor(intent:Intent, kind:Kind, phase:number) {
-  const explicit = [intent.person,intent.brand].filter(value=>value && !intent.query.toLowerCase().includes(value.toLowerCase())).map(phrase)
+  const explicit = [intent.pageTitle,intent.person,intent.brand].filter((value):value is string=>!!value && !intent.query.toLowerCase().includes(value.toLowerCase())).map(phrase)
   const raw = intent.query.replace(/^(?:請幫我|幫我|請)?\s*(?:搜尋|找出|尋找|找找|想找|search for|find)\s*/iu,'')
   const base = [raw,...explicit].filter(Boolean).join(' ')
   if (phase === 0) return base
