@@ -1,6 +1,6 @@
 <template>
   <div v-if="visible && !panel && !more" class="photo-tools ui" @pointerdown.stop @pointerup.stop>
-    <button class="chip person-button" @click="panel=true">人物資訊</button>
+    <button class="chip person-button" @click="panel=true">{{ sourceDetails ? '網頁標題' : '人物資訊' }}</button>
     <button class="photo-heart" :class="{on:favorited, pulse}" :aria-label="favorited ? '取消收藏照片' : '收藏照片'" :aria-pressed="favorited"
       :disabled="busy || !picture" @pointerdown="startHold" @pointermove="moveHold" @pointerup="endHold" @pointercancel="endHold"
       @contextmenu.prevent="showMore" @click="toggle">
@@ -9,7 +9,16 @@
     <button class="photo-options" aria-label="照片收藏選項" @click="showMore">⋯</button>
   </div>
   <p v-if="visible && status && !panel && !more" class="photo-status" role="status" @pointerdown.stop>{{ status }}</p>
-  <aside v-if="visible && panel" class="database-panel" aria-label="人物資料庫" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop>
+  <aside v-if="visible && panel && sourceDetails" class="database-panel source-panel" aria-label="網頁標題"
+    @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop>
+    <header class="row">
+      <h2>網頁標題</h2>
+      <button class="chip" @click="panel=false">收合</button>
+    </header>
+    <p class="source-title">{{ sourceDetails.title || '來源未提供標題' }}</p>
+    <a v-if="sourceDetails.url" :href="sourceDetails.url" class="gold" target="_blank" rel="noopener noreferrer">開啟原始網頁 ↗</a>
+  </aside>
+  <aside v-else-if="visible && panel" class="database-panel" aria-label="人物資料庫" @pointerdown.stop @pointermove.stop @pointerup.stop @wheel.stop>
     <header class="row">
       <h2>{{ subject?.name || '人物資訊' }}</h2>
       <button class="chip" @click="panel=false">收合</button>
@@ -80,7 +89,7 @@ import { addPictureToAlbum, catalogChanged, catalogOwner, confirmedPhotoPeople, 
   favoritePicture, getPerson, listPeople, personPhotos, photoFavorites, removePictureFromAlbum, setPictureFavorite, updatePerson,
   type FavoriteAlbum } from './store'
 
-const props=defineProps<{photo:Record<string,unknown>;visible:boolean;src:string}>()
+const props=defineProps<{photo:Record<string,unknown>;visible:boolean;src:string;sourceDetails?:{title:string;url:string}}>()
 defineEmits<{advanced:[]}>()
 const panel=ref(false),more=ref(false),busy=ref(false),status=ref(''),pulse=ref(false)
 const picture=computed(()=>favoritePicture(props.photo))
@@ -134,7 +143,7 @@ watch(()=>props.photo,()=>{
   void refresh()
 },{immediate:true,flush:'sync'})
 watch([catalogChanged,catalogOwner],refresh)
-watch(panel,async open=>{if(open && !people.value.length) {try {people.value=await listPeople()} catch(error){status.value=(error as Error).message}}})
+watch(panel,async open=>{if(open && !props.sourceDetails && !people.value.length) {try {people.value=await listPeople()} catch(error){status.value=(error as Error).message}}})
 watch(()=>props.visible,visible=>{if(!visible){panel.value=false;more.value=false;stopCaption()}})
 async function write(operation:()=>Promise<void>,message:string) {
   if (busy.value) return
@@ -213,6 +222,7 @@ function removeFromAlbum(id:string){
 @media(prefers-reduced-motion:reduce){.photo-heart.pulse svg{animation:none}}
 .database-panel{position:absolute;z-index:9;inset:auto 0 0;background:rgba(12,11,9,.97);border-top:1px solid #8f753c;border-radius:16px 16px 0 0;max-height:72dvh;overflow:auto;touch-action:pan-y;padding:14px 14px calc(16px + env(safe-area-inset-bottom));font-size:14px}
 .database-panel header{justify-content:space-between}.database-panel h2{margin:0;font-size:1.3rem;color:var(--gold)}
+.source-title{overflow-wrap:anywhere;line-height:1.55;margin:10px 0}
 .database-panel details{padding:8px 0;border-top:1px solid var(--line)}.database-panel summary{cursor:pointer}
 .person-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border-top:1px solid var(--line);padding:12px 0}
 .person-fields small{color:var(--muted)}

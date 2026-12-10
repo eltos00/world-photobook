@@ -157,7 +157,7 @@
       <span class="muted small">{{ run?.intent.query || quota || '搜尋相簿與照片' }}</span>
     </div>
 
-    <ImmersiveViewer v-if="viewer" :photos="viewer.items" :start="viewer.index"
+    <ImmersiveViewer v-if="viewer" :photos="viewer.items" :start="viewer.index" show-source-title
       @index="viewPhotoAt" @close="viewer=null" />
   </div>
 </template>
