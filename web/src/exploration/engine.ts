@@ -6,7 +6,7 @@ import { readSearchMemory, syncSearchMemory, writeSearchMemory, readLocalSearchP
 import { capState, describe, getCaption } from '../caption'
 import { smolCachedModel } from '../image-analysis/model-cache'
 import { resolveImageInput } from '../image-analysis/image-input'
-import { limitFor, queryFor, type Depth, type Engine, type Intent, type Job, type Kind, type Provider } from './intent'
+import { limitFor, queryFor, type Depth, type Engine, type Intent, type Job, type Kind, type Provider, type SearchScope } from './intent'
 import { emptyPreferences, isBlocked, normalizeResult, preferenceKeys, ResultQualityRanker, type Preferences, type Result, type Sort } from './quality'
 
 type Phase = 'idle'|'sources'|'images'|'refine'|'vision'|'done'|'stopped'|'error'
@@ -18,8 +18,8 @@ type Run = {
   imageCount?:number; thumbnails?:Record<string,'loaded'|'failed'>; storageError?:string;
 }
 type Options = {engine:Engine;depth:Depth;custom:number;visual:boolean;imageCount?:number}
-type Form = {q:string;engine:Engine;depth:Depth;custom:number;visual:boolean;aim:'mixed'|'web'|'images';pageTitle:string;brand:string;country:string;language:string;imageCount:number}
-const blankForm = ():Form => ({q:'',engine:'smart',depth:'quick',custom:5,visual:false,aim:'images',imageCount:50,pageTitle:'',brand:'',country:'',language:''})
+type Form = {q:string;scope:SearchScope;engine:Engine;depth:Depth;custom:number;visual:boolean;aim:'mixed'|'web'|'images';pageTitle:string;brand:string;country:string;language:string;imageCount:number}
+const blankForm = ():Form => ({q:'',scope:'web',engine:'smart',depth:'quick',custom:5,visual:false,aim:'images',imageCount:50,pageTitle:'',brand:'',country:'',language:''})
 export const exploration = reactive({ owner:'',ready:false,running:false,active:'', runs:{} as Record<string,Run>,
   form:blankForm(), pref:emptyPreferences(), albums:[] as any[], status:'', usage:[] as any[] })
 const runKey = (id:string) => 'explore:run:'+id
@@ -181,10 +181,15 @@ export async function refreshExploreQuota() {
   } catch { /* 既有查詢操作仍可使用 */ }
 }
 
-const configKey = (intent:Intent,options:Options) => JSON.stringify([intent.query,intent.pageTitle,intent.person,intent.brand,intent.language,intent.country,intent.aim,options.engine,options.depth,limitFor(options.depth,options.custom),options.imageCount || 50])
+function configKey(intent:Intent,options:Options) {
+  const values=[intent.query,intent.pageTitle,intent.person,intent.brand,intent.language,intent.country,intent.aim,
+    options.engine,options.depth,limitFor(options.depth,options.custom),options.imageCount || 50]
+  if (intent.scope && intent.scope!=='web') values.push(intent.scope)
+  return JSON.stringify(values)
+}
 export const explorationRanker = (run:Run) => new ResultQualityRanker(run.intent,exploration.pref)
-function initialProviders(mode:Engine): ('serper'|'brave')[] {
-  return mode==='google' ? ['serper'] : mode==='brave' ? ['brave'] : ['brave','serper']
+function initialProviders(mode:Engine,scope:Intent['scope']): ('serper'|'brave')[] {
+  return mode==='google' ? ['serper'] : mode==='brave' ? ['brave'] : scope==='instagram' || scope==='threads' ? ['serper','brave'] : ['brave','serper']
 }
 const jobKey = (job:Job) => JSON.stringify([job.provider,job.kind,job.query,job.page || 1])
 export function explorationPhotoRecoveryJobs(run:Run) {
@@ -267,6 +272,14 @@ function chooseJob(run:Run, ready:Provider[], failed:Set<string>, baseJobs:numbe
     return next()
   }
   const count=photoCount(run)
+  const social=run.intent.scope==='instagram' || run.intent.scope==='threads'
+  const searchedWeb=run.log.slice(baseJobs).some(entry=>entry.kind==='web')
+  const sourcesFound=run.results.some(item=>item.kind==='source')
+  if (social && run.intent.aim==='mixed' && !count && !sourcesFound && !searchedWeb &&
+      run.log.length>baseJobs && run.log.length-baseJobs+1>=run.limit) {
+    add(available('web')[0],'web')
+    if (next()) return next()
+  }
   const needsOther=run.engine==='dual' && photoProviders.some(provider=>!run.log.some(entry=>entry.provider===provider && entry.kind==='images'))
   if (count<run.target || needsOther) {
     for (const provider of photoProviders) add(provider,'images')
@@ -286,11 +299,11 @@ function chooseJob(run:Run, ready:Provider[], failed:Set<string>, baseJobs:numbe
     const braveYield=run.log.some(entry=>entry.provider==='brave' && entry.kind==='images' && entry.accepted>0)
     if (photoProviders.includes('brave') && (!count || braveYield || run.engine==='brave')) add('brave','images',1)
     if (next()) return next()
-    if (!count && run.engine==='smart' && !failed.has('commons:images')) add('commons','images')
+    if (!count && run.engine==='smart' && (!run.intent.scope || run.intent.scope==='web') && !failed.has('commons:images')) add('commons','images')
     if (next()) return next()
   }
   // 混合模式最多用一筆查詢補來源，且只在圖片已達目標或已無可用圖片工作後執行。
-  if (run.intent.aim==='mixed' && count && !run.log.slice(baseJobs).some(entry=>entry.kind==='web')) {
+  if (run.intent.aim==='mixed' && (count || social && !sourcesFound) && !searchedWeb) {
     add(available('web')[0],'web')
   }
   return next()
@@ -434,11 +447,11 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
   if (resume) run.target=Math.max(run.target+targetFor(run.depth),photoCount(run)+targetFor(run.depth))
   const baseCalls=run.calls
   const baseJobs=run.log.length
-  const providers=initialProviders(run.engine)
+  const providers=initialProviders(run.engine,run.intent.scope)
   const failed=new Set<string>()
   const index=new Map(run.results.map(item=>[item.key,item]))
   const albums=recommendedAlbums()
-  if (run.intent.aim!=='images') for (const album of albums) {
+  if (run.intent.aim!=='images' && (!run.intent.scope || run.intent.scope==='web')) for (const album of albums) {
     const result=albumResult(album)
     if (result && explorationRanker(run).rank([result]).length && !index.has(result.key)) index.set(result.key,result)
   }
@@ -475,7 +488,7 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
       if (previous) {reject('重複圖片或來源');continue}
       index.set(result.key,result)
       if (result.access==='licensed' && job.kind==='images') admitted.push({...value,...result})
-      accepted++
+      if (result.kind!=='source' || job.kind==='web') accepted++
     }
     run.results=[...index.values()]
     if (admitted.length) void import('../people-catalog/associate')
@@ -505,6 +518,7 @@ export async function startExploration(intent:Intent,options:Options,resume?:Run
       run.phase=ctl.signal.aborted?'stopped':count || !run.log.some(log=>log.error)?'done':'error'
       if (ctl.signal.aborted) run.message='已停止，保留已取得的結果。'
       else if (run.phase==='error') run.message=run.log.find(log=>log.error)?.error || '搜尋服務暫不可用。'
+      else if (!count && (run.intent.scope==='instagram' || run.intent.scope==='threads') && run.results.some(result=>result.kind==='source')) run.message='已找到公開貼文，可從來源分頁開啟原文。'
       else if (!count) run.message=run.intent.aim==='web' ? '未找到符合條件的來源。' :
         run.log.some(log=>log.rawImages) ? '圖片回應已收到，但解析或來源過濾後沒有可顯示的照片。' : '圖片 API 沒有回傳照片。'
       else if (!run.vision) run.message=run.intent.aim==='web' ? '搜尋完成' : `本次找到 ${photoCount(run)} 張可瀏覽照片。`

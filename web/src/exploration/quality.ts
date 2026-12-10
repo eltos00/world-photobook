@@ -37,27 +37,38 @@ const salesListing = /二手|拍賣|網拍|賣場|購物|購買|搶購|搶購潮
 const diversion = /尺度|18禁|罩杯|三[圍围]|爆料|身高多少|偷拍|首日|近距離接觸|書展|新聞|unboxing|gossip/iu
 const blurred = /模糊|畫質差|blurred|blurry|low quality|低解像/iu
 
+function matchesSocialPost(url:string,scope:Intent['scope']) {
+  const {protocol,hostname,pathname}=new URL(url)
+  if (protocol!=='https:') return false
+  const host=hostname.replace(/^www\./,'')
+  return scope==='instagram' ? host==='instagram.com' && /^\/(?:p|reel)\/[a-z0-9_-]+\/?$/i.test(pathname) :
+    scope==='threads' && ['threads.com','threads.net'].includes(host) && /^\/(?:@[a-z0-9._]+\/post|t)\/[a-z0-9_-]+\/?$/i.test(pathname)
+}
+
 export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images', intent:Intent):Result|null {
   const url = safeUrl(kind==='web' ? raw.url : raw.page_url)
-  if (!url || ['paid','social','repost'].includes(raw.type)) return null
+  if (!url || ['paid','repost'].includes(raw.type)) return null
+  const socialScope=intent.scope==='instagram' || intent.scope==='threads'
+  if (socialScope ? !matchesSocialPost(url,intent.scope) : raw.type==='social') return null
   const host = hostOf(url)
   const license = text(raw.license,120)
   const original = safeUrl(raw.image_url)
   const thumb = safeUrl(raw.thumb_url || raw.thumb)
-  const licensed = provider==='commons' && raw.display_allowed!==false && host==='commons.wikimedia.org' &&
+  const licensed = !socialScope && provider==='commons' && raw.display_allowed!==false && host==='commons.wikimedia.org' &&
     !!thumb && [original,thumb].filter(Boolean).every(src=>hostOf(src)==='upload.wikimedia.org') && verifiedLicense.test(license)
   const image = kind==='images' ? normalizeSearchImage({...raw,page_url:url,display:licensed}) : undefined
-  if (kind==='images' && !image) return null
+  if (kind==='images' && !image && !socialScope) return null
+  if (raw.age_review==='pending' || raw.age_review==='rejected' || raw.person_minor===true || raw.age_status==='minor') return null
   const access:Access = image ? image.display ? 'licensed' : 'thumbnail' : 'source'
   const title = text(raw.title) || (image ? host : '')
-  if (!title) return null
+  if (!title && !socialScope) return null
   const description = text(raw.desc || raw.description,500)
   const articleTitle = text(raw.article_title)
   const alt = text(raw.alt_text)
   const key = image?.resultId || imageKey(url)
   const topics = Object.entries(subjectPatterns).filter(([,pattern])=>pattern.test([title,alt,articleTitle,description].join(' '))).map(([name])=>name)
   return {key,kind:image ? 'image' : 'source',url,thumb_url:image?.thumbnailUrl || '',image_url:image?.display ? image.imageUrl : '',page_url:url,
-    provider,title,description,host,width:Math.max(0,Number(raw.width)||0),height:Math.max(0,Number(raw.height)||0),access,
+    provider,title:title || host,description,host,width:Math.max(0,Number(raw.width)||0),height:Math.max(0,Number(raw.height)||0),access,
     display:access==='licensed',analysis_allowed:access==='licensed',author:text(raw.author,220),license:licensed ? license : '',topics,country:intent.country,locale:intent.language,
     album_title:text(raw.album_title || articleTitle),site_name:text(raw.site_name)||host,
     ...preservedPhotoText(raw), alt_text:alt || text(raw.altText),article_title:articleTitle || text(raw.articleTitle || raw.page_title),at:Date.now(),date:text(raw.date || raw.age || raw.published_at,48)}
@@ -122,7 +133,7 @@ export class ResultQualityRanker {
     for (const item of allowed) grouped.set(item.page_url,(grouped.get(item.page_url)||0)+1)
     return allowed.map(item=>({ item, ...this.breakdown(item,grouped.get(item.page_url) || 1) })).filter(row=>{
       if (this.intent.minEdge && row.item.kind==='image' && row.item.width && row.item.height && Math.max(row.item.width,row.item.height)<this.intent.minEdge) return false
-      if (row.item.kind==='image') return true
+      if (row.item.kind==='image' || this.intent.scope==='instagram' || this.intent.scope==='threads') return true
       const matches = [this.intent.person,this.intent.brand].filter(Boolean).every(target=>matchTarget([row.item.title,row.item.description,row.item.article_title,row.item.alt_text,row.item.host].join(' '),target))
       return matches && row.relevance >= (this.intent.topics.length || this.intent.person || this.intent.brand ? .19 : .13)
     }).sort((a,b)=>{

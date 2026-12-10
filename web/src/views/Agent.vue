@@ -20,14 +20,14 @@
       <div v-for="entry in history" :key="entry.id" class="panel history-row">
         <button class="history-open" @click="openHistory(entry)">
           <b>{{ entry.intent.query || entry.intent.pageTitle || entry.intent.person || entry.intent.brand }}</b>
-          <small class="muted">{{ new Date(entry.at).toLocaleString('zh-TW') }} · {{ engines[entry.engine] }} · {{ entry.intent.aim==='web' ? entry.results.length+' 筆來源' : '曾找到 '+historyPhotoCount(entry)+' 張照片' }}</small>
+          <small class="muted">{{ new Date(entry.at).toLocaleString('zh-TW') }} · {{ engines[entry.engine] }}<template v-if="entry.intent.scope && entry.intent.scope!=='web'"> · {{ scopes[entry.intent.scope] }}</template> · {{ entry.intent.aim==='web' ? entry.results.length+' 筆來源' : '曾找到 '+historyPhotoCount(entry)+' 張照片' }}</small>
         </button>
         <button class="btn small" :disabled="exploration.running" :aria-label="'刪除探索 ' + entry.intent.query" @click="deleteEntry(entry)">刪除</button>
       </div>
     </section>
     <template v-else-if="run">
       <header class="result-head gallery-chrome" data-photo-controls>
-        <strong>{{ run.intent.query || run.intent.pageTitle || run.intent.person || run.intent.brand }}</strong>
+        <strong>{{ run.intent.query || run.intent.pageTitle || run.intent.person || run.intent.brand }}<template v-if="run.intent.scope && run.intent.scope!=='web'"> · {{ scopes[run.intent.scope] }}</template></strong>
         <div class="muted small" role="status">{{ run.message }}<span v-if="run.omitted"> · {{ run.omitted }} 筆只供當次瀏覽的來源未保存在歷史。</span></div>
 
         <div class="row tabs">
@@ -108,6 +108,7 @@
         <textarea v-model="form.q" class="input" rows="2" maxlength="150" enterkeyhint="search" placeholder="例如：台灣啦啦隊寫真" @input="newKeyword" />
       </label>
       <div class="compose-selects">
+        <label>搜尋範圍<select v-model="form.scope" class="select"><option v-for="(label,key) in scopes" :key="key" :value="key">{{ label }}</option></select></label>
         <label>搜尋引擎<select v-model="form.engine" class="select"><option v-for="(label,key) in engines" :key="key" :value="key">{{ label }}</option></select></label>
         <label>探索深度<select v-model="form.depth" class="select"><option v-for="(label,key) in depths" :key="key" :value="key">{{ label }}</option></select></label>
         <label v-if="form.aim!=='web'">每次圖片數<select v-model.number="form.imageCount" class="select"><option v-for="count in imageCounts" :key="count" :value="count">{{ count }}</option></select></label>
@@ -168,7 +169,7 @@ import { imageCounts } from '../photo-browsing/image-search-service'
 import AlbumCard from '../components/AlbumCard.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
-import { aims, depths, engines, parseIntent } from '../exploration/intent'
+import { aims, depths, engines, parseIntent, scopes } from '../exploration/intent'
 import { analyzeExploration, blockExploreHost, changePersonalization, exploration, restoreExplorationPhotos, recoverExplorationPhotos, explorationPhotoRecoveryJobs, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
   removeExploration, removeExploreHost, resetExplorePreferences, saveExploreForm, selectExploration, sessionExcluded, sessionFavorites,
   sortExploration, groupExploration, startExploration, stopExploration, recordExploreThumbnail, explorationDiagnostics } from '../exploration/engine'
@@ -241,7 +242,7 @@ function submit() {
     return
   }
   lastSearch=input.q.trim()
-  const intent={...parseIntent(input.q,{...input,person:''},input.aim),person:'',pageTitle:input.pageTitle}
+  const intent={...parseIntent(input.q,{...input,person:''},input.aim),person:'',pageTitle:input.pageTitle,scope:input.scope}
   resultKind.value=intent.aim==='web'?'sources':'images'
   showResults()
   void startExploration(intent,input)
