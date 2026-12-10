@@ -28,6 +28,9 @@ def api(route):
         response = {"usage": {"daily_cap": 20, "monthly_cap": 100}, "errors": [], "themes": {}, "regions": {}}
     elif action in ("engines", "engine_stats"):
         response = {"engines": [{"key": "google_images", "name": "Google", "enabled": True, "ready": True}]}
+    elif endpoint == "wp-gw" and data.get("kind") == "images":
+        assert data.get("prefer") == "brave"
+        response = {"ok":False, "api_calls":0, "switched":[{"reason":"no_key","message":"尚未設定 Brave 金鑰"}]}
     elif action in ("union", "multi_search"):
         query = data["q"]
         calls.append(query)

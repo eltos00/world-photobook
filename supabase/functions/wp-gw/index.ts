@@ -1,3 +1,4 @@
+import { BRAVE_IMAGES_ENDPOINT, parseBraveImages } from '../_shared/brave-image-response.ts';
 import { providerWebEvidence, type EvidenceHit, type ProviderHits } from './web-search-evidence.ts'
 import { commonsSearch } from './commons-search.ts';
 import { researchPerson } from './person-research.ts';
@@ -15,7 +16,7 @@ const json = (d: unknown, status = 200) => new Response(JSON.stringify(d), { sta
 const CANDID = /偷拍|盜拍|非自願|paparazzi|creepshot|hidden camera|voyeur|candid stranger/i;
 const UA = "WorldPhotobook/3.2 (https://eltos00.github.io/world-photobook/; private personal photo index)";
 
-class GwErr extends Error { kind: string; constructor(kind: string, message: string) { super(message); this.kind = kind; } }
+class GwErr extends Error { constructor(readonly kind: string, message: string, readonly status?:number) { super(message); } }
 async function cfg() { return (await db().from("wp_config").select("owner_id,worker_secret").eq("id", 1).single()).data; }
 async function authorize(req: Request) {
   const c = await cfg();
@@ -96,8 +97,11 @@ async function fetchJson(url: string, init: RequestInit, name: string, timeout =
     const body = await r.text();
     if (!r.ok) {
       const m: Record<number, string> = { 400: "參數不被接受", 401: "金鑰無效", 402: "額度已用完", 403: "金鑰沒有權限或額度不足", 429: "請求太頻繁或額度已用完" };
-      let detail = ""; try { const j = JSON.parse(body); detail = j?.error?.detail || j?.error?.message || j?.message || j?.error || ""; } catch { /* 非 JSON */ }
-      throw new GwErr(r.status === 429 || r.status === 402 ? "quota" : r.status === 401 || r.status === 403 ? "auth" : "http", `${name} ${m[r.status] || "回應錯誤 " + r.status}${detail ? `（${String(detail).slice(0, 120)}）` : ""}`);
+      let detail = ""; let code=""; try { const j = JSON.parse(body); code=String(j?.error?.code || j?.code || ""); detail = j?.error?.detail || j?.error?.message || j?.message || j?.error || ""; } catch { /* 非 JSON */ }
+      if (url.startsWith(BRAVE_IMAGES_ENDPOINT) && (code==='OPTION_NOT_IN_PLAN' || /OPTION_NOT_IN_PLAN/i.test(body) || r.status===403)) {
+        throw new GwErr('image_permission','Brave 金鑰或方案未獲准使用圖片搜尋（HTTP '+r.status+'）',r.status);
+      }
+      throw new GwErr(r.status === 429 || r.status === 402 ? "quota" : r.status === 401 || r.status === 403 ? "auth" : "http", `${name} ${m[r.status] || "回應錯誤 " + r.status}${detail ? `（${String(detail).slice(0, 120)}）` : ""}`,r.status);
     }
     return JSON.parse(body);
   } catch (e) {
@@ -121,11 +125,14 @@ async function braveWeb(key: string, a: any): Promise<WebHit[]> {
   return providerWebEvidence(j,"brave",a.personEvidence===true);
 }
 async function braveImages(key: string, a: any): Promise<ImgHit[]> {
-  const p = new URLSearchParams({ q: a.q, count: String(Math.min(200, a.count || 100)), safesearch: "strict" });
+  const p = new URLSearchParams({ q: a.q, count: String(Math.max(1,Math.min(200,Math.floor(Number(a.count) || 50)))), safesearch: "strict" });
   if (a.country && a.country !== "ALL") p.set("country", a.country);
-  if (a.lang) p.set("search_lang", a.lang);
-  const j = await fetchJson(`https://api.search.brave.com/res/v1/images/search?${p}`, { headers: { "X-Subscription-Token": key, "Accept-Encoding": "gzip" } }, "Brave");
-  return (j.results || []).map((x: any) => ({ page_url: x.url, image_url: x.properties?.url || "", thumb: x.thumbnail?.src || "", title: x.title || "", desc: String(x.description || "").slice(0, 500), alt_text: String(x.properties?.alt || x.alt || "").slice(0, 300), article_title: String(x.page_title || x.source?.title || "").slice(0, 400), site_name: String(x.meta_url?.hostname || "").slice(0, 150), width: x.properties?.width || null, height: x.properties?.height || null }));
+  const language=({jp:'ja',zh:'zh-hant','zh-tw':'zh-hant','pt-br':'pt'} as Record<string,string>)[a.lang] || a.lang;
+  if (language) p.set("search_lang", language);
+  const payload = await fetchJson(BRAVE_IMAGES_ENDPOINT+'?'+p, { headers: { "X-Subscription-Token": key, "Accept-Encoding": "gzip" } }, "Brave 圖片搜尋");
+  const parsed = parseBraveImages(payload);
+  if (!parsed) throw new GwErr('image_payload','Brave 圖片回應缺少頂層 results 陣列',200);
+  return Object.assign(parsed.items,{rawCount:parsed.raw});
 }
 async function braveContext(key: string, a: any) {
   const p = new URLSearchParams({ q: a.q, count: "10", maximum_number_of_urls: String(Math.min(10, a.urls || 5)), maximum_number_of_tokens: "4096", maximum_number_of_snippets_per_url: "6" });
@@ -202,7 +209,7 @@ async function search(a: any) {
     const priority = ['serper','serpapi','brave','gemini'];
     order.sort((x,y)=>priority.indexOf(x)-priority.indexOf(y));
   } else if (a.prefer && order.includes(a.prefer)) order.sort((x, y) => (x === a.prefer ? -1 : y === a.prefer ? 1 : 0));
-  const switched: { provider: string; name: string; reason: string; message: string }[] = [];
+  const switched: { provider: string; name: string; reason: string; message: string; http_status?:number }[] = [];
   let apiCalls = 0;
   for (const k of order) {
     if (a.maxCalls === 1 && apiCalls >= 1) break;
@@ -235,19 +242,21 @@ async function search(a: any) {
             ...(a.personEvidence===true && x.leads?.length ? {leads:x.leads} : {}),
             ...(a.personEvidence===true && x.aiCitation ? {aiCitation:true} : {}) });
         }
-        return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota, ...(a.personEvidence===true ? {shape:(raw as ProviderHits).shape} : {}) };
+        return { ok: true, provider: k, name: p.name, results, raw: raw.length, hidden, switched, api_calls: apiCalls, quota, response_type:'web', http_status:200, ...(a.personEvidence===true ? {shape:(raw as ProviderHits).shape} : {}) };
       }
       const items = [];
+      const rawCount=(raw as ImgHit[] & {rawCount?:number}).rawCount ?? raw.length;
+      if (rawCount>raw.length) hidden.invalid_image_payload=rawCount-raw.length;
       for (const x of raw as ImgHit[]) {
-        if (!x.page_url || !x.thumb || !x.image_url) { hidden.missing_image = (hidden.missing_image || 0) + 1; continue; }
-        const text = `${x.title} ${x.desc || ''} ${x.page_url} ${x.image_url}`;
+        if (!x.page_url || !x.thumb) { hidden.missing_image = (hidden.missing_image || 0) + 1; continue; }
+        const text = `${x.title} ${x.desc || ''} ${x.alt_text || ''} ${x.article_title || ''} ${x.page_url} ${x.image_url}`;
         const w = bad(text) || (CANDID.test(text) ? 'nonconsensual_hint' : ''); if (w) { hidden[w] = (hidden[w] || 0) + 1; continue; }
         items.push({ ...x, host: hostOf(x.page_url), type: sourceType(hostOf(x.page_url), x.title), provider: k });
       }
-      return { ok: true, provider: k, name: p.name, items, raw: raw.length, hidden, switched, api_calls: apiCalls, quota };
+      return { ok: true, provider: k, name: p.name, items, raw: rawCount, hidden, switched, api_calls: apiCalls, quota, response_type:"images", http_status:200, ...(k==="brave" ? {endpoint:BRAVE_IMAGES_ENDPOINT} : {}) };
     } catch (e) {
       await record(p, false, 0, Date.now() - t0, (e as Error).message);
-      switched.push({ provider: k, name: p.name, reason: (e as GwErr).kind || "error", message: (e as Error).message });
+      switched.push({ provider: k, name: p.name, reason: (e as GwErr).kind || "error", message: (e as Error).message, http_status:(e as GwErr).status });
     }
   }
   // 所有外部來源都不可用：回報原因，由前端改用本機資料庫與已驗證來源
@@ -282,7 +291,7 @@ Deno.serve(async (req) => {
       case "explore_search": {
         if (!["serper","brave"].includes(b.provider) || !["web","images"].includes(b.kind)) return json({error:"搜尋引擎或類型無效"},400);
         return json(await search({ ...b, prefer:b.provider, exclude:ORDER[b.kind as "web"|"images"].filter(provider=>provider!==b.provider), maxCalls:1,
-          count:b.kind==="images" ? 70 : 10 }));
+          count:b.kind==="images" ? Math.max(1,Math.min(200,Math.floor(Number(b.count) || 50))) : 10 }));
       }
       case "commons_search": return json(await commonsSearch(b));
       case "person_research": return json(await researchPerson(b, search));

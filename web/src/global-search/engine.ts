@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { sb, SUPABASE_KEY, SUPABASE_URL } from '../sb'
+import { requestImages } from '../photo-browsing/image-search-service'
 import { createRound,recoveredRound,schedule,type Round } from './scheduler'
 import { defaultPreference,defaultSettings,learn,sources,type Settings,type Task,type preferenceWeights } from './plan'
 import { canKeepPhoto,type Photo } from './results'
@@ -79,20 +79,8 @@ function checkpoint(round:Round,photos:Photo[]=[],owner=searchState.owner) {
   const entries=Object.fromEntries(photos.filter(p=>canKeepPhoto(p) && p.key.length<2100).map(p=>['photo:'+p.key,p]))
   return memory({...entries,[keyFor(round.id)]:savedRound(round),settings:settingsRecord(),preference:searchState.pref},owner)
 }
-async function fetchStep(task:Task, signal:AbortSignal) {
-  const body=task.source==='commons'?{action:'commons_search',q:task.query,cursor:task.cursor}:
-    { action:'search',kind:'images',q:task.query,lang:task.locale==='zh-hant'||task.locale==='zh-hans'?'zh':task.locale,
-      country:task.country,page:task.page,prefer:task.source,exclude:[...sources.filter(s=>s!==task.source),'gemini'],count:30,maxCalls:1 }
-  const {data}=await sb.auth.getSession()
-  signal.throwIfAborted()
-  const token=data.session?.access_token
-  if (!token) throw new Error('請先登入')
-  const result=await fetch(SUPABASE_URL+'/functions/v1/wp-gw',{
-    method:'POST',signal,headers:{ apikey:SUPABASE_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json' },body:JSON.stringify(body),
-  })
-  const payload=await result.json()
-  if (!result.ok) throw new Error(payload.error || payload.message || '搜尋失敗 HTTP '+result.status)
-  return payload
+async function fetchStep(task:Task, signal:AbortSignal,count?:number) {
+  return requestImages({provider:task.source,q:task.query,lang:task.locale,country:task.country,page:task.page,cursor:task.cursor,count},signal)
 }
 export async function startRound() {
   if (!searchState.owner || !searchState.ready || searchState.running) return
@@ -121,7 +109,7 @@ export async function resumeRound() {
   try {
     await checkpoint(round,[],owner)
     await schedule(round,searchState.pref,new Set(round.keys),{
-      active,signal:ctl.signal,fetch:fetchStep,working(task) { searchState.working=task },
+      active,signal:ctl.signal,fetch:(task,signal)=>fetchStep(task,signal,round.settings.imageCount),working(task) { searchState.working=task },
       publish(photos) {
         for (const photo of photos) {
           const prev=searchState.photos[photo.key]

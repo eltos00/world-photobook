@@ -28,7 +28,7 @@
     <template v-else-if="run">
       <header class="result-head gallery-chrome" data-photo-controls>
         <strong>{{ run.intent.query || run.intent.person || run.intent.brand }}</strong>
-        <div class="muted small">{{ run.message }}<span v-if="run.omitted"> · {{ run.omitted }} 筆只供當次瀏覽的來源未保存在歷史。</span></div>
+        <div class="muted small" role="status">{{ run.message }}<span v-if="run.omitted"> · {{ run.omitted }} 筆只供當次瀏覽的來源未保存在歷史。</span></div>
 
         <div class="row tabs">
           <button class="chip" :aria-pressed="resultKind==='images'" @click="resultKind='images'">照片 {{ photos.length }}</button>
@@ -42,24 +42,34 @@
             </select>
           </label>
         </div>
+        <small v-if="run.storageError" role="alert" class="muted">{{ run.storageError }}</small>
         <div class="row tabs">
           <button class="btn small" :disabled="exploration.running" @click="runAgain(run,true)">繼續搜尋</button>
-          <button class="btn small" :disabled="exploration.running" @click="analyzeExploration(run)">重新分析</button>
+          <button v-if="photos.some(item=>item.analysis_allowed)" class="btn small" :disabled="exploration.running" @click="analyzeExploration(run)">重新分析</button>
           <button class="btn small" :disabled="exploration.running" @click="runAgain(run,false)">重新搜尋</button>
         </div>
         <details v-if="run.log.length" class="small">
-          <summary>搜尋紀錄 · {{ run.calls }} 次 API</summary>
+          <summary>搜尋診斷 · {{ run.calls }} 次 API</summary>
+          <p>原始圖片 {{ diagnostics?.rawImages }} · 網頁 {{ diagnostics?.rawWeb }} · 解析 {{ diagnostics?.parsedImages }} · 縮圖載入 {{ diagnostics?.loadedThumbnails }} · 圖片載入失敗 {{ diagnostics?.failedThumbnails }}</p>
+          <div class="row tabs"><button class="btn small" @click="exportReport(false)">複製診斷</button><button class="btn small" @click="exportReport(true)">匯出 JSON</button></div>
+          <small v-if="copyState" role="status">{{ copyState }}</small>
           <ul>
             <li v-for="(entry,index) in run.log" :key="index">{{ providerLabels[entry.provider] }} · {{ entry.kind==='web'?'網頁':'圖片' }} · {{ entry.query }}<template v-if="entry.page"> · 第 {{ entry.page }} 頁</template>
-              · {{ entry.error || entry.received + ' 筆回應' }} · {{ entry.calls }} 次</li>
+              · {{ entry.error || entry.received + ' 筆回應' }} · {{ entry.calls }} 次<template v-if="entry.http"> · HTTP {{ entry.http }}</template>
+              <small v-if="entry.endpoint" class="muted"> · {{ entry.endpoint }}</small>
+            </li>
           </ul>
         </details>
       </header>
       <section v-if="resultKind==='images'" class="photo-wall" data-photo-wall aria-label="探索照片">
         <article v-for="item in shownPhotos" :key="item.key" class="tile">
           <button v-if="canView(item)" class="photo" @click="openPhoto(item)" :aria-label="item.title">
-            <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" loading="lazy" referrerpolicy="no-referrer" :alt="item.title" @error="broken.add(item.key)" />
+            <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" loading="lazy" referrerpolicy="no-referrer" :alt="item.title" @load="markThumbnail(item.key,true)" @error="markThumbnail(item.key,false)" />
           </button>
+          <div v-else class="photo row muted" role="status">
+            縮圖無法載入
+            <button class="btn small" @click="retryThumbnail(item.key)">重試縮圖</button>
+          </div>
           <div class="tile-controls gallery-chrome" data-photo-controls>
             <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold" :title="item.title">{{ item.title }} ↗</a>
             <small class="muted">{{ item.host }} · {{ accessLabels[item.access] }}<template v-if="item.license"> · {{ item.license }} {{ item.author }}</template></small>
@@ -70,7 +80,7 @@
             </div>
           </div>
         </article>
-        <p v-if="!photos.length && !exploration.running" class="muted small">沒有符合條件的照片。可以查看來源或調整搜尋。</p>
+        <p v-if="!photos.length && !exploration.running" class="muted small">{{ run.message }}</p>
       </section>
       <section v-else class="source-wall" aria-label="公開來源">
         <article v-for="item in sourceResults" :key="item.key" class="panel source-result">
@@ -99,6 +109,7 @@
       <div class="compose-selects">
         <label>搜尋引擎<select v-model="form.engine" class="select"><option v-for="(label,key) in engines" :key="key" :value="key">{{ label }}</option></select></label>
         <label>探索深度<select v-model="form.depth" class="select"><option v-for="(label,key) in depths" :key="key" :value="key">{{ label }}</option></select></label>
+        <label v-if="form.aim!=='web'">每次圖片數<select v-model.number="form.imageCount" class="select"><option v-for="count in imageCounts" :key="count" :value="count">{{ count }}</option></select></label>
         <label>結果類型<select v-model="form.aim" class="select"><option v-for="(label,key) in aims" :key="key" :value="key">{{ label }}</option></select></label>
         <label v-if="form.depth==='custom'">API 次數上限<input v-model.number="form.custom" class="input" type="number" min="1" max="50" /></label>
       </div>
@@ -152,13 +163,14 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { imageCounts } from '../photo-browsing/image-search-service'
 import AlbumCard from '../components/AlbumCard.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
 import { aims, depths, engines, parseIntent } from '../exploration/intent'
 import { analyzeExploration, blockExploreHost, changePersonalization, exploration, explorationPersonContext, explorationRanker, exploreFeedback, openExploration, recommendedAlbums, learnExploreAlbum,
   removeExploration, removeExploreHost, resetExplorePreferences, saveExploreForm, selectExploration, sessionExcluded, sessionFavorites,
-  sortExploration, groupExploration, startExploration, stopExploration } from '../exploration/engine'
+  sortExploration, groupExploration, startExploration, stopExploration, recordExploreThumbnail, explorationDiagnostics } from '../exploration/engine'
 import type { Result, Sort } from '../exploration/quality'
 import { photoSearchContext } from '../image-analysis/person-search-context'
 
@@ -171,13 +183,14 @@ const blockedHost=ref('')
 const resultKind=ref<'images'|'sources'>('images')
 const visibleCount=ref(36)
 const broken=ref(new Set<string>())
+const copyState=ref('')
 const viewer=ref<{items:Result[];index:number}|null>(null)
 const form=computed(()=>exploration.form)
 const run=computed(()=>exploration.runs[exploration.active])
 const history=computed(()=>Object.values(exploration.runs).sort((a,b)=>b.at-a.at))
 const recommendations=computed(()=>recommendedAlbums().slice(0,12))
-const results=computed(()=>run.value ? explorationRanker(run.value).rank(run.value.results).map(row=>row.item).filter(item=>!sessionExcluded.has(item.key)) : [])
-const photos=computed(()=>results.value.filter(item=>item.kind==='image' && item.access!=='source' && !broken.value.has(item.key)))
+const results=computed(()=>run.value ? explorationRanker(run.value).rank(run.value.results,run.value.sort).map(row=>row.item).filter(item=>!sessionExcluded.has(item.key)) : [])
+const photos=computed(()=>results.value.filter(item=>item.kind==='image' && item.access!=='source'))
 const series=computed(()=>{
   const groups=new Map<string,{url:string;title:string;count:number}>()
   for (const item of photos.value) {
@@ -190,7 +203,7 @@ const series=computed(()=>{
 const groupedPhotos=computed(()=>run.value?.group ? photos.value.filter(item=>item.page_url===run.value.group) : photos.value)
 const shownPhotos=computed(()=>groupedPhotos.value.slice(0,visibleCount.value))
 const sourceResults=computed(()=>{
-  const rows=results.value.filter(item=>item.kind==='source' || item.access==='source' || broken.value.has(item.key))
+  const rows=results.value.filter(item=>item.kind==='source')
   return [...new Map(rows.map(item=>[item.page_url,item])).values()]
 })
 const providerLabels={serper:'Google Serper',brave:'Brave',commons:'Wikimedia Commons'}
@@ -227,19 +240,19 @@ function submit() {
 }
 function openHistory(entry:NonNullable<typeof run.value>) {
   selectExploration(entry.id)
-  resultKind.value=entry.results.some(item=>item.kind==='image')?'images':'sources'
+  resultKind.value=entry.intent.aim==='web' ? 'sources' : 'images'
   showResults()
 }
 function runAgain(entry:NonNullable<typeof run.value>,more:boolean) {
   showResults()
-  void startExploration(entry.intent,{engine:entry.engine,depth:entry.depth,custom:entry.limit,visual:form.value.visual},more?entry:undefined,true)
+  void startExploration(entry.intent,{engine:entry.engine,depth:entry.depth,custom:entry.limit,visual:form.value.visual,imageCount:entry.imageCount || form.value.imageCount},more?entry:undefined,true)
 }
 function deleteEntry(entry:NonNullable<typeof run.value>) {
   if (window.confirm(`刪除「${entry.intent.query}」的探索紀錄？`)) void removeExploration(entry.id)
 }
 function canView(item:Result) { return item.access!=='source' && item.thumb_url && !broken.value.has(item.key) }
 function openPhoto(photo:Result) {
-  const items=groupedPhotos.value
+  const items=groupedPhotos.value.filter(canView)
   const context=run.value ? explorationPersonContext(run.value) : undefined
   viewer.value={items:context ? items.map(item=>({...item,personSearch:photoSearchContext(item,context)})) : items,index:items.findIndex(item=>item.key===photo.key)}
   exploreFeedback(photo,'view')
@@ -256,9 +269,30 @@ watch([expanded,tab,()=>route.name,()=>exploration.running,()=>photos.value.leng
   agentExplorationMode.value=expanded.value || tab.value==='history' ? 'SEARCH_FORM' :
     tab.value==='recommend' || photos.value.length ? 'SEARCH_RESULTS' : exploration.running ? 'SEARCH_RUNNING' : 'SEARCH_RESULTS'
 },{immediate:true})
-watch([()=>exploration.running,()=>photos.value.length,()=>sourceResults.value.length],([running,count,sources])=>{
-  if (!running && tab.value==='current' && !count && sources) resultKind.value='sources'
-})
+watch(()=>run.value?.id,()=>{broken.value=new Set();copyState.value=''})
+const diagnostics=computed(()=>run.value ? explorationDiagnostics(run.value,shownPhotos.value.filter(canView).length) : undefined)
+function markThumbnail(key:string,loaded:boolean) {
+  if (!run.value) return
+  if (loaded) broken.value.delete(key)
+  else broken.value.add(key)
+  recordExploreThumbnail(run.value,key,loaded)
+}
+function retryThumbnail(key:string) { broken.value.delete(key) }
+async function exportReport(download:boolean) {
+  if (!diagnostics.value) return
+  const report=JSON.stringify(diagnostics.value,null,2)
+  if (!download) {
+    try {await navigator.clipboard.writeText(report);copyState.value='已複製診斷'}
+    catch {copyState.value='無法複製，請使用匯出 JSON'}
+    return
+  }
+  const url=URL.createObjectURL(new Blob([report],{type:'application/json'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='world-photobook-image-diagnostics.json'
+  link.click()
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
 onMounted(()=>void openExploration().then(()=>{lastSearch=run.value?.intent.query || ''}))
 onActivated(()=>void openExploration())
 onDeactivated(()=>{ void saveExploreForm(true); stopExploration() })

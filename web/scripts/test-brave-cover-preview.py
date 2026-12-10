@@ -1,5 +1,7 @@
 """以同樣的 Brave 圖片 API 介面驗證封面，測試攔截所有後端請求。"""
 import base64
+import json
+from pathlib import Path
 import os
 import time
 from urllib.parse import urlparse
@@ -31,14 +33,18 @@ with sync_playwright() as playwright:
     public_queries = []
     originals = []
     scenario = 'valid'
+    live=json.loads(Path(os.environ['WP_LIVE_COVERS']).read_text()) if os.getenv('WP_LIVE_COVERS') else {}
 
     def supabase(route):
         path = urlparse(route.request.url).path
         if path.endswith('/wp_owner_status'):
             route.fulfill(json={'is_owner': True, 'has_owner': True})
-        elif path.endswith('/wp-search'):
+        elif path.endswith('/wp-gw') and route.request.post_data_json.get('kind')=='images':
             payload = route.request.post_data_json
             calls.append(payload)
+            if scenario == 'live':
+                name=payload['q'].split('"')[1]
+                return route.fulfill(json=live[name])
             if scenario == 'valid':
                 rows = [
                     row('李佳穎與周杰倫同框', THUMB+'group', '李佳穎'),
@@ -46,17 +52,17 @@ with sync_playwright() as playwright:
                     row('李佳穎人物檔案', THUMB+'best', '李佳穎官方肖像'),
                     row('李佳穎官方肖像', 'https://example.org/preview-only.jpg', '李佳穎'),
                 ]
-                route.fulfill(json={'items': rows, 'per_engine': {'brave_images': {'status': 'used', 'ok': 1}}})
+                route.fulfill(json={'ok': True,'api_calls': 1,'raw':len(rows),'items':rows})
             elif scenario == 'ambiguous':
                 rows = [row('李雪琴現身活動', THUMB+'wrong'), row('李雪與林志玲', THUMB+'two')]
-                route.fulfill(json={'items': rows, 'per_engine': {'brave_images': {'status': 'used', 'ok': 1}}})
+                route.fulfill(json={'ok': True,'api_calls': 1,'raw':len(rows),'items':rows})
             else:
-                route.fulfill(json={'items': [], 'per_engine': {'brave_images': {'status': 'failed'}},
-                                    'errors': [{'engine': 'brave_images', 'message': 'Brave 請求太頻繁（429）'}]})
+                route.fulfill(json={'ok':False,'api_calls':1,'switched':[{'reason':'quota','http_status':429,'message':'Brave 請求太頻繁（429）'}]})
         else:
             route.fulfill(json=[])
 
     def public_api(route):
+        if scenario=='live': return route.continue_()
         public_queries.append(route.request.url)
         route.fulfill(json={'query': {'pages': []}})
 
@@ -93,8 +99,8 @@ with sync_playwright() as playwright:
     expect(card.locator('img')).to_have_attribute('src', THUMB+'best')
     expect(card.get_by_text('參考封面', exact=True)).to_be_visible()
     expect(card.get_by_text('0 張', exact=True)).to_be_visible()
-    assert calls[0]['mode']=='brave' and calls[0]['engines']==['brave_images']
-    assert calls[0]['max_calls']==1 and '李佳穎' in calls[0]['q']
+    assert calls[0]['kind']=='images' and calls[0]['prefer']=='brave'
+    assert calls[0]['maxCalls']==1 and calls[0]['count']==20 and '李佳穎' in calls[0]['q']
     assert not originals and not public_queries
     page.reload()
     expect(card.locator('img')).to_have_attribute('src', THUMB+'best')
@@ -125,4 +131,40 @@ with sync_playwright() as playwright:
     assert len(public_queries) == public_before and len(calls)==3
     print('3 Brave 回報 429 後暫停，未向其他來源發出額外請求', flush=True)
 
+    if live:
+        scenario='live'
+        names=set(live)
+        data=Path(__file__).resolve().parents[1] / 'public/data/persons/taiwan.json'
+        people=[person for person in json.loads(data.read_text()) if person['name'] in names]
+        tasks=[{'personId':person['id'],'name':person['name'],'attempts':0,'status':'pending'} for person in people]
+        queue={'id':'active','generation':'production-cover-check','state':'paused','tasks':tasks,'concurrency':5,
+               'refreshAuto':True,'skipHidden':True,'provider':'union'}
+        page.evaluate(f"""data=>new Promise(resolve=>{{
+          const req=indexedDB.open('wp-people-catalog-{OWNER}')
+          req.onsuccess=()=>{{
+            const tx=req.result.transaction('cover_queues','readwrite')
+            tx.objectStore('cover_queues').put(data)
+            tx.oncomplete=()=>{{req.result.close();resolve()}}
+          }}
+        }})""",queue)
+        page.reload()
+        progress=page.locator('.progress-panel')
+        progress.locator('summary').first.click()
+        progress.get_by_role('button',name='繼續',exact=True).click()
+        expect(progress.locator('summary').first).to_contain_text('100%',timeout=55000)
+        page.reload()
+        outcomes=page.evaluate(f"""()=>new Promise(resolve=>{{
+          const req=indexedDB.open('wp-people-catalog-{OWNER}')
+          req.onsuccess=()=>{{
+            const result=req.result.transaction('cover_queues').objectStore('cover_queues').get('active')
+            result.onsuccess=()=>resolve(result.result.tasks)
+          }}
+        }})""")
+        for task in outcomes:
+            if task['status']=='completed':
+                page.get_by_role('textbox',name='搜尋姓名或別名').fill(task['name'])
+                cover=page.locator(f'.person-card[data-person-id="{task["personId"]}"] img')
+                expect(cover).to_be_visible(timeout=8000)
+                assert cover.evaluate('async image=>{await image.decode();return image.naturalWidth}')>0
+            print('正式封面',task['name'],task['status'],task.get('reason',''),flush=True)
     browser.close()

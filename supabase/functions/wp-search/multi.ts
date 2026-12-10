@@ -105,7 +105,7 @@ function prng(seed: string) {
 function shuffle<T>(a: T[], r: () => number) { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; }
 const dateAgo = (years: number) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - years); return d.toISOString().slice(0, 10); };
 
-export async function multiSearch(p: { mode?: string; theme?: string; region?: string; q?: string; target?: number; max_calls?: number; min_edge?: number; engines?: string[];
+export async function multiSearch(p: { mode?: string; theme?: string; region?: string; count?:number; q?: string; target?: number; max_calls?: number; min_edge?: number; engines?: string[];
   save?: boolean; seed?: string; exclude_seen?: boolean; lang?: string; page?: number; orientation?: string; recent_years?: number }, deadline = Date.now() + 125000) {
   const t0 = Date.now();
   const mode = MODES[p.mode || "union"] ? p.mode || "union" : "union";
@@ -177,7 +177,7 @@ export async function multiSearch(p: { mode?: string; theme?: string; region?: s
       if (calls >= maxCalls || validCount() >= want || Date.now() > deadline - 12000) break;
       const t1 = Date.now();
       try {
-        const res = await braveCall(q, { country: REGIONS[region].country, lang, count: 200 });
+        const res = await braveCall(q, { country: REGIONS[region].country, lang, count: Math.max(1,Math.min(200,Math.floor(Number(p.count) || 50))) });
         calls++; s.calls++; s.ok++; s.ms += Date.now() - t1; s.raw += res.results.length;
         const parsed = parseResults(res.results, d, theme, q);
         hidden.nsfw += parsed.nsfw; hidden.minor += parsed.minor;

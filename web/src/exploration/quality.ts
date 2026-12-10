@@ -1,4 +1,5 @@
 import { preservedPhotoText } from '../image-analysis/person-evidence'
+import { normalizeSearchImage } from '../photo-browsing/search-result'
 import { imageKey, safeUrl } from '../global-search/results'
 import { subjectPatterns, type Intent, type Provider } from './intent'
 
@@ -40,23 +41,22 @@ export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images',
   const url = safeUrl(kind==='web' ? raw.url : raw.page_url)
   if (!url || ['paid','social','repost'].includes(raw.type)) return null
   const host = hostOf(url)
-  const thumb = safeUrl(raw.thumb_url || raw.thumb)
-  const image = safeUrl(raw.image_url)
   const license = text(raw.license,120)
-  const licensed = provider==='commons' && raw.display_allowed !== false && host==='commons.wikimedia.org' &&
-    image && thumb && [image,thumb].every(src=>hostOf(src)==='upload.wikimedia.org') && verifiedLicense.test(license)
-  const proxy = thumb && thumb !== image && (provider==='serper' ? /^encrypted-tbn\d+\.gstatic\.com$/i.test(hostOf(thumb)) :
-    provider==='brave' ? /^(?:imgs|cdn)\.search\.brave\.com$/i.test(hostOf(thumb)) : false)
-  const thumbUrl = licensed || proxy ? thumb : ''
-  const access:Access = licensed ? 'licensed' : proxy ? 'thumbnail' : 'source'
-  const title = text(raw.title)
+  const original = safeUrl(raw.image_url)
+  const thumb = safeUrl(raw.thumb_url || raw.thumb)
+  const licensed = provider==='commons' && raw.display_allowed!==false && host==='commons.wikimedia.org' &&
+    !!thumb && [original,thumb].filter(Boolean).every(src=>hostOf(src)==='upload.wikimedia.org') && verifiedLicense.test(license)
+  const image = kind==='images' ? normalizeSearchImage({...raw,page_url:url,display:licensed}) : undefined
+  if (kind==='images' && !image) return null
+  const access:Access = image ? image.display ? 'licensed' : 'thumbnail' : 'source'
+  const title = text(raw.title) || (image ? host : '')
   if (!title) return null
   const description = text(raw.desc || raw.description,500)
   const articleTitle = text(raw.article_title)
   const alt = text(raw.alt_text)
-  const key = kind==='images' && image ? imageKey(image) : imageKey(url)
+  const key = image?.resultId || imageKey(url)
   const topics = Object.entries(subjectPatterns).filter(([,pattern])=>pattern.test([title,alt,articleTitle,description].join(' '))).map(([name])=>name)
-  return {key,kind:kind==='images' && image ? 'image' : 'source',url,thumb_url:thumbUrl,image_url:licensed ? image : '',page_url:url,
+  return {key,kind:image ? 'image' : 'source',url,thumb_url:image?.thumbnailUrl || '',image_url:image?.display ? image.imageUrl : '',page_url:url,
     provider,title,description,host,width:Math.max(0,Number(raw.width)||0),height:Math.max(0,Number(raw.height)||0),access,
     display:access==='licensed',analysis_allowed:access==='licensed',author:text(raw.author,220),license:licensed ? license : '',topics,country:intent.country,locale:intent.language,
     album_title:text(raw.album_title || articleTitle),site_name:text(raw.site_name)||host,
@@ -122,6 +122,7 @@ export class ResultQualityRanker {
     for (const item of allowed) grouped.set(item.page_url,(grouped.get(item.page_url)||0)+1)
     return allowed.map(item=>({ item, ...this.breakdown(item,grouped.get(item.page_url) || 1) })).filter(row=>{
       if (this.intent.minEdge && row.item.kind==='image' && row.item.width && row.item.height && Math.max(row.item.width,row.item.height)<this.intent.minEdge) return false
+      if (row.item.kind==='image') return true
       const matches = [this.intent.person,this.intent.brand].filter(Boolean).every(target=>matchTarget([row.item.title,row.item.description,row.item.article_title,row.item.alt_text,row.item.host].join(' '),target))
       return matches && row.relevance >= (this.intent.topics.length || this.intent.person || this.intent.brand ? .19 : .13)
     }).sort((a,b)=>{

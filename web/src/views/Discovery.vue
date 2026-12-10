@@ -12,6 +12,7 @@
         <div class="row opts">
           <label>模式 <select v-model="searchState.settings.mode" class="select"><option v-for="(label,key) in modes" :key="key" :value="key">{{ label }}</option></select></label>
           <label>目標 <input v-model.number="searchState.settings.target" class="input" type="number" min="1" max="5000" list="targets" /><datalist id="targets"><option v-for="n in [50,100,200,500]" :key="n" :value="n" /></datalist></label>
+          <label>Brave 每次回傳 <select v-model.number="searchState.settings.imageCount" class="select"><option v-for="count in imageCounts" :key="count" :value="count">{{ count }}</option></select></label>
           <label>單次操作請求上限 <input v-model.number="searchState.settings.maxCalls" class="input" type="number" min="1" max="100" /></label>
         </div>
         <details><summary>主題、語言、地區與來源</summary>
@@ -108,6 +109,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { imageCounts } from '../photo-browsing/image-search-service'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { searchState,startRound,resumeRound,stopRound,selectRound,rememberView,deleteRounds,deletePhoto,changePhoto,savePreferences } from '../global-search/engine'
 import { locales,themes,sourceNames,modes,defaultPreference,suggestDirection,type Source } from '../global-search/plan'

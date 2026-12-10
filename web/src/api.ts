@@ -39,20 +39,7 @@ export async function engine(action: string, body: any = {}) {
 }
 
 // 搜尋引擎服務（wp-search）：多引擎圖片搜尋、引擎管理、搜尋診斷
-export async function searchEngine(action: string, body: any = {}, signal?: AbortSignal) {
-  if (signal) {
-    const {data:{session}}=await sb.auth.getSession()
-    const response=await fetch(SUPABASE_URL+'/functions/v1/wp-search',{
-      method:'POST',signal,headers:{'Content-Type':'application/json',apikey:SUPABASE_KEY,
-        Authorization:'Bearer '+(session?.access_token || SUPABASE_KEY)},body:JSON.stringify({action,...body}),
-    })
-    const data=await response.json().catch(()=>undefined)
-    if (!response.ok || !data || data.error) {
-      throw Object.assign(new ApiError(response.status,typeof data?.error==='string' ? data.error : '圖片搜尋閘道 HTTP '+response.status),
-        {retryAfter:response.headers.get('Retry-After')})
-    }
-    return data
-  }
+export async function searchEngine(action: string, body: any = {}) {
   const { data, error } = await sb.functions.invoke('wp-search', { body: { action, ...body } })
   if (error) {
     let msg = error.message
@@ -471,7 +458,21 @@ export async function freeCall(action: string, body: any = {}) {
 }
 
 // V3.2 搜尋閘道：多搜尋引擎自動切換＋原子化額度（Brave → Google Serper → SerpApi → Gemini）
-export async function gwCall(action: string, body: any = {}) {
+export async function gwCall(action: string, body: any = {}, signal?: AbortSignal) {
+  if (signal) {
+    const {data:{session}}=await sb.auth.getSession()
+    const response=await fetch(SUPABASE_URL+'/functions/v1/wp-gw',{
+      method:'POST',signal,headers:{'Content-Type':'application/json',apikey:SUPABASE_KEY,
+        Authorization:'Bearer '+(session?.access_token || SUPABASE_KEY)},body:JSON.stringify({action,...body}),
+    })
+    const data=await response.json().catch(()=>undefined)
+    if (!response.ok || !data || data.error) {
+      throw Object.assign(new ApiError(response.status,typeof data?.error==='string' ? data.error : '圖片搜尋閘道 HTTP '+response.status),
+        {retryAfter:response.headers.get('Retry-After')})
+    }
+    return data
+  }
+
   const { data, error } = await sb.functions.invoke('wp-gw', { body: { action, ...body } })
   if (error) {
     const response: unknown = error.context

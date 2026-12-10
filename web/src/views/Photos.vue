@@ -93,6 +93,8 @@ import { thumbnailResolutions } from '../photo-browsing/thumbnail-resolution'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import { braveImageBatch } from '../photo-browsing/image-search-service'
+import { normalizeSearchImage, searchViewerPhoto } from '../photo-browsing/search-result'
 import { get, searchEngine } from '../api'
 
 defineOptions({ name: 'Photos' })
@@ -164,10 +166,27 @@ function open(i: number, preview = false) { previewMode.value = preview; viewerS
 async function onViewerIndex(i: number) { if (previewMode.value) return; if (i >= photos.value.length - 3 && photos.value.length < total.value && !loading.value) await loadMore() }
 async function searchMore() {
   searching.value = true; searchMsg.value = ''
+  if (q.value.trim()) {
+    justFound.value=[]
+    try {
+      const batch=await braveImageBatch({q:q.value.trim(),region:country.value,count:50})
+      if (!batch.ok) throw new Error(batch.error || 'Brave 圖片搜尋暫不可用')
+      const unique=new Map()
+      for (const row of batch.items) {
+        const image=normalizeSearchImage(row)
+        if (image && (res.value===-1 ? !image.width || !image.height : !res.value || !image.width || !image.height || Math.max(image.width,image.height)>=res.value))
+          unique.set(image.assetId,searchViewerPhoto(image))
+      }
+      justFound.value=[...unique.values()]
+      searchMsg.value=justFound.value.length ? `找到 ${justFound.value.length} 張搜尋縮圖` : '圖片搜尋未回傳可顯示的照片'
+    } catch (error) { searchMsg.value=(error as Error).message }
+    finally { searching.value=false }
+    return
+  }
   const since = new Date(Date.now() - 5000).toISOString()
   const poll = window.setInterval(async () => { try { justFound.value = (await get('/discovery/found', { since })).items.map((p: any) => ({ ...p, display: p.display_allowed })) } catch { /* 略過 */ } }, 4000)
   try {
-    const r = await searchEngine('engine_search', { country: country.value || 'global', theme: theme.value || 'swimsuit', depth: 'deep', target: 100, queries: q.value ? [q.value] : undefined, label: '網站：自動搜尋更多' })
+    const r = await searchEngine('engine_search', { country: country.value || 'global', theme: theme.value || 'swimsuit', depth: 'deep', target: 100, label: '網站：自動搜尋更多' })
     const t = r.totals || {}
     searchMsg.value = `找到 ${t.candidates || 0} 張候選、去重後 ${t.deduped || 0} 張，可瀏覽 ${t.visible ?? '—'} 張（高解析 ${t.hires_1080 || 0} 張），耗時 ${Math.round((r.elapsed_ms || 0) / 1000)} 秒。` +
       (Object.keys(r.excluded || {}).length ? ' 排除：' + Object.entries(r.excluded).map(([k, v]) => `${k} ${v}`).join('、') : '')
