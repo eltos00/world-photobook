@@ -2,20 +2,28 @@ import { ref } from 'vue'
 
 export type DeviceAlbum = { id: string; owner: string; title: string; count: number; cover: Blob; created: number }
 export type DevicePhoto = { albumId: string; index: number; name: string; original: File; thumbnail: Blob; width: number; height: number }
+export type DeviceDocument = { albumId: string; index: number; file: File }
 export const deviceAlbumsChanged = ref(0)
 export const webAlbumCoversChanged = ref(0)
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp', 'image/heic', 'image/heif']
 export const acceptedPhotoFiles = [...photoTypes, '.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp', '.heic', '.heif'].join(',')
+export const acceptedAlbumFiles = [acceptedPhotoFiles, 'application/pdf', 'application/zip', '.pdf', '.zip', '.cbz'].join(',')
+const photoName = /\.(?:jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i
+const pdfName = /\.pdf$/i
+const zipName = /\.(?:zip|cbz)$/i
 
 let database: Promise<IDBDatabase> | undefined
 function open() {
   return database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('wp-device-albums', 1)
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open('wp-device-albums', 2)
+    request.onupgradeneeded = event => {
       const db = request.result
-      db.createObjectStore('albums', { keyPath: 'id' }).createIndex('owner', 'owner')
-      db.createObjectStore('photos', { keyPath: ['albumId', 'index'] })
-      db.createObjectStore('covers')
+      if (event.oldVersion < 1) {
+        db.createObjectStore('albums', { keyPath: 'id' }).createIndex('owner', 'owner')
+        db.createObjectStore('photos', { keyPath: ['albumId', 'index'] })
+        db.createObjectStore('covers')
+      }
+      db.createObjectStore('documents', { keyPath: ['albumId', 'index'] })
     }
     request.onsuccess = () => {
       const db = request.result
@@ -48,18 +56,21 @@ export async function deviceAlbums(owner: string): Promise<DeviceAlbum[]> {
   return rows.sort((a, b) => b.created - a.created)
 }
 
-export async function loadDeviceAlbum(owner: string, id: string): Promise<{ album: DeviceAlbum; photos: DevicePhoto[] } | undefined> {
+export async function loadDeviceAlbum(owner: string, id: string): Promise<{ album: DeviceAlbum; photos: DevicePhoto[]; documents: DeviceDocument[] } | undefined> {
   const db = await open()
-  const tx = db.transaction(['albums', 'photos'])
+  const tx = db.transaction(['albums', 'photos', 'documents'])
   const album = await result(tx.objectStore('albums').get(id)) as DeviceAlbum | undefined
   if (album?.owner !== owner) return
-  const photos = await result(tx.objectStore('photos').getAll(photoRange(id))) as DevicePhoto[]
-  return { album, photos }
+  const [photos, documents] = await Promise.all([
+    result<DevicePhoto[]>(tx.objectStore('photos').getAll(photoRange(id))),
+    result<DeviceDocument[]>(tx.objectStore('documents').getAll(photoRange(id))),
+  ])
+  return { album, photos, documents }
 }
 
 async function preview(file: File) {
   const genericType = !file.type || file.type === 'application/octet-stream'
-  const supported = genericType ? /\.(?:jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i.test(file.name) : photoTypes.includes(file.type)
+  const supported = genericType ? photoName.test(file.name) : photoTypes.includes(file.type)
   if (!file.size || !supported) {
     throw new Error('不支援的照片格式')
   }
@@ -83,20 +94,55 @@ async function preview(file: File) {
   } finally { URL.revokeObjectURL(url) }
 }
 
-export async function importDeviceAlbum(owner: string, title: string, files: File[], progress: (done: number) => void) {
+export async function importDeviceAlbum(owner: string, title: string, files: File[], progress: (done: number, detail?: string) => void) {
   const id = crypto.randomUUID()
   const photos: DevicePhoto[] = []
+  const documents: DeviceDocument[] = []
   const skipped: string[] = []
-  for (const [index, file] of files.entries()) {
-    try { photos.push({ albumId: id, index, name: file.name, original: file, ...await preview(file) }) }
-    catch { skipped.push(file.name) }
-    progress(index + 1)
+  let processed = 0
+
+  async function addPhoto(file: File) {
+    photos.push({ albumId: id, index: photos.length, name: file.name, original: file, ...await preview(file) })
   }
+  async function addFile(file: File, label: string) {
+    if (file.type === 'application/pdf' || pdfName.test(file.name)) {
+      const start = photos.length
+      try {
+        const { pdfPages } = await import('./device-album-pdf')
+        for await (const page of pdfPages(file, text => progress(processed, text))) await addPhoto(page)
+        if (photos.length === start) { skipped.push(`${label} · PDF 沒有頁面`); return }
+        documents.push({ albumId: id, index: documents.length, file })
+      } catch (error) {
+        photos.length = start
+        const reason = error instanceof Error && error.message.includes('密碼') ? 'PDF 需要密碼' : '無法開啟 PDF'
+        skipped.push(`${label} · ${reason}`)
+      }
+      return
+    }
+    try { await addPhoto(file) }
+    catch { skipped.push(`${label} · 無法開啟照片或檔案格式不支援`) }
+  }
+
+  for (const file of files) {
+    progress(processed, file.name)
+    if (zipName.test(file.name)) {
+      try {
+        const { zipFiles } = await import('./device-album-zip')
+        for await (const entry of zipFiles(file, name => photoName.test(name) || pdfName.test(name), notice => skipped.push(notice))) {
+          progress(processed, `${file.name} › ${entry.name}`)
+          await addFile(entry, `${file.name} › ${entry.name}`)
+        }
+      } catch { skipped.push(`${file.name} · 無法讀取壓縮檔`) }
+    } else await addFile(file, file.name)
+    progress(++processed)
+  }
+
   if (!photos.length) return { skipped }
   const album: DeviceAlbum = { id, owner, title, count: photos.length, created: Date.now(), cover: photos[0].thumbnail }
-  await write(['albums', 'photos'], tx => {
+  await write(['albums', 'photos', 'documents'], tx => {
     tx.objectStore('albums').add(album)
     for (const photo of photos) tx.objectStore('photos').add(photo)
+    for (const document of documents) tx.objectStore('documents').add(document)
   })
   deviceAlbumsChanged.value++
   return { album, skipped }
@@ -117,9 +163,10 @@ export async function changeDeviceCover(album: DeviceAlbum, cover: Blob | File) 
 }
 
 export async function removeDeviceAlbum(album: DeviceAlbum) {
-  await write(['albums', 'photos'], tx => {
+  await write(['albums', 'photos', 'documents'], tx => {
     tx.objectStore('albums').delete(album.id)
     tx.objectStore('photos').delete(photoRange(album.id))
+    tx.objectStore('documents').delete(photoRange(album.id))
   })
   deviceAlbumsChanged.value++
 }

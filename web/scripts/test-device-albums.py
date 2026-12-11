@@ -32,7 +32,7 @@ with sync_playwright() as playwright, TemporaryDirectory() as temp:
     page.goto(BASE+"#/device-albums")
     page.get_by_role("button",name="從裝置匯入相簿").click()
     red, blue, green = png(page,"#f02030"), png(page,"#2040f0"), png(page,"#20f030")
-    page.get_by_label("選取照片").set_input_files([
+    page.get_by_label("選取檔案").set_input_files([
         {"name":"第一張.png","mimeType":"image/png","buffer":red},
         {"name":"第二張.png","mimeType":"image/png","buffer":blue},
     ])

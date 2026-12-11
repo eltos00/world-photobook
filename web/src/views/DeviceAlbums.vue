@@ -13,14 +13,14 @@
       </router-link>
     </div>
     <Modal :open="show" title="從裝置匯入相簿" @close="close">
-      <p class="muted small">相簿和原始照片會保存在此裝置的瀏覽器。</p>
+      <p class="muted small">支援照片、PDF、ZIP／CBZ。原始照片、PDF 與相簿保存在此裝置的瀏覽器。</p>
       <div class="row">
-        <label class="btn"><Icon name="image" :size="16" />選取照片<input type="file" :accept="acceptedPhotoFiles" multiple :disabled="busy" aria-label="選取照片" @change="select(false, $event)" /></label>
+        <label class="btn"><Icon name="image" :size="16" />選取檔案<input type="file" :accept="acceptedAlbumFiles" multiple :disabled="busy" aria-label="選取檔案" @change="select(false, $event)" /></label>
         <label class="btn"><Icon name="folder" :size="16" />選取資料夾<input type="file" webkitdirectory multiple :disabled="busy" aria-label="選取資料夾" @change="select(true, $event)" /></label>
       </div>
       <p v-if="files.length" class="muted">{{ files.length }} 個檔案</p>
       <label class="field">相簿名稱<input v-model.trim="title" class="input" maxlength="100" :disabled="busy" /></label>
-      <p v-if="busy" role="status">正在處理 {{ progress }}／{{ files.length }} 個檔案…</p>
+      <p v-if="busy" role="status">正在處理 {{ progress }}／{{ files.length }} 個檔案… <span v-if="progressDetail">{{ progressDetail }}</span></p>
       <p v-if="notice" role="alert">{{ notice }}</p>
       <details v-if="skipped.length"><summary>略過 {{ skipped.length }} 個無法開啟的檔案</summary><p v-for="(name,i) in skipped" :key="i">{{ name }}</p></details>
       <template #footer>
@@ -37,12 +37,13 @@ import { useRouter } from 'vue-router'
 import Modal from '../components/Modal.vue'
 import Icon from '../components/Icon.vue'
 import { catalogOwner } from '../people-catalog/store'
-import { deviceAlbumsChanged, deviceAlbums, importDeviceAlbum, acceptedPhotoFiles, type DeviceAlbum } from '../photo-browsing/device-albums'
+import { deviceAlbumsChanged, deviceAlbums, importDeviceAlbum, acceptedAlbumFiles, type DeviceAlbum } from '../photo-browsing/device-albums'
 defineProps<{ embedded?: boolean }>()
 const router = useRouter()
 const cards = shallowRef<{ album: DeviceAlbum; cover: string }[]>([])
 const show = ref(false), busy = ref(false), title = ref(''), error = ref(''), notice = ref(''), progress = ref(0), created = ref('')
 const files = shallowRef<File[]>([])
+const progressDetail = ref('')
 const skipped = ref<string[]>([])
 function clearCovers() { cards.value.forEach(card => URL.revokeObjectURL(card.cover)); cards.value = [] }
 watch([catalogOwner, deviceAlbumsChanged], async ([owner], _, cleanup) => {
@@ -62,7 +63,11 @@ function select(folder: boolean, event: Event) {
   input.value = ''
   if (!selected.length) return
   files.value = folder ? selected.sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath, undefined, { numeric: true })) : selected
-  if (!title.value) title.value = (folder && selected[0].webkitRelativePath.split('/')[0] || '我的相簿').slice(0, 100)
+  if (!title.value) {
+    const source = folder ? selected[0].webkitRelativePath.split('/')[0] :
+      selected.length === 1 && /\.(pdf|zip|cbz)$/i.test(selected[0].name) ? selected[0].name.replace(/\.[^.]+$/, '') : ''
+    title.value = (source || '我的相簿').slice(0, 100)
+  }
   created.value = ''
   notice.value = ''
   skipped.value = []
@@ -77,11 +82,12 @@ function close() {
 async function save() {
   busy.value = true
   progress.value = 0
+  progressDetail.value = ''
   notice.value = ''
   try {
-    const result = await importDeviceAlbum(catalogOwner.value, title.value, files.value, value => { progress.value = value })
+    const result = await importDeviceAlbum(catalogOwner.value, title.value, files.value, (value, detail) => { progress.value = value; progressDetail.value = detail || '' })
     skipped.value = result.skipped
-    if (!result.album) { notice.value = '所選檔案沒有可開啟的照片。'; return }
+    if (!result.album) { notice.value = '所選檔案沒有可開啟的照片或 PDF 頁面。'; return }
     files.value = []
     if (result.skipped.length) created.value = result.album.id
     else {
