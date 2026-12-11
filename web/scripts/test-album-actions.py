@@ -124,7 +124,15 @@ with sync_playwright() as playwright:
     original = popup.value
     expect(original.get_by_role("heading", name="縮放驗收原站")).to_be_visible()
     expect(original).to_have_url(SOURCE)
+    original.bring_to_front()
     pinch = context.new_cdp_session(original)
-    pinch.send("Input.synthesizePinchGesture", {"x": 210, "y": 250, "scaleFactor": 2, "gestureSourceType": "touch"})
+    def gesture(kind, spread):
+        points = [] if kind == "touchEnd" else [{"x": 210 - spread, "y": 250, "id": 1},
+                                                 {"x": 210 + spread, "y": 250, "id": 2}]
+        pinch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    gesture("touchStart", 30)
+    for distance in range(40, 115, 10):
+        gesture("touchMove", distance)
+    gesture("touchEnd", 0)
     original.wait_for_function("visualViewport.scale > 1.2", timeout=2500)
     print("原站縮放入口、Android 瀏覽器連結、保留原始網址與瀏覽器縮放均通過")
