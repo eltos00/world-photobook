@@ -37,7 +37,7 @@
             <button v-if="a.display_allowed" class="btn primary" @click="view(a.history?.last_index || 0)">
               <Icon name="play" :size="16" />{{ a.history?.last_index ? `繼續瀏覽（第 ${a.history.last_index + 1} 張）` : '開始瀏覽' }}
             </button>
-            <a class="btn" :class="{ primary: !a.display_allowed }" :href="a.url" target="_blank" rel="noopener noreferrer" @click="markOpen"><Icon name="external" :size="16" />前往原始網站</a>
+            <SourceWebLink :url="a.url" :primary="!a.display_allowed" @open="markOpen" />
             <FavButton :id="a.id" :on="!!a.favorite" big @change="v => (a.favorite = v ? {} : null)" />
             <button class="btn" @click="folderOpen = true"><Icon name="folder" :size="16" />加入資料夾</button>
           </div>
@@ -87,7 +87,8 @@ import FolderPicker from '../components/FolderPicker.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import Shelf from '../components/Shelf.vue'
-import { del, get, patch, post } from '../api'
+import SourceWebLink from '../components/SourceWebLink.vue'
+import { get, patch, post } from '../api'
 import { useApp } from '../stores/app'
 const props = defineProps<{ id: string }>()
 const app = useApp()
@@ -130,7 +131,8 @@ async function approve() {
 async function hide() { a.value = await patch(`/albums/${props.id}`, { review_status: 'hidden' }); app.toast('已隱藏') }
 async function removeAlbum() {
   if (!confirm('確定要刪除此相簿索引？（收藏會保留快照）')) return
-  await del(`/albums/${props.id}`); app.toast('已刪除'); router.back()
+  try { await app.deleteAlbumIndex(Number(props.id)); router.back() }
+  catch (e) { app.toast((e as Error).message, 'error') }
 }
 async function translate() {
   try { const r = await post(`/ai/translate/${props.id}`); a.value.title_zh = r.title_zh; a.value.title_zh_pending = 1; app.toast('AI 翻譯完成（待確認）') }
@@ -154,5 +156,5 @@ h1 { margin: 6px 0 4px; font-size: clamp(24px, 3vw, 38px); font-weight: 500; lin
 .notice { display: flex; gap: 10px; font-size: 14px; border-color: rgba(230,170,90,.5); margin: 14px 0; }
 .small { font-size: 12.5px; }
 .wrap { flex-wrap: wrap; }
-@media (max-width: 860px) { .top { grid-template-columns: 1fr; } .cover-wrap { position: static; max-width: 420px; } .actions .btn { flex: 1 1 140px; } }
+@media (max-width: 860px) { .top { grid-template-columns: 1fr; } .cover-wrap { position: static; max-width: 420px; } .actions .btn { flex: 1 1 140px; } .actions :deep(.source-link) { flex: 1 1 100%; } }
 </style>

@@ -4,12 +4,12 @@
     <div v-else-if="state === 'denied'" class="center">
       <div class="serif" style="font-size:20px">{{ message }}</div>
       <div class="row" style="justify-content:center;margin-top:16px">
-        <a class="btn primary" :href="origUrl" target="_blank" rel="noopener noreferrer">前往原始網站</a>
+        <SourceWebLink :url="origUrl" primary />
         <button class="btn" @click="close">返回</button>
       </div>
     </div>
     <ImmersiveViewer v-else-if="photos.length" :photos="vp" same-album route-managed :start="idx" :title="albumTitle" @index="idx = $event" @close="close" />
-    <div v-else class="center muted">此相簿目前沒有可站內瀏覽的照片。<a class="gold" :href="origUrl" target="_blank" rel="noopener noreferrer">前往原始網站</a></div>
+    <div v-else class="center muted">此相簿目前沒有可站內瀏覽的照片。<SourceWebLink :url="origUrl" /></div>
   </div>
 </template>
 
@@ -17,6 +17,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
+import SourceWebLink from '../components/SourceWebLink.vue'
 import { get, post } from '../api'
 
 const props = defineProps<{ id: string }>()

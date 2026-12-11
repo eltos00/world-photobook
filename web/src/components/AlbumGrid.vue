@@ -8,12 +8,12 @@
       </button>
     </div>
     <div :class="['grid', app.viewMode]" data-photo-wall>
-      <AlbumCard v-for="a in items" :key="a.id" :album="a" :mode="app.viewMode" />
-      <template v-if="loading && !items.length">
+      <AlbumCard v-for="a in ordered" :key="a.id" :album="a" :mode="app.viewMode" />
+      <template v-if="loading && !ordered.length">
         <div v-for="i in 8" :key="'s' + i" class="sk skeleton" />
       </template>
     </div>
-    <div v-if="!loading && !items.length" class="empty">
+    <div v-if="!loading && !ordered.length" class="empty">
       <div class="serif">{{ emptyTitle }}</div>
       <div><slot name="empty">目前沒有符合的寫真。可至「來源管理」更新來源，或使用全球搜尋探索新來源。</slot></div>
     </div>
@@ -24,15 +24,25 @@
   </div>
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AlbumCard from './AlbumCard.vue'
 import Icon from './Icon.vue'
 import { useApp } from '../stores/app'
-import type { AlbumCard as A } from '../api'
+import { authState, type AlbumCard as A } from '../api'
 const props = withDefaults(defineProps<{ items: A[]; loading?: boolean; done?: boolean; total?: number | null; showModes?: boolean; emptyTitle?: string }>(),
   { loading: false, done: true, total: null, showModes: true, emptyTitle: '尚無寫真' })
 const emit = defineEmits<{ more: [] }>()
 const app = useApp()
+const ordered = computed(() => {
+  const top: A[] = [], others: A[] = []
+  for (const album of props.items) {
+    if (app.deletedAlbumIds[album.id] && !album.missing) continue
+    const favorite = authState.isOwner && (app.albumFavoriteChanges[album.id] ?? album.fav)
+    if (favorite) top.push(album)
+    else others.push(album)
+  }
+  return [...top, ...others]
+})
 const modes = [
   { key: 'masonry' as const, icon: 'masonry', label: '瀑布流' },
   { key: 'grid' as const, icon: 'grid', label: '固定網格' },
