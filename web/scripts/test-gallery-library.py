@@ -26,7 +26,9 @@ def api(route):
         result = {"is_owner": True, "has_owner": True}
     elif body.get("action") in ("union","multi_search"):
         q = body["q"]
-        person = JP if JP["name"] in q else TW
+        japanese_query = any(name and name in q for name in [JP["name"], JP["original"]])
+        japanese_region = body.get("region") == "jp" or body.get("country") == "JP"
+        person = JP if japanese_query or japanese_region else TW
         calls.append(q)
         rows = []
         for i in [1, 2]:
@@ -64,10 +66,12 @@ def open_result(page, person, index=1):
 def show_controls(page):
     page.locator(".iv").wait_for()
     button=page.get_by_role("button",name="人物資訊",exact=True)
-    if not page.get_by_role("button",name="照片收藏選項").is_visible():
-        page.locator(".iv").click(position={"x":180,"y":350})
+    more=page.get_by_role("button",name="照片收藏選項")
+    if not more.is_visible():
+        page.keyboard.press("h")
+    expect(more).to_be_visible()
     if not button.is_visible():
-        page.get_by_role("button",name="照片收藏選項").click()
+        more.click()
         return page.get_by_role("button",name="人物關聯資訊")
     return button
 
