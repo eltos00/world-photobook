@@ -3,6 +3,7 @@
     <div class="eyebrow">BROWSE</div>
     <h1 class="page-title">{{ heading }}</h1>
     <p class="page-sub">共 {{ total ?? '…' }} 套寫真 · 預設優先顯示完整免費且不需要註冊的相簿</p>
+    <DeviceAlbums embedded />
     <div class="filters gallery-chrome">
       <div class="chips">
         <button class="chip" :class="{ on: !f.category.length }" @click="setCat('')">全部類型</button>
@@ -35,6 +36,7 @@
 import { computed, onActivated, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
+import DeviceAlbums from './DeviceAlbums.vue'
 import { authState, get, type AlbumCard } from '../api'
 import Shelf from '../components/Shelf.vue'
 import { usePaged } from '../paged'
@@ -90,6 +92,6 @@ watch(() => route.query, q => {
 }, { immediate: true, deep: true })
 </script>
 <style scoped>
-.filters { display: grid; gap: 10px; margin-bottom: 20px; }
+.filters { display: grid; gap: 10px; margin: 18px 0 20px; }
 .select.sm { width: auto; min-height: 38px; padding: 6px 12px; border-radius: 999px; }
 </style>

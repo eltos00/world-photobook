@@ -5,6 +5,7 @@
     </div>
     <header v-else-if="localAccess" class="guest-header">
       <router-link to="/people" class="gold serif">世界寫真館</router-link>
+      <router-link to="/device-albums" class="btn small">本機相簿</router-link>
       <router-link to="/favorites" class="btn small">收藏</router-link>
       <router-link :to="{path:'/',query:{login:'1'}}" class="btn small">登入</router-link>
     </header>
@@ -118,7 +119,7 @@ const app = useApp()
 const route = useRoute()
 const offline = ref(!navigator.onLine)
 const router = useRouter()
-const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage', 'favorites'].includes(String(route.name)))
+const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage', 'favorites', 'device-albums', 'device-album'].includes(String(route.name)))
 function syncCatalogScope() {
   catalogOwner.value = (authState.isOwner || offline.value ? allowLocalCatalog(authState.isOwner) : '') || 'guest'
 }

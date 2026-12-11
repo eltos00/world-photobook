@@ -4,7 +4,7 @@
            @pointercancel="endHold" @pointerleave="endHold" @contextmenu="onContextMenu" @click.capture="guardClick">
     <router-link :to="`/album/${album.id}`" class="album-link" @keydown="onKey">
       <div class="media" @click="openAlbumCover($event, router, album)">
-        <Cover :album="album" :ratio="ratio" :width="mode === 'large' ? 900 : 480" />
+        <Cover web-album :album="album" :ratio="ratio" :width="mode === 'large' ? 900 : 480" />
         <div class="over gallery-chrome">
           <div class="tl">
             <FreeBadge :status="album.free_status" />

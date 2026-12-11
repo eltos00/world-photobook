@@ -3,7 +3,7 @@
     <div v-if="err" class="empty"><div class="serif">{{ err }}</div></div>
     <template v-if="a">
       <div class="top">
-        <div class="cover-wrap"><Cover :album="a" ratio="3 / 4" :width="900" /></div>
+        <div class="cover-wrap"><Cover web-album :album="a" ratio="3 / 4" :width="900" /></div>
         <div class="info">
           <div class="eyebrow">{{ a.source_name }}</div>
           <h1 class="serif">{{ a.title_zh || a.title }}</h1>
@@ -48,6 +48,7 @@
           </div>
           <div class="tools row">
             <button class="btn small" :disabled="checking" @click="checkLink"><Icon name="refresh" :size="14" />{{ checking ? '檢查中…' : '檢查連結' }}</button>
+            <button class="btn small" @click="coverOpen=true"><Icon name="image" :size="14" />自訂封面</button>
             <button class="btn small" @click="editOpen = true"><Icon name="tag" :size="14" />編輯分類與資訊</button>
             <button v-if="aiOn" class="btn small" @click="translate"><Icon name="sparkle" :size="14" />AI 翻譯標題</button>
           </div>
@@ -74,6 +75,12 @@
         <button class="btn primary" @click="saveEdit">儲存</button>
       </template>
     </Modal>
+    <Modal :open="coverOpen" title="自訂相簿封面" @close="coverOpen=false">
+      <p class="muted small">自訂封面只會保存在此裝置的瀏覽器。</p>
+      <label class="field">選取封面照片<input type="file" :accept="acceptedPhotoFiles" :disabled="coverBusy" @change="pickCustomCover" /></label>
+      <button class="btn small" :disabled="coverBusy" @click="saveCustomCover()">恢復原本封面</button>
+      <p v-if="coverError" role="alert">{{ coverError }}</p>
+    </Modal>
     <FolderPicker :open="folderOpen" :album-id="a?.id || 0" @close="folderOpen = false" @saved="load" />
   </div>
 </template>
@@ -90,6 +97,8 @@ import Shelf from '../components/Shelf.vue'
 import SourceWebLink from '../components/SourceWebLink.vue'
 import { get, patch, post } from '../api'
 import { useApp } from '../stores/app'
+import { catalogOwner } from '../people-catalog/store'
+import { acceptedPhotoFiles, changeWebAlbumCover } from '../photo-browsing/device-albums'
 const props = defineProps<{ id: string }>()
 const app = useApp()
 const router = useRouter()
@@ -99,6 +108,23 @@ const related = ref<any[]>([])
 const checking = ref(false)
 const editOpen = ref(false)
 const folderOpen = ref(false)
+const coverOpen = ref(false), coverBusy = ref(false), coverError = ref('')
+async function saveCustomCover(file?: File) {
+  coverBusy.value = true
+  coverError.value = ''
+  try {
+    await changeWebAlbumCover(catalogOwner.value, Number(props.id), file)
+    coverOpen.value = false
+    app.toast(file ? '已更新自訂封面' : '已恢復原本封面')
+  } catch { coverError.value = '無法儲存封面，請確認檔案可開啟及裝置空間充足。' }
+  finally { coverBusy.value = false }
+}
+function pickCustomCover(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void saveCustomCover(file)
+}
 const aiOn = ref(false)
 const linkName: Record<string, string> = { ok: '正常', broken: '已失效', temp_fail: '暫時無法連線', unchecked: '尚未檢查' }
 const ed = reactive({ title_zh: '', categories: [] as string[], country: '', shoot_location: '', free_status: '', published_at: '', confirm_adult: false })
