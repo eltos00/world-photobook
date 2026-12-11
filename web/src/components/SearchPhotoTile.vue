@@ -9,6 +9,7 @@
     </button>
     <div v-else class="failure">
       <p class="muted small">圖片載入失敗</p>
+      <button v-if="image.display && (image.originalUrl || image.highResolutionUrl)" type="button" class="btn small" @click="$emit('open')">在檢視器載入原圖</button>
       <button type="button" class="btn small" @click="retry++;failed=false">重新載入圖片</button>
       <a class="gold small" :href="image.sourcePageUrl" target="_blank" rel="noopener noreferrer">查看來源 ↗</a>
     </div>

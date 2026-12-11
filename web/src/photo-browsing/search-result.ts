@@ -39,6 +39,8 @@ export function normalizeSearchImage(raw:Record<string,unknown>) {
   const resultId=allowed ? key : 'preview:'+assetId
   return {resultId,assetId,imageUrl,thumbnailUrl,sourcePageUrl:page,sourceTitle:string(raw.sourceTitle || raw.title),
     sourceDomain:new URL(page).hostname,description:string(raw.description || raw.desc || raw.snippet),
+    source_text:raw.source_text_type==='post' ? string(raw.source_text) : '',source_text_type:raw.source_text_type==='post' ? 'post' : undefined,
+    article_summary:string(raw.article_summary || raw.article_excerpt),snippet:string(raw.snippet),
     width:source.imageWidth,height:source.imageHeight,searchEngine:string(raw.searchEngine || raw.engine || raw.provider),
     display:allowed,originalUrl:allowed ? source.originalUrl : '',previewUrl:allowed ? source.previewUrl : '',
     highResolutionUrl:allowed ? source.tiers.find(tier=>tier.kind==='high')?.url : undefined}

@@ -44,10 +44,11 @@ export function normKey(u: string) {
   try { x = new URL(u) } catch { return '' }
   const host = x.hostname.toLowerCase().replace(/^www\./, '')
   const path = x.pathname.replace(/[-_](\d{2,4}x\d{2,4}|w\d{2,4}|thumb|small|medium|large)(?=\.\w+$)/i, '')
-  if (PATH_ID.test(x.pathname) || PATH_ID_HOSTS.test(host)) return (host + path).toLowerCase()
-  // 查詢參數排序後保留（不轉小寫，部分網站的編碼區分大小寫）
-  const q = [...x.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('&')
-  return (host + path).toLowerCase() + (q ? '?' + q : '')
+  if (PATH_ID_HOSTS.test(host)) return host + path
+  // 部分來源使用相同檔名，實際照片由查詢參數區分。只移除追蹤參數。
+  for (const name of [...x.searchParams.keys()]) if (/^(utm_.*|fbclid|gclid)$/i.test(name)) x.searchParams.delete(name)
+  x.searchParams.sort()
+  return host + (x.search ? x.pathname + x.search : PATH_ID.test(x.pathname) ? path : x.pathname)
 }
 export const keysOf = (p: any) => [...new Set([p?.image_url, p?.large_url, p?.thumb_url].filter(Boolean).map(normKey).filter(Boolean))]
 
@@ -80,7 +81,7 @@ export async function findSr(p: any): Promise<SrItem | null> {
     const s = await tx('readonly')
     for (const k of keysOf(p)) {
       const hit = await done(s.index('keys').get(k)) as SrItem | undefined
-      if (hit) return hit
+      if (hit && keysOf(hit).includes(k)) return hit
     }
   } catch { /* 略過 */ }
   return null

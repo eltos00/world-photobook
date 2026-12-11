@@ -97,6 +97,8 @@ with sync_playwright() as playwright, TemporaryDirectory() as profile:
     page.get_by_role("button",name="檢視照片 "+PERSON+" Google").click()
     expect(page.locator(".iv [data-quality='thumb']").first).to_be_visible()
     page.keyboard.press("Escape")
+    for menu in page.get_by_label("更多照片操作",exact=True).all():
+        menu.click()
     page.get_by_role("button",name="加入人物相簿").click()
     expect(page.get_by_text("已加入人物相簿 1 張",exact=False)).to_be_visible()
     print("1 shared cards; raw 3, images 2, links 1; permitted original and provider thumbnail; manual album action",flush=True)

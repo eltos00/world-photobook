@@ -1,7 +1,7 @@
 export type PhotoKind = 'original' | 'high' | 'preview' | 'thumb' | 'ai'
 export type PhotoTier = { url: string; kind: PhotoKind }
 
-const restrictedHost = /(^|\.)(fbsbx\.com|fbcdn\.net|facebook\.com|fb\.com|cdninstagram\.com|instagram\.com|threads\.net|tiktokcdn\.com|tiktok\.com|tiktokcdn-us\.com)$/i
+const restrictedHost = /(^|\.)(fbsbx\.com|fbcdn\.net|facebook\.com|fb\.com|cdninstagram\.com|instagram\.com|threads\.net|threads\.com|tiktokcdn\.com|tiktok\.com|tiktokcdn-us\.com)$/i
 const url = (...values:unknown[]) => {
   for (const value of values) if (typeof value === 'string' && value) {
     try {

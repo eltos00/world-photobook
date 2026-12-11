@@ -24,9 +24,9 @@ def api(route):
     result = []
     if endpoint == "wp_owner_status":
         result = {"is_owner": True, "has_owner": True}
-    elif endpoint == "wp-free" and body.get("action") == "union":
+    elif body.get("action") in ("union","multi_search"):
         q = body["q"]
-        person = JP if body["region"] == "jp" else TW
+        person = JP if JP["name"] in q else TW
         calls.append(q)
         rows = []
         for i in [1, 2]:
@@ -34,6 +34,10 @@ def api(route):
                          "page_url": f"https://photos.example/{person['region']}/{i}", "image_url": f"https://photos.example/{person['region']}/{i}.svg",
                          "thumb_url": f"https://photos.example/{person['region']}/{i}-thumb.svg", "width": 540, "height": 900})
         result = {"items": rows, "totals": {"api_calls": 1}}
+    elif endpoint == "wp-gw" and body.get("kind") == "images":
+        result = {"ok":False,"api_calls":0,"switched":[{"reason":"no_key","message":"尚未設定 Brave 金鑰"}]}
+    elif body.get("action") in ("engine_stats","engines"):
+        result = {"engines":[{"key":"google_images","name":"Google","enabled":True,"ready":True}]}
     elif endpoint in ["wp-gw", "wp-person"] or (endpoint == "wp-search" and "person" in str(body)):
         research.append(body)
     return route.fulfill(json=result, headers=CORS)
@@ -52,14 +56,16 @@ def launch(browser, profile):
 
 def open_result(page, person, index=1):
     page.get_by_role("button",name=f"檢視照片 {person['name']} 測試照片 {index}",exact=True).click()
-    show_controls(page)
+    page.locator(".iv").wait_for()
 
 def show_controls(page):
     page.locator(".iv").wait_for()
     button=page.get_by_role("button",name="人物資訊",exact=True)
-    if not button.is_visible():
+    if not page.get_by_role("button",name="照片收藏選項").is_visible():
         page.locator(".iv").click(position={"x":180,"y":350})
-    expect(button).to_be_visible()
+    if not button.is_visible():
+        page.get_by_role("button",name="照片收藏選項").click()
+        return page.get_by_role("button",name="人物關聯資訊")
     return button
 
 def collect(page, person):
@@ -103,9 +109,7 @@ with sync_playwright() as playwright, TemporaryDirectory() as profile:
     assert heart.bounding_box()["width"]>=44 and heart.bounding_box()["height"]>=44
     heart.click()
     expect(page.get_by_role("button",name="取消收藏照片",exact=True)).to_have_attribute("aria-pressed","true")
-    page.get_by_role("button",name="下一張",exact=True).click()
-    page.wait_for_timeout(400)
-    show_controls(page)
+    page.get_by_role("button",name="下一筆搜尋結果",exact=True).click()
     expect(page.locator(".iv .photo-heart")).to_have_attribute("aria-pressed","false")
     page.keyboard.press("Escape")
     ctx.close()
@@ -140,6 +144,8 @@ with sync_playwright() as playwright, TemporaryDirectory() as profile:
     page.goto(BASE+"#/people/"+TW["id"])
     page.get_by_role("button",name="搜尋歷史",exact=True).click()
     page.get_by_role("button",name="查看已保存結果").first.click()
+    for menu in page.get_by_label("更多照片操作",exact=True).all():
+        menu.click()
     page.get_by_role("button",name="加入人物相簿",exact=True).first.click()
     expect(page.get_by_text("已加入人物相簿 1 張",exact=False)).to_be_visible()
     open_result(page,TW)
@@ -170,6 +176,8 @@ with sync_playwright() as playwright, TemporaryDirectory() as profile:
     expect(page.get_by_role("button",name=f"檢視照片 {TW['name']} 測試照片 1",exact=True)).to_be_visible()
     open_result(page,TW)
     more=page.get_by_role("button",name="照片收藏選項")
+    if not more.is_visible():
+        page.locator(".iv").click(position={"x":180,"y":350})
     more.click()
     page.get_by_label("新相簿名稱",exact=True).fill("測試自訂相簿")
     page.get_by_role("button",name="建立新相簿並加入").click()

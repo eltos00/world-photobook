@@ -13,6 +13,9 @@ BASE=os.getenv('WP_TEST_ORIGIN','http://127.0.0.1:5296/').rstrip('/')+'/'
 SOURCE='https://example.org/article'
 THUMB='https://imgs.search.brave.com/regression/'
 ENDPOINT='https://api.search.brave.com/res/v1/images/search'
+GALLERY='https://gallery.example.org'
+PAGES=[GALLERY+'/gallery-a',GALLERY+'/gallery-b',GALLERY+'/unknown']
+POST='海邊攝影練習 🌊 #清晨光線\n'+('保留來源換行與文字，可點擊展開閱讀。'*10)+'\n來源最後一行'
 
 with sync_playwright() as playwright:
     browser=playwright.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
@@ -53,6 +56,12 @@ with sync_playwright() as playwright:
                         {'page_url':'https://example.com/p/unrelated/','type':'web','title':'無關外站','thumb':THUMB+'ignored.png'},
                     ]
                     return route.fulfill(json={'ok':True,'items':rows,'raw':4,'api_calls':1})
+                if mode=='album':
+                    rows=[{'page_url':url,'title':title,'description':'已保存的搜尋摘要',
+                           'thumb':f'https://encrypted-tbn0.gstatic.com/regression/source-{i}.png',
+                           'image_url':f'{GALLERY}/a-1.png' if i==0 else f'{GALLERY}/b-1.png' if i==1 else ''}
+                          for i,(url,title) in enumerate(zip(PAGES,('海岸攝影相簿','山區攝影相簿','只有合法縮圖')))]
+                    return route.fulfill(json={'ok':True,'items':rows,'raw':3,'api_calls':1})
                 if mode=='large':
                     rows=[{'page_url':SOURCE,'title':f'風景 {index}','thumb':THUMB+f'wall-{index}.png'} for index in range(99)]
                     return route.fulfill(json={'ok':True,'items':[*rows,rows[0]],'raw':100,'api_calls':1})
@@ -174,22 +183,20 @@ with sync_playwright() as playwright:
     title=restored.get_attribute('aria-label')
     restored.click()
     expect(page.locator('.iv .ttl .name')).to_have_text(title)
-    page.keyboard.press('h')
     expect(page.get_by_role('button',name='人物資訊',exact=True)).to_have_count(0)
+    expect(page.get_by_role('button',name='網頁標題',exact=True)).to_have_count(0)
     expect(page.get_by_role('button',name='收藏照片',exact=True)).to_be_visible()
-    page.get_by_role('button',name='網頁標題',exact=True).click()
-    source_panel=page.get_by_role('complementary',name='網頁標題')
-    expect(source_panel.locator('.source-title')).to_have_text(title)
-    expect(source_panel.get_by_role('link',name='開啟原始網頁',exact=False)).to_have_attribute('href',SOURCE)
-    source_panel.get_by_role('button',name='收合',exact=True).click()
-    page.get_by_role('button',name='下一張',exact=True).click()
-    page.wait_for_function("(previous) => document.querySelector('.iv .ttl .name')?.textContent !== previous",arg=title)
-    next_title=page.locator('.iv .ttl .name').text_content()
-    if not page.get_by_role('button',name='網頁標題',exact=True).is_visible():
-        page.keyboard.press('h')
-    page.get_by_role('button',name='網頁標題',exact=True).click()
-    expect(source_panel.locator('.source-title')).to_have_text(next_title)
-    print('探索檢視器顯示完整來源網頁標題，切換照片時更新，收藏保留',flush=True)
+    caption=page.locator('.iv .source-caption')
+    expect(caption).to_have_text(title)
+    expect(page.locator('.iv .origin-page')).to_have_attribute('href',SOURCE)
+    caption.click()
+    expect(caption).to_have_attribute('aria-expanded','true')
+    caption.click()
+    expect(caption).to_have_attribute('aria-expanded','false')
+    page.locator('.iv').focus()
+    page.keyboard.press('ArrowRight')
+    expect(page.locator('.iv .source-count')).to_have_text('2 / ?')
+    print('探索檢視器直接顯示來源文字，展開、收合與來源內翻頁正常',flush=True)
     page.keyboard.press('Escape')
     expect(page.get_by_label('照片檢視器')).to_have_count(0)
     page.get_by_role('button',name='歷史探索',exact=True).click()
@@ -244,6 +251,115 @@ with sync_playwright() as playwright:
     assert len(calls)==before+2
     print('舊紀錄補建 16 張照片，僅重送 2 次當時有效的 Google 圖片查詢；再開同一筆不呼叫 API',flush=True)
 
+    # 模擬允許跨來源讀取、提供圖像授權與順序的公開來源。
+    def landscape(seed, width, height, soften=False):
+        return base64.b64decode(page.evaluate("""([seed,w,h,soften])=>{
+          const c=document.createElement('canvas');c.width=w;c.height=h;
+          const ctx=c.getContext('2d');
+          if(soften) ctx.filter='blur(12px)';
+          const sky=ctx.createLinearGradient(0,0,0,h);
+          sky.addColorStop(0,seed%2?'#183977':'#854c7d');
+          sky.addColorStop(.52,'#e9a280');sky.addColorStop(1,'#286776');
+          ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+          ctx.fillStyle='#ffd4a4';ctx.beginPath();ctx.arc(w*.7,h*.36,w*.08,0,Math.PI*2);ctx.fill();
+          for(let i=0;i<4;i++){ctx.fillStyle=['#69496f','#35486a','#24475a','#162e41'][i];
+            ctx.beginPath();ctx.moveTo(0,h*(.57+i*.10));ctx.lineTo(w*.32,h*(.43+i*.12));
+            ctx.lineTo(w*.66,h*(.64+i*.08));ctx.lineTo(w,h*(.49+i*.12));ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.fill();}
+          return c.toDataURL().split(',')[1];
+        }""",[seed,width,height,soften]))
+    sharp=[landscape(1,640,820),landscape(2,640,820)]
+    blurred=landscape(1,300,380,True)
+    origin_requests=[]
+    def gallery_source(route):
+        path=urlparse(route.request.url).path
+        origin_requests.append(path)
+        if path in ('/gallery-a','/gallery-b'):
+            slug=path[-1]
+            count=6 if slug=='a' else 2
+            records=[
+                {'@type':'ImageGallery','numberOfItems':count,'image':[{'@type':'ImageObject','name':f'{slug.upper()} 第 {i} 張',
+                 'contentUrl':f'/{slug}-{i}.png','thumbnailUrl':f'/preview-{slug}-{i}.png',
+                 'license':'https://creativecommons.org/publicdomain/zero/1.0/',
+                 'width':640,'height':820} for i in range(1,count+1)]},
+                {'@type':'SocialMediaPosting','articleBody':POST if slug=='a' else '第二篇來源摘要'},
+            ]
+            return route.fulfill(content_type='text/html', headers={'Access-Control-Allow-Origin':'*'},
+                 body='<article><script type="application/ld+json">'+json.dumps(records)+'</script></article>')
+        if path=='/unknown' or path=='/b-2.png':
+            return route.fulfill(status=404,body='')
+        if path.startswith('/preview-'):
+            return route.fulfill(body=blurred,content_type='image/png')
+        if path=='/a-1.png':
+            time.sleep(.45)
+        return route.fulfill(body=sharp[0 if path.startswith('/a') else 1],content_type='image/png')
+    context.route(GALLERY+'/**',gallery_source)
+    context.route('https://encrypted-tbn0.gstatic.com/regression/source-*.png',
+                  lambda route:route.fulfill(body=blurred,content_type='image/png'))
+    mode='album'
+    reopen()
+    page.get_by_label('結果類型').select_option('images')
+    page.get_by_label('探索深度').select_option('custom')
+    page.get_by_label('API 次數上限').fill('1')
+    page.get_by_label('搜尋引擎').select_option('google')
+    page.get_by_label('搜尋關鍵字').fill('六張來源驗收')
+    page.get_by_role('button',name='開始探索').click()
+    expect(wall.get_by_role('button',name='海岸攝影相簿')).to_be_visible()
+    wall.get_by_role('button',name='海岸攝影相簿').click()
+    iv=page.locator('.iv')
+    count=iv.locator('.source-count')
+    expect(count).to_have_text('1 / 6')
+    expect(iv.locator('.slide').first.locator('img')).to_have_js_property('naturalWidth',640)
+    assert '/a-3.png' not in origin_requests and '/preview-a-3.png' not in origin_requests
+    expect(iv.locator('.source-caption')).to_have_text(POST)
+    iv.locator('.source-caption').click()
+    expect(iv.locator('.source-caption')).to_have_attribute('aria-expanded','true')
+    if os.getenv('WP_MOBILE_CAPTURE'):
+        iv.locator('.source-caption').click()
+        page.screenshot(path=os.environ['WP_MOBILE_CAPTURE'])
+    def swipe(x1,x2):
+        page.mouse.move(x1,380)
+        page.mouse.down()
+        page.mouse.move(x2,380,steps=8)
+        page.mouse.up()
+    for i in range(2,7):
+        swipe(385,100)
+        expect(count).to_have_text(f'{i} / 6')
+    swipe(385,100)
+    expect(count).to_have_text('6 / 6')
+    assert iv.locator('.ui.bottom').is_hidden()
+    page.keyboard.press('h')
+    expect(iv.locator('.count')).to_have_text('搜尋結果 1 / 3')
+    iv.get_by_role('button',name='收藏照片',exact=True).click()
+    expect(iv.get_by_role('button',name='取消收藏照片',exact=True)).to_be_visible()
+    iv.get_by_role('button',name='下一筆搜尋結果').click()
+    expect(count).to_have_text('1 / 2')
+    expect(iv.get_by_role('button',name='收藏照片',exact=True)).to_be_visible()
+    iv.get_by_label('搜尋結果位置').evaluate("(slider)=>{slider.value=2; slider.dispatchEvent(new Event('input',{bubbles:true}))}")
+    expect(count).to_have_text('1 / ?')
+    expect(iv.locator('.slide').first.locator('[data-quality=thumb]')).to_be_visible()
+    expect(iv.locator('.origin-page')).to_have_attribute('href',PAGES[2])
+    swipe(385,100)
+    expect(count).to_have_text('1 / ?')
+    page.keyboard.press('h')
+    iv.get_by_label('搜尋結果位置').evaluate("(slider)=>{slider.value=0; slider.dispatchEvent(new Event('input',{bubbles:true}))}")
+    expect(count).to_have_text('6 / 6')
+    expect(iv.get_by_role('button',name='取消收藏照片',exact=True)).to_be_visible()
+    iv.focus()
+    page.keyboard.press('+')
+    swipe(385,100)
+    expect(count).to_have_text('6 / 6')
+    page.go_back()
+    expect(iv).to_have_count(0)
+    page.reload()
+    page.get_by_role('button',name='歷史探索',exact=True).click()
+    page.locator('.history-open').filter(has_text='六張來源驗收').click()
+    wall.get_by_role('button',name='海岸攝影相簿').click()
+    expect(count).to_have_text('6 / 6')
+    expect(iv.get_by_role('button',name='取消收藏照片',exact=True)).to_be_visible()
+    assert origin_requests.count('/gallery-a')==1
+    page.keyboard.press('Escape')
+    print('六張來源相簿：滑動、邊界、獨立計數、來源文字、縮圖還原、縮放拖曳、收藏隔離、返回及重新開啟均通過',flush=True)
+
     mode='large'
     reopen()
     page.get_by_label('結果類型').select_option('images')
@@ -262,7 +378,8 @@ with sync_playwright() as playwright:
     last.scroll_into_view_if_needed()
     assert last.locator('img').evaluate('async image=>{await image.decode();return image.naturalWidth}')>0
     last.click()
-    expect(page.get_by_label('照片檢視器').locator('.ttl .tiny')).to_have_text('99 / 99')
+    expect(page.get_by_label('照片檢視器').locator('.ttl .tiny')).to_have_text('搜尋結果 1 / 1')
+    expect(page.locator('.iv .source-count')).to_have_text('99 / ?')
     assert len(calls)==before+1
     print('手機沉浸照片牆完整排列 99 張，滑到底可直接開啟第 99 張，沒有新增搜尋請求',flush=True)
 

@@ -234,7 +234,7 @@
 
     </div>
 
-    <ImmersiveViewer v-if="viewerOpen" :photos="viewerList" :start="viewerStart" :title="viewerTitle" :actions="[{ key: 'related', label: '相關圖片' }]"
+    <ImmersiveViewer v-if="viewerOpen" source-mode :photos="viewerList" :start="viewerStart" :title="viewerTitle" :actions="[{ key: 'related', label: '相關圖片' }]"
       @action="onViewerAction" @close="viewerOpen = false" />
   </div>
 </template>
@@ -703,10 +703,8 @@ function keysFrom(p: any) {
   if (words.length >= 2) ks.push(words.slice(0, 2).join(' '))
   return [...new Set(ks)].slice(0, 5)
 }
-function onViewerAction(key: string, i: number) {
+function onViewerAction(key: string, _index: number, p: Record<string, unknown>) {
   if (key !== 'related') return
-  const p = viewerList.value[i]
-  if (!p) return
   relKeys.value = keysFrom(p)
   const q = relKeys.value[0]
   if (!q) { app.toast('這張照片沒有可用的標題，無法推薦相關圖片'); return }

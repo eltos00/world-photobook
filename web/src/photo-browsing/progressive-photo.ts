@@ -2,7 +2,7 @@ import { shallowReactive } from 'vue'
 import type { PhotoTier } from './photo-source'
 
 export type DecodedPhoto = PhotoTier & { image:HTMLImageElement; width:number; height:number }
-export type PhotoFailure = PhotoTier & { reason:'network'|'decode' }
+export type PhotoFailure = PhotoTier & { reason:'network'|'decode'|'timeout' }
 type Frame = { base?:DecodedPhoto; extra?:DecodedPhoto; failures:PhotoFailure[]; settled:boolean }
 type Job = { key:string; main:boolean; frame:Frame; controller:AbortController; extra?:AbortController }
 
@@ -14,8 +14,10 @@ function decode(tier:PhotoTier,signal:AbortSignal,priority:'high'|'low'|'auto') 
     image.fetchPriority=priority
     image.alt=''
     image.draggable=false
-    const detach=()=>{ image.onload=null; image.onerror=null; signal.removeEventListener('abort',abort) }
-    const abort=()=>{ detach(); image.removeAttribute('src'); reject('aborted') }
+    let timer:number
+    const detach=()=>{ clearTimeout(timer); image.onload=null; image.onerror=null; signal.removeEventListener('abort',abort) }
+    const stop=(reason:'aborted'|'timeout')=>{ detach(); image.removeAttribute('src'); reject(reason) }
+    const abort=()=>stop('aborted')
     image.onerror=()=>{ detach(); reject('network') }
     image.onload=async()=>{
       try {
@@ -27,6 +29,7 @@ function decode(tier:PhotoTier,signal:AbortSignal,priority:'high'|'low'|'auto') 
     }
     if (signal.aborted) return abort()
     signal.addEventListener('abort',abort,{once:true})
+    timer=window.setTimeout(()=>stop('timeout'),8000)
     image.src=tier.url
   })
 }
@@ -51,7 +54,7 @@ export function progressivePhotos() {
       const prior=jobs.get(index)
       const reusable=prior?.key===key ? prior : undefined
       if (reusable && (!main || reusable.main || reusable.frame.base?.url===tiers[0]?.url)) continue
-      const previous=reusable?.frame.base
+      const previous=prior?.frame.base && tiers.some(tier=>tier.url===prior.frame.base?.url) ? prior.frame.base : undefined
       if (prior) discard(index)
       const controller=new AbortController()
       const frame=shallowReactive<Frame>({base:previous,failures:[],settled:false})
@@ -59,14 +62,19 @@ export function progressivePhotos() {
       const signal=controller.signal
       jobs.set(index,job)
       frames.set(index,frame)
-      const candidates=!main && tiers.some(tier=>tier.kind==='high') ? tiers.filter(tier=>tier.kind!=='original') : tiers
+      const preview=tiers.find(tier=>tier.kind==='thumb') || tiers.find(tier=>tier.kind==='preview')
+      const candidates=!main && preview ? [preview] : !main ? tiers.slice(0,1) : tiers
       const requests=new Map<string,Promise<DecodedPhoto | undefined>>()
       const previousRank=previous ? candidates.findIndex(tier=>tier.url===previous.url) : -1
       let best=previousRank<0 ? Infinity : previousRank
       if (previous && previousRank>=0) requests.set(previous.url,Promise.resolve(previous))
       const request=(tier:PhotoTier,rank:number,priority:'high'|'low'|'auto')=>{
         if (!requests.has(tier.url)) requests.set(tier.url,decode(tier,signal,priority).then(result=>{
-          if (!signal.aborted && rank<best) { best=rank; frame.base=result }
+          if (!signal.aborted && rank<best) {
+            const old=frame.base
+            const getsSharper=!old || result.kind==='original' || result.kind==='ai' || Math.max(result.width,result.height)>=Math.max(old.width,old.height)
+            if (getsSharper) { best=rank; frame.base=result }
+          }
           return result
         }).catch(reason=>{
           if (!signal.aborted) frame.failures=[...frame.failures,{...tier,reason}]
@@ -77,9 +85,9 @@ export function progressivePhotos() {
       void (async()=>{
         const first=candidates[0]
         if (!first) { frame.settled=true; return }
-        const primary=request(first,0,index===current ? 'high' : 'low')
         const cached=candidates.slice(1).find(tier=>tier.kind==='thumb') || candidates.slice(1).find(tier=>tier.kind==='preview')
-        if (cached) void request(cached,candidates.indexOf(cached),'auto')
+        if (cached) void request(cached,candidates.indexOf(cached),'high')
+        const primary=request(first,0,main && !cached ? 'high' : 'auto')
         if (!await primary) for (let i=1;i<candidates.length && !signal.aborted;i++) if (await request(candidates[i],i,'auto')) break
         if (!signal.aborted) frame.settled=true
       })()
