@@ -57,6 +57,9 @@ def launch(browser, profile):
 def open_result(page, person, index=1):
     page.get_by_role("button",name=f"檢視照片 {person['name']} 測試照片 {index}",exact=True).click()
     page.locator(".iv").wait_for()
+    if not page.get_by_role("button",name="照片收藏選項").is_visible():
+        page.keyboard.press("h")
+    expect(page.locator(".iv .photo-heart")).to_be_visible()
 
 def show_controls(page):
     page.locator(".iv").wait_for()

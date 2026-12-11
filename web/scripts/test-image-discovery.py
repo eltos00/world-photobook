@@ -357,6 +357,20 @@ with sync_playwright() as playwright:
     expect(count).to_have_text('6 / 6')
     expect(iv.get_by_role('button',name='取消收藏照片',exact=True)).to_be_visible()
     assert origin_requests.count('/gallery-a')==1
+    fullscreen=iv.get_by_role('button',name='切換瀏覽器原生全螢幕')
+    fullscreen.click()
+    page.wait_for_function("document.fullscreenElement?.classList.contains('iv')")
+    fullscreen.click()
+    page.wait_for_function("!document.fullscreenElement")
+    slider=iv.get_by_label('搜尋結果位置')
+    slider.evaluate("""slider=>{
+      for(const index of [1,2,0]) {
+        slider.value=index;
+        slider.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    }""")
+    expect(count).to_have_text('6 / 6')
+    expect(iv.locator('.slide').first.locator('img')).to_have_attribute('src',GALLERY+'/a-6.png')
     page.keyboard.press('Escape')
     print('六張來源相簿：滑動、邊界、獨立計數、來源文字、縮圖還原、縮放拖曳、收藏隔離、返回及重新開啟均通過',flush=True)
 
