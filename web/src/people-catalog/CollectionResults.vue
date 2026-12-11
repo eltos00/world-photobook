@@ -12,13 +12,19 @@
       <div v-for="{hit,image} in pictures" :key="hit.id" class="result">
         <SearchPhotoTile :image="image" :badge="image.display ? '可站內檢視' : '來源縮圖'" @open="$emit('open',pictures.map(viewerPicture),image.resultId)"
           @failed="record(hit.id,{failure:$event})" @loaded="clearFailure(hit.id)" />
-        <div class="row actions">
-          <button class="chip" :aria-pressed="favoriteIds.has(image.assetId)" @click="toggleFavorite(hit,image)">{{ favoriteIds.has(image.assetId) ? '取消收藏結果' : '收藏結果' }}</button>
-          <a :href="image.sourcePageUrl" class="chip" target="_blank" rel="noopener noreferrer">{{ image.display ? '來源' : '前往原站看原圖' }} ↗</a>
-          <button v-if="hit.photo" class="chip" :disabled="linked(hit)" @click="$emit('link',hit)">{{ linked(hit) ? '已加入' : hit.workId ? '加入指定作品' : '加入人物相簿' }}</button>
-          <button class="chip" @click="record(hit.id,{excluded:true})">排除</button>
+        <button class="tile-heart gallery-chrome" type="button" data-photo-controls
+          :aria-label="favoriteIds.has(image.assetId) ? '取消收藏結果' : '收藏結果'" :aria-pressed="favoriteIds.has(image.assetId)" @click="toggleFavorite(hit,image)">
+          <Icon name="heart" :size="19" :filled="favoriteIds.has(image.assetId)" />
+        </button>
+        <div class="row actions gallery-chrome" data-photo-controls>
+          <a :href="image.sourcePageUrl" class="tile-icon" aria-label="前往原始來源" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="16" /></a>
+          <details>
+            <summary class="tile-icon" aria-label="更多照片操作">⋯</summary>
+            <p class="muted tiny">{{ hit.matchStatus==='matched' ? '來源文字與人物相符' : '來源人物待確認' }}</p>
+            <button v-if="hit.photo" class="chip" :disabled="linked(hit)" @click="$emit('link',hit)">{{ linked(hit) ? '已加入' : hit.workId ? '加入指定作品' : '加入人物相簿' }}</button>
+            <button class="chip" @click="record(hit.id,{excluded:true})">排除</button>
+          </details>
         </div>
-        <p class="muted tiny">{{ hit.matchStatus==='matched' ? '來源文字與人物相符' : '來源人物待確認' }}</p>
       </div>
     </div>
     <details v-if="excluded.length" class="summary"><summary>已排除 {{ excluded.length }} 張</summary>
@@ -47,6 +53,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import Icon from '../components/Icon.vue'
 import SearchPhotoTile from '../components/SearchPhotoTile.vue'
 import { searchViewerPhoto, type SearchImage } from '../photo-browsing/search-result'
 import { collectionImage, collectionStats, type CollectionRun, type CollectionHit } from './collection'
@@ -116,5 +123,9 @@ function download(){
 <style scoped>
 .summary{padding:10px;margin:10px 0}.summary p{margin:5px 0}.results-wall{columns:2 145px;column-gap:8px}
 @media(min-width:900px){.results-wall{columns:4 180px}}
-.result{break-inside:avoid;margin-bottom:10px;padding:4px;border:1px solid var(--line);border-radius:8px}.actions{gap:4px}
+.result{position:relative;break-inside:avoid;margin-bottom:10px;padding:4px;border:1px solid var(--line);border-radius:8px}.actions{gap:4px;justify-content:flex-end;align-items:flex-start}
+.tile-heart,.tile-icon{display:grid;place-items:center;min-width:38px;min-height:36px;background:none;border:0;color:#ead4a7;cursor:pointer;list-style:none}
+.tile-icon::-webkit-details-marker{display:none}
+.tile-heart{position:absolute;top:9px;right:9px;border-radius:10px;background:#0009;color:#fff}
+.tile-heart[aria-pressed=true]{color:#e9c46a}
 </style>

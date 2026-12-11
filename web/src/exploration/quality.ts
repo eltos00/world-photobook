@@ -8,7 +8,7 @@ export type Result = {
   key:string; kind:'image'|'source'; url:string; thumb_url:string; image_url:string; page_url:string; author:string; provider:Provider;
   title:string; description:string; host:string; width:number; height:number; access:Access; display:boolean; analysis_allowed:boolean; license:string;
   topics:string[]; country:string; locale:string; album_title:string; site_name:string; alt_text:string; article_title:string;
-  at:number; date:string; caption?:string; favorite?:boolean; albumId?:number; summary?:boolean;
+  at:number; date:string; assetId?:string; source_text?:string; source_text_type?:string; article_summary?:string; caption?:string; favorite?:boolean; albumId?:number; summary?:boolean;
 }
 export type Preferences = {
   enabled:boolean; scores:Record<string,number>; favorites:Record<string,boolean>; blocked:string[]; excluded:Record<string,boolean>;
@@ -62,7 +62,7 @@ export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images',
   const access:Access = image ? image.display ? 'licensed' : 'thumbnail' : 'source'
   const title = text(raw.title) || (image ? host : '')
   if (!title && !socialScope) return null
-  const description = text(raw.desc || raw.description,500)
+  const description = typeof (raw.desc || raw.description) === 'string' ? (raw.desc || raw.description).trim().slice(0, 1000) : ''
   const articleTitle = text(raw.article_title)
   const alt = text(raw.alt_text)
   const key = image?.resultId || imageKey(url)
@@ -71,7 +71,7 @@ export function normalizeResult(raw:any, provider:Provider, kind:'web'|'images',
     provider,title:title || host,description,host,width:Math.max(0,Number(raw.width)||0),height:Math.max(0,Number(raw.height)||0),access,
     display:access==='licensed',analysis_allowed:access==='licensed',author:text(raw.author,220),license:licensed ? license : '',topics,country:intent.country,locale:intent.language,
     album_title:text(raw.album_title || articleTitle),site_name:text(raw.site_name)||host,
-    ...preservedPhotoText(raw), alt_text:alt || text(raw.altText),article_title:articleTitle || text(raw.articleTitle || raw.page_title),at:Date.now(),date:text(raw.date || raw.age || raw.published_at,48)}
+    ...preservedPhotoText(raw), assetId:image?.assetId, source_text:image?.source_text, source_text_type:image?.source_text_type, article_summary:image?.article_summary, alt_text:alt || text(raw.altText),article_title:articleTitle || text(raw.articleTitle || raw.page_title),at:Date.now(),date:text(raw.date || raw.age || raw.published_at,48)}
 }
 
 export function preferenceKeys(item:Result) {

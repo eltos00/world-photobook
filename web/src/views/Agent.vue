@@ -63,23 +63,34 @@
           </ul>
         </details>
       </header>
+      <p v-if="favoriteError && resultKind==='images'" class="small" role="alert">{{ favoriteError }}</p>
       <section v-if="resultKind==='images'" class="photo-wall" data-photo-wall aria-label="探索照片">
-        <article v-for="item in groupedPhotos" :key="item.key" class="tile">
+        <article v-for="item in groupedPhotos" :key="item.key" class="tile" :class="{ 'can-preview':canView(item) }">
           <button v-if="canView(item)" class="photo" @click="openPhoto(item)" :aria-label="photoTitle(item)">
             <img :src="item.thumb_url" :width="item.width || undefined" :height="item.height || undefined" :class="{'unsized':!item.width || !item.height}" loading="lazy" referrerpolicy="no-referrer" :alt="photoTitle(item)" @load="markThumbnail(item.key,true)" @error="markThumbnail(item.key,false)" />
           </button>
           <div v-else class="photo row muted" role="status">
             縮圖無法載入
             <button class="btn small" @click="retryThumbnail(item.key)">重試縮圖</button>
+            <button v-if="item.access==='licensed' && item.image_url" class="btn small" @click="openPhoto(item)">在檢視器載入原圖</button>
           </div>
           <div class="tile-controls gallery-chrome" data-photo-controls>
-            <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="gold" :title="photoTitle(item)">{{ photoTitle(item) }} ↗</a>
-            <small class="muted">{{ item.host }} · {{ accessLabels[item.access] }}<template v-if="item.license"> · {{ item.license }} {{ item.author }}</template></small>
-            <div class="row tabs" v-if="exploration.pref.enabled">
-              <button class="chip" @click="exploreFeedback(item,'like')">{{ (exploration.pref.favorites[item.key] || sessionFavorites.has(item.key)) ? '已喜歡' : '喜歡' }}</button>
-              <button class="chip" @click="exploreFeedback(item,'less')">減少此類</button>
-              <button class="chip" @click="exploreFeedback(item,'ignore')">不感興趣</button>
-            </div>
+            <small v-if="canView(item)" class="tile-quality">{{ item.access==='licensed' ? '預覽' : '搜尋縮圖' }}</small>
+            <button v-if="favoritePicture(tilePhoto(item))" type="button" class="tile-heart tile-icon"
+              :aria-label="isFavorite(item) ? '取消收藏結果' : '收藏結果'" :aria-pressed="isFavorite(item)" @click="toggleTileFavorite(item)">
+              <Icon name="heart" :size="19" :filled="isFavorite(item)" />
+            </button>
+            <a :href="item.page_url" target="_blank" rel="noopener noreferrer" class="tile-icon" :aria-label="'開啟原始來源 '+photoTitle(item)">
+              <Icon name="external" :size="16" />
+            </a>
+            <details v-if="exploration.pref.enabled" class="tile-more">
+              <summary class="tile-icon" aria-label="更多照片操作">⋯</summary>
+              <div>
+                <button class="chip" @click="exploreFeedback(item,'like')">{{ (exploration.pref.favorites[item.key] || sessionFavorites.has(item.key)) ? '已喜歡' : '喜歡' }}</button>
+                <button class="chip" @click="exploreFeedback(item,'less')">減少此類</button>
+                <button class="chip" @click="exploreFeedback(item,'ignore')">不感興趣</button>
+              </div>
+            </details>
           </div>
         </article>
         <p v-if="!photos.length && !lostPreviews && !exploration.running" class="muted small">{{ run.message }}</p>
@@ -157,7 +168,7 @@
       <span class="muted small">{{ run?.intent.query || quota || '搜尋相簿與照片' }}</span>
     </div>
 
-    <ImmersiveViewer v-if="viewer" :photos="viewer.items" :start="viewer.index" show-source-title
+    <ImmersiveViewer v-if="viewer" :photos="viewer.items" :start="viewer.index" source-mode
       @index="viewPhotoAt" @close="viewer=null" />
   </div>
 </template>
@@ -166,6 +177,8 @@
 import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { imageCounts } from '../photo-browsing/image-search-service'
+import Icon from '../components/Icon.vue'
+import { catalogChanged, catalogOwner, favoritePicture, photoFavorites, setPictureFavorite } from '../people-catalog/store'
 import AlbumCard from '../components/AlbumCard.vue'
 import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { agentExplorationMode } from '../photo-browsing/modes'
@@ -184,6 +197,27 @@ const blockedHost=ref('')
 const resultKind=ref<'images'|'sources'>('images')
 const broken=ref(new Set<string>())
 const copyState=ref('')
+const favoriteIds=ref(new Set<string>())
+const favoriteError=ref('')
+let favoriteRefresh=0
+async function refreshFavorites() {
+  const revision=++favoriteRefresh
+  try {
+    const entries=await photoFavorites()
+    if (revision===favoriteRefresh) favoriteIds.value=new Set(entries.map(item=>item.id))
+  } catch (error) { if (revision===favoriteRefresh) favoriteError.value=(error as Error).message }
+}
+watch([catalogChanged,catalogOwner],refreshFavorites,{immediate:true})
+function tilePhoto(photo:Result) { return {...photo,temp_display:photo.provider==='brave' && photo.access==='thumbnail'} }
+function isFavorite(photo:Result) {
+  const id=favoritePicture(tilePhoto(photo))?.id
+  return !!id && favoriteIds.value.has(id)
+}
+async function toggleTileFavorite(photo:Result) {
+  favoriteError.value=''
+  try { await setPictureFavorite(tilePhoto(photo),!isFavorite(photo)) }
+  catch (error) { favoriteError.value=(error as Error).message }
+}
 const viewer=ref<{items:Result[];index:number}|null>(null)
 const form=computed(()=>exploration.form)
 const run=computed(()=>exploration.runs[exploration.active])
@@ -264,8 +298,8 @@ function deleteEntry(entry:NonNullable<typeof run.value>) {
 const photoTitle=(item:Result)=>item.article_title || item.title || item.host
 function canView(item:Result) { return item.access!=='source' && item.thumb_url && !broken.value.has(item.key) }
 function openPhoto(photo:Result) {
-  const items=groupedPhotos.value.filter(canView)
-  viewer.value={items:items.map(item=>({...item,title:photoTitle(item)})),index:items.findIndex(item=>item.key===photo.key)}
+  const items=groupedPhotos.value.filter(item=>canView(item) || (item.access==='licensed' && !!item.image_url))
+  viewer.value={items:items.map(item=>({...tilePhoto(item),title:photoTitle(item)})),index:items.findIndex(item=>item.key===photo.key)}
   exploreFeedback(photo,'view')
 }
 function viewPhotoAt(index:number) {
@@ -322,9 +356,18 @@ onDeactivated(()=>{ void saveExploreForm(true); stopExploration() })
 .photo { width:100%; border:0; padding:0; background:#090909; color:inherit; cursor:zoom-in; display:block; }
 .photo img { display:block; width:100%; height:auto; }
 .photo img.unsized { aspect-ratio:auto 3 / 4; }
-.tile-controls { padding:7px; display:grid; gap:5px; min-width:0; }
-.tile-controls a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.83rem; }
-.tile-controls .chip { font-size:.72rem; padding:3px 6px; }
+.tile { position:relative; }
+.tile-controls { padding:2px 6px; display:flex; justify-content:flex-end; align-items:center; }
+.tile-icon { display:grid; place-items:center; min-width:40px; min-height:36px; color:#ead4a7; border:0; background:none; cursor:pointer; }
+.tile-heart[aria-pressed=true] { color:#e9c46a; }
+.can-preview .tile-heart,.tile-quality { position:absolute; top:5px; background:#0009; border-radius:10px; }
+.can-preview .tile-heart { right:5px; color:#fff; }
+.can-preview .tile-heart[aria-pressed=true] { color:#e9c46a; }
+.tile-quality { left:5px; padding:3px 5px; font-size:10px; color:#eee2c8; pointer-events:none; }
+.tile-more summary { list-style:none; }
+.tile-more summary::-webkit-details-marker { display:none; }
+.tile-more[open] div { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; }
+.tile-more .chip { font-size:.72rem; padding:3px 6px; }
 .series-select { max-width:min(64vw,260px); }
 .source-result,.history-row { margin:0 0 8px; }
 .source-result { display:grid; align-content:start; gap:6px; }

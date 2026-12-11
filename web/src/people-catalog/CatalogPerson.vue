@@ -114,7 +114,7 @@
           <button v-if="person.cloudId" class="btn small" @click="syncCloudPhotos">匯入已確認的雲端照片</button>
         </section>
       </template>
-      <ImmersiveViewer v-if="viewer" :photos="viewer.photos" :start="viewer.start" :title="person.name" @close="viewer=undefined" />
+      <ImmersiveViewer v-if="viewer" :photos="viewer.photos" :start="viewer.start" :source-mode="viewer.sourceMode" :title="person.name" @close="viewer=undefined" />
     </template>
     <Modal :open="editOpen" title="編輯本機人物資料" @close="editOpen=false">
       <label class="field">姓名<input v-model.trim="draft.name" class="input"/></label>
@@ -173,7 +173,7 @@ const searchRun=shallowRef<CollectionRun>()
 const restoredRun=shallowRef<CollectionRun>()
 const resultsArea=ref<HTMLElement>()
 type ViewerItem=(Photo|ReturnType<typeof searchViewerPhoto>) & {matchedPersonId?:string;matchStatus?:string}
-const viewer=shallowRef<{photos:ViewerItem[];start:number}>()
+const viewer=shallowRef<{photos:ViewerItem[];start:number;sourceMode:boolean}>()
 const cloudMatches=shallowRef<{id:number;name_zh?:string;name_original?:string}[]>([])
 const cover=computed(()=>photos.value.find(p=>p.id===person.value?.cover) || photos.value[0])
 const names=computed(()=>person.value ? [...new Set(personNames(person.value))] : [])
@@ -218,7 +218,7 @@ function viewCatalogCover(){
   const cover=person.value?.catalogCover
   if (cover?.image) openPhoto([{...searchViewerPhoto(cover.image),author:cover.author,license:cover.license} as ViewerItem])
 }
-function openPhoto(items:ViewerItem[],id?:string){if(items.length) viewer.value={photos:items.map(photo=>'assetId' in photo ? photo : {...photo,matchedPersonId:props.id,matchStatus:'confirmed'}),start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0}}
+function openPhoto(items:ViewerItem[],id?:string){if(items.length) viewer.value={photos:items.map(photo=>'assetId' in photo ? photo : {...photo,matchedPersonId:props.id,matchStatus:'confirmed'}),start:id ? Math.max(0,items.findIndex(p=>p.id===id)) : 0,sourceMode:!!id && items.every(photo=>'assetId' in photo)}}
 function openCollection(bookId?:string,entry?:CollectionRun) {
   selectedWork.value=bookId
   resumeRun.value=entry

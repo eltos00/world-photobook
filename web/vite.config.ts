@@ -45,7 +45,7 @@ export default defineConfig({
           { urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/(?:models|mp)\/[^/]+$/.test(url.pathname),
             handler: 'CacheFirst', options: { cacheName: 'wp-local-model-assets-v8', cacheableResponse: { statuses: [200] } } },
           { urlPattern: ({ url, request }) => request.mode === 'cors' && url.origin === 'https://upload.wikimedia.org' && /\/\d+px-/.test(url.pathname),
-            handler: 'CacheFirst', options: { cacheName: 'wp-thumbs-cors-v2', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [200] } } }
+            handler: 'StaleWhileRevalidate', options: { cacheName: 'wp-thumbs-cors-v2', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [200] } } }
         ]
       }
     })
