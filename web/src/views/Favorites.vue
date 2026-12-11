@@ -92,7 +92,7 @@
 </template>
 <script setup lang="ts">
 import { srIndex } from '../srstore'
-import { computed, onActivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onActivated, ref, shallowRef, watch } from 'vue'
 import AlbumGrid from '../components/AlbumGrid.vue'
 import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
@@ -101,10 +101,18 @@ import ImmersiveViewer from '../components/ImmersiveViewer.vue'
 import { catalogChanged, favoriteAlbums, photoFavorites, type FavoriteAlbum, type FavoritePicture, type PhotoFavorite } from '../people-catalog/store'
 import { authState, api, del, get, patch, post } from '../api'
 import { useApp } from '../stores/app'
+import { useRoute } from 'vue-router'
 defineOptions({ name: 'Favorites' })
 const app = useApp()
+const route = useRoute()
 const types = computed(()=>[{key:'photo',label:'照片'},...(authState.isOwner ? [{ key: 'album', label: '寫真集' }, { key: 'person', label: '女星' }, { key: 'source', label: '來源網站' }] : [])])
-const type = ref('photo')
+const type = ref(route.query.tab === 'album' && authState.isOwner ? 'album' : 'photo')
+watch([() => route.query.tab, () => authState.isOwner], ([tab, owner]) => {
+  if (route.name === 'favorites' && tab === 'album' && owner && type.value !== 'album') {
+    type.value = 'album'
+    void load()
+  }
+})
 const photoAlbum=ref('')
 const localPhotos=shallowRef<PhotoFavorite[]>([])
 const localAlbums=shallowRef<FavoriteAlbum[]>([])
@@ -115,7 +123,6 @@ async function loadPhotos(){
   catch(error){app.toast((error as Error).message,'error')}
 }
 watch(catalogChanged,loadPhotos)
-onActivated(loadPhotos)
 const items = ref<any[]>([]); const tags = ref<string[]>([]); const folders = ref<any[]>([]); const unfiled = ref(0)
 const folder = ref<number | null>(null); const tag = ref(''); const q = ref(''); const loading = ref(false)
 const selecting = ref(false); const picked = ref<number[]>([]); const moveTo = ref<number | null>(null); const batchTag = ref(''); const newFolder = ref('')
@@ -153,7 +160,10 @@ async function importFavs(e: Event) {
   catch (err: any) { app.toast(err.message, 'error') }
 }
 async function unfavSource(id: number) { await del(`/favorites/source/${id}`); load() }
-onMounted(load)
+watch(() => app.albumRevision, () => {
+  if (route.name === 'favorites' && type.value === 'album') void load()
+})
+onActivated(load)
 </script>
 <style scoped>
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 8px 0 18px; overflow-x: auto; }

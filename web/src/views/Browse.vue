@@ -27,14 +27,16 @@
         </select>
       </div>
     </div>
-    <AlbumGrid :items="items" :loading="loading" :done="done" :total="total" @more="more" />
+    <Shelf v-if="showPinned && pinned.length" title="已收藏寫真" :items="pinned" to="/favorites?tab=album" />
+    <AlbumGrid :items="showPinned ? unpinned : items" :loading="loading" :done="done" :total="total" @more="more" />
   </div>
 </template>
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, onActivated, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AlbumGrid from '../components/AlbumGrid.vue'
-import { get } from '../api'
+import { authState, get, type AlbumCard } from '../api'
+import Shelf from '../components/Shelf.vue'
 import { usePaged } from '../paged'
 import { useApp } from '../stores/app'
 defineOptions({ name: 'Browse' })
@@ -45,6 +47,25 @@ const f = reactive({ category: [] as string[], country: '', free: '', sort: 'rel
 const seed = Math.floor(Math.random() * 1e6)
 const { items, total, loading, done, reset, more } = usePaged(page =>
   get('/albums', { category: f.category, country: f.country, free: f.free, sort: f.sort, source_id: f.source || undefined, page, page_size: 30, seed }))
+const showPinned = computed(() => authState.isOwner && !f.category.length && !f.country && !f.source && !f.free)
+const pinnedAlbums = ref<AlbumCard[]>([])
+const pinned = computed(() => pinnedAlbums.value.filter(album =>
+  !app.deletedAlbumIds[album.id] && app.albumFavoriteChanges[album.id] !== false))
+const pinnedIds = computed(() => new Set(pinned.value.map(album => album.id)))
+const unpinned = computed(() => items.value.filter(album => !pinnedIds.value.has(album.id)))
+let favoriteRequest = 0
+async function loadPinned() {
+  const request = ++favoriteRequest
+  if (!showPinned.value || route.name !== 'browse') return
+  try {
+    const favorites = await get('/favorites', { type: 'album' })
+    if (request !== favoriteRequest || route.name !== 'browse' || !showPinned.value) return
+    pinnedAlbums.value = (favorites.items as { album: AlbumCard }[]).flatMap(({ album }) =>
+      album && !album.missing ? [{ ...album, fav: true }] : [])
+  } catch { /* 一般相簿可繼續使用 */ }
+}
+watch([showPinned, () => app.albumRevision], loadPinned, { immediate: true })
+onActivated(loadPinned)
 const heading = computed(() => {
   const parts = [f.country ? app.countryName(f.country) : '', ...f.category.map(c => app.catName(c))].filter(Boolean)
   if (f.source) parts.push('指定來源')

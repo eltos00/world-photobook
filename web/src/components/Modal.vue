@@ -1,10 +1,10 @@
 <template>
   <teleport to="body">
     <transition name="fade">
-      <div v-if="open" class="mask" :class="{'no-selection':noSelection}" @contextmenu="guardSelection" @selectstart="guardSelection" @click.self="$emit('close')">
-        <div class="dlg panel" :style="{ maxWidth: width }" role="dialog" aria-modal="true">
+      <div v-if="open" class="mask" :class="{'no-selection':noSelection}" @contextmenu="guardSelection" @selectstart="guardSelection" @click.self="closeOnBackdrop && $emit('close')">
+        <div class="dlg panel" :style="{ maxWidth: width }" role="dialog" aria-modal="true" :aria-labelledby="titleId">
           <div class="hd">
-            <h3 class="serif">{{ title }}</h3>
+            <h3 :id="titleId" class="serif">{{ title }}</h3>
             <button class="icon-btn" aria-label="關閉" @click="$emit('close')"><Icon name="close" /></button>
           </div>
           <div class="bd"><slot /></div>
@@ -15,8 +15,10 @@
   </teleport>
 </template>
 <script setup lang="ts">
+import { useId } from 'vue'
 import Icon from './Icon.vue'
-const props=withDefaults(defineProps<{ open: boolean; title: string; width?: string; noSelection?: boolean }>(), { width: '560px' })
+const titleId = useId()
+const props=withDefaults(defineProps<{ open: boolean; title: string; width?: string; noSelection?: boolean; closeOnBackdrop?: boolean }>(), { width: '560px', closeOnBackdrop: true })
 function guardSelection(event:Event){
   if (props.noSelection && !(event.target as Element)?.closest('input,textarea,[contenteditable]')) event.preventDefault()
 }

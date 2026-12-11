@@ -17,6 +17,9 @@ export const useApp = defineStore('app', {
     theme: (localStorage.getItem('wp-theme') || 'blackgold') as string,
     viewMode: (localStorage.getItem('wp-view') || 'masonry') as 'masonry' | 'grid' | 'large',
     privateMode: sessionStorage.getItem('wp-private') === '1',
+    albumFavoriteChanges: {} as Record<number, boolean>,
+    deletedAlbumIds: {} as Record<number, boolean>,
+    albumRevision: 0,
     toasts: [] as { id: number; text: string; kind: string }[],
   }),
   getters: {
@@ -54,9 +57,19 @@ export const useApp = defineStore('app', {
       this.toasts.push({ id, text, kind })
       setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id) }, 3200)
     },
+    async deleteAlbumIndex(id: number) {
+      await del(`/albums/${id}`)
+      this.deletedAlbumIds[id] = true
+      this.albumRevision++
+      this.toast('已刪除相簿索引')
+    },
     async toggleFav(type: 'album' | 'person' | 'source' | 'photobook', id: number, on: boolean) {
       if (on) await post('/favorites', { type, id })
       else await del(`/favorites/${type}/${id}`)
+      if (type === 'album') {
+        this.albumFavoriteChanges[id] = on
+        this.albumRevision++
+      }
       if (on && !this.privateMode && this.settings.personalization !== false) {
         void import('../global-search/engine').then(({ recordSearchPreference })=>
           recordSearchPreference(type==='person'?'person':'favorite',type+':'+id,String(id))).catch(()=>undefined)
