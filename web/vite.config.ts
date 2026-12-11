@@ -1,7 +1,12 @@
 import { defineConfig } from 'vite'
+import { readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { version } from './package.json'
+
+const pdfPackage = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
 
 export default defineConfig({
   worker: { format: 'es' },
@@ -12,6 +17,32 @@ export default defineConfig({
       name: 'publish-version',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) })
+      },
+    },
+    {
+      name: 'publish-pdf-support',
+      configureServer(server) {
+        server.middlewares.use('/pdf-support', (request, response, next) => {
+          const match = request.url?.split('?')[0].match(/^\/(cmaps|standard_fonts|wasm|iccs)\/([a-z0-9_][a-z0-9_.-]*)$/i)
+          if (!match) return next()
+          try {
+            const bytes = readFileSync(join(pdfPackage, match[1], match[2]))
+            const mime = match[2].endsWith('.wasm') ? 'application/wasm' :
+              match[2].endsWith('.js') ? 'text/javascript' : 'application/octet-stream'
+            response.setHeader('Content-Type', mime)
+            response.end(bytes)
+          } catch { next() }
+        })
+      },
+      generateBundle() {
+        // 隨版本部署 PDF.js 的字型、CMap 與圖片解碼器，使用時由同站載入。
+        for (const group of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+          const directory = join(pdfPackage, group)
+          for (const entry of readdirSync(directory, { withFileTypes: true })) {
+            if (entry.isFile()) this.emitFile({ type: 'asset', fileName: `pdf-support/${group}/${entry.name}`, source: readFileSync(join(directory, entry.name)) })
+          }
+        }
+        this.emitFile({ type: 'asset', fileName: 'pdf-support/LICENSE', source: readFileSync(join(pdfPackage, 'LICENSE')) })
       },
     },
     VitePWA({

@@ -17,6 +17,10 @@
           <p v-if="notice" role="status">{{ notice }}</p>
         </div>
       </div>
+      <details v-if="documents.length" class="documents">
+        <summary>PDF 原檔（{{ documents.length }}）</summary>
+        <a v-for="{name, url} in documents" :key="url" class="gold" :href="url" :download="name">下載 {{ name }}</a>
+      </details>
       <div class="grid" data-photo-wall>
         <button v-for="(photo,i) in photos" :key="photo.index" type="button"
                 :aria-label="(choosing ? '設為封面 ' : '瀏覽 ') + photo.name" :disabled="busy" @click="select(i)">
@@ -40,6 +44,7 @@ const router = useRouter()
 const album = shallowRef<DeviceAlbum>()
 const photos = shallowRef<DevicePhoto[]>([])
 const thumbs = shallowRef<string[]>([])
+const documents = shallowRef<{ name: string; url: string }[]>([])
 const cover = ref(''), error = ref(''), notice = ref('')
 const loading = ref(true), busy = ref(false), choosing = ref(false)
 const viewing = shallowRef<{ images: { original_url: string; thumb_url: string; title: string; width: number; height: number; display: boolean }[]; start: number }>()
@@ -58,6 +63,8 @@ function clear() {
   thumbs.value.forEach(url => URL.revokeObjectURL(url))
   thumbs.value = []
   photos.value = []
+  documents.value.forEach(document => URL.revokeObjectURL(document.url))
+  documents.value = []
   if (cover.value) URL.revokeObjectURL(cover.value)
   cover.value = ''
   album.value = undefined
@@ -76,6 +83,7 @@ watch([catalogOwner, () => props.id], async ([owner,id], _, cleanup) => {
     album.value = data.album
     photos.value = data.photos
     thumbs.value = data.photos.map(photo => URL.createObjectURL(photo.thumbnail))
+    documents.value = data.documents.map(({ file }) => ({ name: file.name, url: URL.createObjectURL(file) }))
     updateCover(data.album.cover)
   } catch { if (current) error.value = '無法讀取本機相簿。' }
   finally { if (current) loading.value = false }
@@ -127,6 +135,8 @@ async function remove() {
 .cover-button { position:relative; }
 .cover-button input { position:absolute; inset:0; opacity:0; width:100%; cursor:pointer; }
 .cover-button:focus-within { outline:2px solid var(--gold); }
+.documents { margin:0 0 12px; }
+.documents a { display:block; overflow-wrap:anywhere; padding:6px 0; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px; }
 .grid button { padding:0; border:0; background:var(--bg2); border-radius:10px; overflow:hidden; aspect-ratio:3/4; cursor:pointer; }
 .grid img { width:100%; height:100%; object-fit:cover; }
