@@ -5,7 +5,7 @@ export type PageMode = 'SEARCH_FORM' | 'SEARCH_RUNNING' | 'SEARCH_RESULTS' | 'GA
 export const agentExplorationMode = ref<PageMode>('SEARCH_FORM')
 export const imageSearchMode = ref<PageMode>('SEARCH_FORM')
 
-const galleries = new Set(['home', 'photos', 'browse', 'search', 'discovery', 'favorites', 'history', 'person', 'catalog-person', 'photobooks', 'album', 'ai-album'])
+const galleries = new Set(['home', 'photos', 'browse', 'search', 'discovery', 'favorites', 'history', 'person', 'catalog-person', 'photobooks', 'album', 'ai-album', 'device-album', 'device-albums'])
 const editors = new Set(['agent-tools', 'check', 'review', 'photo-review', 'sources', 'catalog-manage'])
 
 export function pageMode(name: string, view: unknown, viewerOpen: boolean): PageMode {

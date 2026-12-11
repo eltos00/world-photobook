@@ -65,7 +65,7 @@
           <div v-if="selecting" class="sel-grid">
             <label v-for="it in items" :key="it.favorite.id" class="sel" :class="{ on: picked.includes(it.favorite.id) }">
               <input v-model="picked" type="checkbox" :value="it.favorite.id" hidden />
-              <Cover :album="it.album" ratio="3 / 4" :width="300" /><span>{{ it.album.title }}</span>
+              <Cover web-album :album="it.album" ratio="3 / 4" :width="300" /><span>{{ it.album.title }}</span>
             </label>
           </div>
           <AlbumGrid v-else :items="items.map((i: any) => ({ ...i.album, fav: true }))" :loading="loading" empty-title="尚未收藏任何寫真" />

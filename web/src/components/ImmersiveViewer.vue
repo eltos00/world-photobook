@@ -55,7 +55,7 @@
       <div class="meta">
         <span class="q" :class="qualityClass">{{ qualityLabel }}</span>
         <a v-if="origLink" class="chip openorig ui-click" :href="origLink" target="_blank" rel="noopener noreferrer" @pointerdown.stop>開啟原圖 ↗</a>
-        <button v-if="cur.display === true && currentAsset?.kind === 'original' && !hugeBusy && !upg[idx]" class="chip" @click="tryUpgrade">尋找較大原圖</button>
+        <button v-if="!localOnly && cur.display === true && currentAsset?.kind === 'original' && !hugeBusy && !upg[idx]" class="chip" @click="tryUpgrade">尋找較大原圖</button>
         <span v-if="hugeStatus" class="muted small" role="status">{{ hugeStatus }}</span>
         <span v-if="shownDim"> · {{ shownDim }}</span><span v-else> · 解析度待確認</span>
         <details v-if="currentFrame?.failures.length" class="load-errors"><summary>載入紀錄</summary>
@@ -82,7 +82,7 @@
       <button v-if="srBusy" class="chip" @click="srCancel">取消</button>
       <button v-else class="chip" @click="srMsg = ''; srDetail = ''">關閉</button>
     </div>
-    <PhotoPersonTools v-if="!album && !advancedPerson" :photo="cur" :visible="ui" :src="src"
+    <PhotoPersonTools v-if="!localOnly && !album && !advancedPerson" :photo="cur" :visible="ui" :src="src"
       @advanced="advancedPerson=true" />
     <button v-if="advancedPerson && ui" class="return-person chip" @pointerdown.stop @click="advancedPerson=false">返回人物資料庫</button>
     <PersonaPanel v-if="advancedPerson && cur" :initially-open="true" :photo="cur" :src="src" :loaded="loaded" :visible="ui"
@@ -110,7 +110,7 @@ import { supportsPublicGallery, getPublicSourceGallery, cachedPublicGallery, cac
 import { commonsSource, type CommonsSource } from '../photo-browsing/commons-source'
 import { progressivePhotos, type DecodedPhoto } from '../photo-browsing/progressive-photo'
 
-const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean; routeManaged?: boolean; sourceMode?: boolean }>()
+const props = defineProps<{ photos: any[]; start?: number; title?: string; subtitle?: string; autoplay?: boolean; menu?: boolean; actions?: { key: string; label: string }[]; sameAlbum?: boolean; routeManaged?: boolean; sourceMode?: boolean; localOnly?: boolean }>()
 const emit = defineEmits<{ (e: 'close', idx: number): void; (e: 'index', idx: number): void; (e: 'menu'): void; (e: 'action', key: string, idx: number, photo: Record<string, unknown>): void; (e: 'controls', visible: boolean): void }>()
 
 const GAP = 24
@@ -197,7 +197,7 @@ const z = reactive({ s: 1, x: 0, y: 0 })
 const trackX = ref(0), pullY = ref(0)
 const advancedPerson=ref(false)
 watch(idx,()=>{advancedPerson.value=false})
-const ui = ref(!!props.sourceMode)
+const ui = ref(!!props.sourceMode || !!props.localOnly)
 watch(ui, visible => emit('controls', visible))
 const paging = ref(false)
 const playing = ref(!!props.autoplay)
@@ -253,7 +253,7 @@ const qualityLabel=computed(()=>{
 })
 const qualityClass=computed(()=>currentAsset.value?.kind || 'none')
 const licenseLink=computed(()=>typeof cur.value.license==='string' && /^https:\/\/creativecommons\.org\//i.test(cur.value.license) ? cur.value.license : '')
-const origLink=computed(()=>cur.value.age_review==='pending' || cur.value.age_review==='rejected' ? '' : currentSource.value.originLink)
+const origLink=computed(()=>props.localOnly || cur.value.age_review==='pending' || cur.value.age_review==='rejected' ? '' : currentSource.value.originLink)
 const shownDim=computed(()=>nat.value.w ? `${nat.value.w}×${nat.value.h}` : '')
 const srAvail=computed(()=>!!baseSrc.value && (!props.sourceMode || !onlySourcePreview.value))
 const srWhy=computed(()=>{

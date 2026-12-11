@@ -12,11 +12,25 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-const props = withDefaults(defineProps<{ album: any; width?: number; ratio?: string }>(), { width: 480, ratio: '3 / 4' })
+import { catalogOwner } from '../people-catalog/store'
+import { webAlbumCover, webAlbumCoversChanged } from '../photo-browsing/device-albums'
+const props = withDefaults(defineProps<{ album: any; width?: number; ratio?: string; webAlbum?: boolean }>(), { width: 480, ratio: '3 / 4' })
 const failed = ref(false)
 const loaded = ref(false)
-const triedDirect = ref(false)
+const local = ref('')
+watch([catalogOwner, () => props.webAlbum ? props.album?.id : undefined, webAlbumCoversChanged], async ([owner,id], _, cleanup) => {
+  let current = true
+  let url = ''
+  local.value = ''
+  cleanup(() => { current = false; if (url) URL.revokeObjectURL(url) })
+  if (!id) return
+  try {
+    const cover = await webAlbumCover(owner,id)
+    if (current && cover) local.value = url = URL.createObjectURL(cover)
+  } catch { /* 一般相簿封面仍可顯示 */ }
+}, { immediate: true })
 const src = computed(() => {
+  if (local.value) return local.value
   const a = props.album
   if (!a) return ''
   const u = a.cover_url || ''
@@ -24,10 +38,10 @@ const src = computed(() => {
   if (/upload\.wikimedia\.org\/.+\/\d+px-/.test(u)) return u.replace(/\/\d+px-/, `/${props.width > 600 ? 960 : 500}px-`)
   return u
 })
-watch(() => props.album?.id, () => { failed.value = false; loaded.value = false; triedDirect.value = false })
+watch(src, () => { failed.value = false; loaded.value = false })
 function onError() {
-  // 縮圖服務失敗時改由原站直接載入；仍失敗則顯示文字封面
-  failed.value = true
+  if (local.value) local.value = ''
+  else failed.value = true
 }
 const title = computed(() => props.album?.title_zh || props.album?.title || '')
 const initial = computed(() => (props.album?.person_name || title.value || '寫').trim().charAt(0).toUpperCase())
