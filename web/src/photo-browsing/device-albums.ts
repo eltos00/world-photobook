@@ -69,7 +69,7 @@ export async function loadDeviceAlbum(owner: string, id: string): Promise<{ albu
   return { album, photos, documents }
 }
 
-async function preview(file: File) {
+export async function previewDevicePhoto(file: File) {
   const genericType = !file.type || file.type === 'application/octet-stream'
   const supported = genericType ? photoName.test(file.name) : photoTypes.includes(file.type)
   if (!file.size || !supported) {
@@ -95,15 +95,14 @@ async function preview(file: File) {
   } finally { URL.revokeObjectURL(url) }
 }
 
-export async function importDeviceAlbum(owner: string, title: string, files: File[], progress: (done: number, detail?: string) => void) {
-  const id = crypto.randomUUID()
+export async function decodeAlbumFiles(id: string, files: File[], progress: (done: number, detail?: string) => void) {
   const photos: DevicePhoto[] = []
   const documents: DeviceDocument[] = []
   const skipped: string[] = []
   let processed = 0
 
   async function addPhoto(file: File) {
-    photos.push({ albumId: id, index: photos.length, name: file.name, original: file, ...await preview(file) })
+    photos.push({ albumId: id, index: photos.length, name: file.name, original: file, ...await previewDevicePhoto(file) })
   }
   async function addFile(file: File, label: string) {
     if (file.type === 'application/pdf' || pdfName.test(file.name)) {
@@ -146,6 +145,12 @@ export async function importDeviceAlbum(owner: string, title: string, files: Fil
     progress(++processed)
   }
 
+  return { photos, documents, skipped }
+}
+
+export async function importDeviceAlbum(owner: string, title: string, files: File[], progress: (done: number, detail?: string) => void) {
+  const id = crypto.randomUUID()
+  const { photos, documents, skipped } = await decodeAlbumFiles(id, files, progress)
   if (!photos.length) return { skipped }
   const album: DeviceAlbum = { id, owner, title, count: photos.length, created: Date.now(), cover: photos[0].thumbnail }
   await write(['albums', 'photos', 'documents'], tx => {
@@ -158,7 +163,7 @@ export async function importDeviceAlbum(owner: string, title: string, files: Fil
 }
 
 export async function changeDeviceCover(album: DeviceAlbum, cover: Blob | File) {
-  const image = cover instanceof File ? (await preview(cover)).thumbnail : cover
+  const image = cover instanceof File ? (await previewDevicePhoto(cover)).thumbnail : cover
   await write(['albums'], tx => {
     const store = tx.objectStore('albums')
     const request = store.get(album.id)
@@ -186,7 +191,7 @@ export async function webAlbumCover(owner: string, id: number): Promise<Blob | u
 }
 
 export async function changeWebAlbumCover(owner: string, id: number, file?: File) {
-  const cover = file && (await preview(file)).thumbnail
+  const cover = file && (await previewDevicePhoto(file)).thumbnail
   await write(['covers'], tx => {
     const store = tx.objectStore('covers')
     if (cover) store.put(cover, [owner, id])

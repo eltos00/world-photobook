@@ -8,6 +8,7 @@
 import { computed } from 'vue'
 const props = withDefaults(defineProps<{ name: string; size?: number; stroke?: number; filled?: boolean }>(), { size: 20, stroke: 1.6, filled: false })
 const P: Record<string, string[]> = {
+  book: ['M12 6C9 4 5 4 2.5 5v14c3.5-1 6.5-.5 9.5 1 3-1.5 6-2 9.5-1V5c-2.5-1-6.5-1-9.5 1Zm0 0v14'],
   home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V21h14V9.5'],
   compass: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'm15.5 8.5-2 5-5 2 2-5 5-2Z'],
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z', 'm21 21-4.3-4.3'],

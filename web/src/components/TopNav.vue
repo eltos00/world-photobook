@@ -33,6 +33,7 @@
         <router-link to="/discovery" class="btn small" title="全球探索"><Icon name="globe" :size="16" />全球探索</router-link>
         <router-link to="/photos" class="icon-btn" title="攝影作品瀑布流"><Icon name="masonry" /></router-link>
         <router-link to="/explore" class="icon-btn" title="隨機探索"><Icon name="compass" /></router-link>
+        <router-link to="/manga" class="icon-btn" aria-label="漫畫" title="漫畫"><Icon name="book" /></router-link>
         <router-link to="/favorites" class="icon-btn" title="收藏"><Icon name="heart" /></router-link>
         <router-link to="/ai-album" class="icon-btn" title="AI 超高清相簿"><Icon name="sparkle" /></router-link>
         <router-link to="/sources" class="icon-btn" title="來源管理"><Icon name="database" /></router-link>
