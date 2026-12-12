@@ -8,8 +8,14 @@ export async function* zipFiles(file: File, accepts: (name: string) => boolean, 
   const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false })
   let expanded = 0
   try {
-    const entries = (await zip.getEntries()).filter(entry => !entry.directory && !entry.symlink &&
-      accepts(entry.filename) && !entry.filename.split(/[\\/]/).some(segment => segment.startsWith('.') || segment === '__MACOSX'))
+    const entries = []
+    let count = 0
+    for await (const entry of zip.getEntriesGenerator()) {
+      if (++count > 10_000) { report(`${file.name} · 壓縮檔項目超過 10,000 筆`); return }
+      if (entry.directory || entry.symlink || !accepts(entry.filename) || /^[\\/]|^[a-z]:/i.test(entry.filename) ||
+          entry.filename.split(/[\\/]/).some(segment => segment.startsWith('.') || segment === '__MACOSX')) continue
+      entries.push(entry)
+    }
     entries.sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }))
     if (!entries.length) { report(`${file.name} · 沒有照片或 PDF`); return }
     for (const entry of entries) {

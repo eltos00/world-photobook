@@ -3,9 +3,10 @@
     <div v-if="!route.meta.immersive && authState.isOwner" class="top-space">
       <div ref="top" class="gallery-top" :inert="gallery.hidden.value || activePhotoViewers > 0"><TopNav /></div>
     </div>
-    <header v-else-if="localAccess" class="guest-header">
+    <header v-else-if="localAccess && !route.meta.immersive" class="guest-header">
       <router-link to="/people" class="gold serif">世界寫真館</router-link>
       <router-link to="/device-albums" class="btn small">本機相簿</router-link>
+      <router-link to="/manga" class="btn small">漫畫</router-link>
       <router-link to="/favorites" class="btn small">收藏</router-link>
       <router-link :to="{path:'/',query:{login:'1'}}" class="btn small">登入</router-link>
     </header>
@@ -119,7 +120,7 @@ const app = useApp()
 const route = useRoute()
 const offline = ref(!navigator.onLine)
 const router = useRouter()
-const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage', 'favorites', 'device-albums', 'device-album'].includes(String(route.name)))
+const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage', 'favorites', 'device-albums', 'device-album', 'manga', 'manga-book', 'manga-reader'].includes(String(route.name)))
 function syncCatalogScope() {
   catalogOwner.value = (authState.isOwner || offline.value ? allowLocalCatalog(authState.isOwner) : '') || 'guest'
 }
@@ -133,9 +134,10 @@ const top = ref<HTMLElement>()
 const gallery = useGalleryChrome(route, main, top)
 const tabs = [
   { to: '/', icon: 'home', label: '首頁' },
-  { to: '/people', icon: 'user', label: '人物' },
   { to: '/agent', icon: 'sparkle', label: '探索' },
+  { to: '/people', icon: 'user', label: '人物' },
   { to: '/browse', icon: 'masonry', label: '相簿' },
+  { to: '/manga', icon: 'book', label: '漫畫' },
   { to: '/favorites', icon: 'heart', label: '收藏' },
 ]
 const isOn = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to))
@@ -150,7 +152,7 @@ const keyFor = (r: RouteLocationNormalizedLoaded) => {
 const lastPath = reactive<Record<string, string>>(JSON.parse(sessionStorage.getItem('wp-last-path') || '{}'))
 watch(() => route.fullPath, (p) => {
   const t = tabs.find((x) => (x.to === '/' ? route.path === '/' : (route.path === x.to || route.path.startsWith(x.to + '/'))))
-  if (t && t.to !== '/') { lastPath[t.to] = p; sessionStorage.setItem('wp-last-path', JSON.stringify(lastPath)) }
+  if (t && t.to !== '/' && !route.meta.immersive) { lastPath[t.to] = p; sessionStorage.setItem('wp-last-path', JSON.stringify(lastPath)) }
 }, { immediate: true })
 
 const pw = ref('')
@@ -283,11 +285,11 @@ onBeforeUnmount(() => {
 .guest-header {display:flex; align-items:center;justify-content:space-between;padding:10px max(16px,env(safe-area-inset-left));border-bottom:1px solid var(--line)}
 .top-space { position: sticky; top: 0; z-index: 30; }
 .bottom {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
   padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left)); background: var(--glass-strong); backdrop-filter: blur(20px);
   border-top: 1px solid var(--line);
 }
-.tab { display: grid; justify-items: center; align-content: center; gap: 2px; white-space: nowrap; min-width: 0; padding: 4px 0; color: var(--muted); font-size: clamp(9px, 2.8vw, 11px); min-height: 44px; }
+.tab { display: grid; justify-items: center; align-content: center; gap: 2px; white-space: nowrap; min-width: 0; padding: 4px 0; color: var(--muted); font-size: clamp(10px, 2.8vw, 11px); min-height: 44px; }
 .tab.on { color: var(--gold); }
 .gallery-wake { display: none; }
 @media (max-width: 760px) {
