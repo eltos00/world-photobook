@@ -1,3 +1,4 @@
+import { mangaRuntime } from '../android/platform'
 import { ref } from 'vue'
 import { pwaState } from '../pwa'
 import { listMangaDiagnostics, saveMangaDiagnostic } from './library'
@@ -18,10 +19,10 @@ type FinalStatus='running'|'success'|'partial'|'failed'|'interrupted'|'cancelled
 type Details=Record<string,string|number|boolean|null|Record<string,number>>
 type Stage={id:StageKey;status:StageStatus;startedAt?:number;endedAt?:number;ms?:number;details?:Details}
 type Fault={stage:StageKey;code:string;message:string;name?:string;stack?:string;module?:string;function?:string}
-export type SyncRequest={stage:StageKey;engine:string;endpoint:string;query?:string;startedAt:number;endedAt:number;ms:number;http:number|null;calls:number|null;results:number|null;code?:string;message?:string;redirect?:string;fallback?:boolean;gatewayHttp?:number|null;gatewayCount?:number|null;parsedCount?:number;adoptedCount?:number;eligibleCount?:number;resultFields?:string[];envelopeFields?:string[];filtered?:Record<string,number>}
+export type SyncRequest={stage:StageKey;engine:string;endpoint:string;query?:string;startedAt:number;endedAt:number;ms:number;http:number|null;calls:number|null;results:number|null;code?:string;message?:string;redirect?:string;fallback?:boolean;nativeCall?:string;gatewayHttp?:number|null;gatewayCount?:number|null;parsedCount?:number;adoptedCount?:number;eligibleCount?:number;resultFields?:string[];envelopeFields?:string[];filtered?:Record<string,number>}
 export type SyncReport={
   schemaVersion:1|2;tasks?:SyncTaskResult[];webResults?:SearchTrace[];coverResults?:SearchTrace[];sourceCapabilities?:string[];appVersion:string;buildCommit:string|null;builtAt:string
-  environment:{browser:string;platform:string;workerVersion:string|null;workerCommit:string|null;workerScript:string|null;cacheVersions:string[];waitingUpdate:boolean|null;latestVersion:string|null}
+  environment:{native?:Awaited<ReturnType<typeof mangaRuntime>>;browser:string;platform:string;workerVersion:string|null;workerCommit:string|null;workerScript:string|null;cacheVersions:string[];waitingUpdate:boolean|null;latestVersion:string|null}
   source:{originalUrl:string;canonicalUrl:string;title:string;domain:string;adapter:string;methods:string[]}
   sessionId:string;workId:string;startedAt:number;updatedAt:number;endedAt?:number;ms?:number
   stages:Stage[];requests:SyncRequest[];statistics:Record<string,number|boolean|string|null>;errors:Fault[];finalStatus:FinalStatus
@@ -81,7 +82,7 @@ export async function withSyncReport<T>(book:{id:string;title:string;url?:string
     active.add(journal.data.sessionId)
     try {
       await journal.persist()
-      journal.data.environment=await workerInfo()
+      journal.data.environment={...await workerInfo(),native:await mangaRuntime()}
       if(journal.data.environment.workerVersion&&journal.data.environment.workerVersion!==journal.data.appVersion) {
         journal.error('validate','CACHE_VERSION_MISMATCH','頁面及控制中的 Service Worker 版本不同')
       }

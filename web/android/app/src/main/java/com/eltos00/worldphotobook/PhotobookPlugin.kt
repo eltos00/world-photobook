@@ -54,25 +54,35 @@ class PhotobookPlugin : Plugin() {
         val intent = Intent(context, MangaBrowserActivity::class.java)
             .putExtra("work", id).putExtra("original", original).putExtra("url", url)
             .putExtra("restore", call.getBoolean("restore", false))
+            .putExtra("workTitle", call.getString("workTitle").orEmpty().take(160))
+            .putExtra("knownChapter", call.getString("knownChapter").orEmpty().take(160))
         startActivityForResult(call, intent, "readerResult")
     }
 
     @ActivityCallback
     private fun readerResult(call: PluginCall?, result: ActivityResult) {
-        val values = result.data
-        call?.resolve(JSObject().put("shelf", values?.getBooleanExtra("shelf", false) ?: false)
-            .put("saved", values?.getBooleanExtra("saved", false) ?: false)
-            .put("load", values?.getStringExtra("load") ?: "closed")
-            .put("restore", values?.getStringExtra("restore") ?: "unknown")
-            .put("url", values?.getStringExtra("url")))
+        val report = result.data?.getStringExtra("diagnostic")?.let(::JSObject)
+        call?.resolve(report ?: JSObject().put("shelf", false).put("saved", false)
+            .put("load", "closed").put("restore", "unknown"))
     }
 
     @PluginMethod
     fun positions(call: PluginCall) {
         val work = call.getString("work")
         if (!MangaPosition.validWork(work)) { call.reject("作品 ID 無效"); return }
-        call.resolve(JSObject(MangaPosition.read(context, requireNotNull(work)).toString()))
+        val id = requireNotNull(work)
+        val result = MangaPosition.read(context, id).put("diagnostic", MangaPosition.readDiagnostic(context, id))
+        call.resolve(JSObject(result.toString()))
     }
+
+    @PluginMethod
+    fun requestMangaCatalog(call: PluginCall) {
+        catalogExecutor.execute {
+            call.resolve(JSObject(MangaCatalog.request(call.getString("url")).toString()))
+        }
+    }
+
+    private val catalogExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     @PluginMethod
     fun immersive(call: PluginCall) {
@@ -99,7 +109,7 @@ class PhotobookPlugin : Plugin() {
     fun info(call: PluginCall) {
         call.resolve(JSObject().put("version", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
             .put("android", android.os.Build.VERSION.RELEASE).put("webView", WebView.getCurrentWebViewPackage()?.versionName)
-            .put("commit", BuildConfig.BUILD_COMMIT).put("debug", BuildConfig.DEBUG))
+            .put("mangaCatalog", true).put("commit", BuildConfig.BUILD_COMMIT).put("debug", BuildConfig.DEBUG))
     }
 
     @PluginMethod
@@ -205,7 +215,10 @@ class PhotobookPlugin : Plugin() {
         runCatching { stream?.close() }
     }
 
-    override fun handleOnDestroy() { closeExport() }
+    override fun handleOnDestroy() {
+        catalogExecutor.shutdown()
+        closeExport()
+    }
 
     private fun sessionKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

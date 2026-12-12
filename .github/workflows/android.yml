@@ -47,9 +47,10 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd web/android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
+          script: bash web/scripts/test-android-emulator.sh
         env:
           WP_BUILD_COMMIT: ${{ github.sha }}
+          WP_FIXTURE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/upload-artifact@v4
         with:
           name: world-photobook-android-preview
@@ -61,6 +62,7 @@ jobs:
           path: |
             web/android/app/build/reports/tests/
             web/android/app/build/reports/androidTests/
+            web/android/android-diagnostics/
   publish:
     if: startsWith(github.ref, 'refs/tags/android-v')
     needs: build

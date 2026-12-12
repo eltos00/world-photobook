@@ -1,0 +1,17 @@
+{
+  "format": "wp-manga-v1",
+  "works": [
+    {
+      "id": "android-reader-fixture",
+      "title": "世界寫真館 Android 測試作品",
+      "author": "世界寫真館測試",
+      "description": "自行建立的目錄測試資料。章節連結指向同一專案公開文件，供 Android WebView 測試。",
+      "displayAllowed": true,
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "chapters": [
+        { "id": "1", "title": "第1話", "url": "../../../../../../docs/PROJECT_ARCHITECTURE.md" },
+        { "id": "2", "title": "第2話", "url": "../../../../../../docs/ANDROID.md" }
+      ]
+    }
+  ]
+}
