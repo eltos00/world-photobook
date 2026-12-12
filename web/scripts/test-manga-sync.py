@@ -299,7 +299,11 @@ with sync_playwright() as playwright:
     expect(page.get_by_text('上次閱讀 原站第 17 話 · 第 7 頁／20 頁 · 35%')).to_be_visible()
     page.goto(BASE+'#/manga')
     page.get_by_role('button',name='繼續閱讀',exact=True).click()
-    expect(page.get_by_role('link',name='繼續原站閱讀 ↗')).to_have_attribute('href',EXAMPLE+'/manual-reader#page-7')
+    expect(page.get_by_role('article').filter(has_text='公開目錄驗收').get_by_role('link',name='繼續原站閱讀 ↗')).to_have_attribute('href',EXAMPLE+'/manual-reader#page-7')
+    if ARTIFACTS:
+        dest=Path(ARTIFACTS)
+        dest.mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=str(dest/'manga-external-bookmark-mobile.png'))
     print('PASS external bookmark, exact popup/one-close return, reload/resume page and shelf shortcut',flush=True)
 
     browser.close()
