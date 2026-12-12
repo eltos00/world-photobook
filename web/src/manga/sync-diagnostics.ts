@@ -9,15 +9,18 @@ export const syncStages={
   index:'解析章節索引', links:'驗證章節網址', duplicate:'排除重複章節', cover:'載入封面圖片',
   write:'寫入 IndexedDB', render:'更新作品頁面',
 } as const
+export type SyncTask='metadata'|'cover'|'chapters'
+export type SyncTaskResult={task:SyncTask;status:StageStatus;startedAt:number;endedAt?:number;saved?:boolean;count?:number}
+export type SearchTrace={title:string;url:string;domain:string;summary?:string;matchesWork:boolean;workInformation?:boolean;publicChapterIndex?:boolean|null;adopted:boolean;reason:string;license?:string;width?:number;height?:number;image?:string}
 export type StageKey=keyof typeof syncStages
 export type StageStatus='pending'|'running'|'success'|'partial'|'failed'|'not_run'|'skipped'|'cancelled'
 type FinalStatus='running'|'success'|'partial'|'failed'|'interrupted'|'cancelled'
 type Details=Record<string,string|number|boolean|null|Record<string,number>>
 type Stage={id:StageKey;status:StageStatus;startedAt?:number;endedAt?:number;ms?:number;details?:Details}
-type Fault={stage:StageKey;code:string;message:string;name?:string;stack?:string}
-export type SyncRequest={stage:StageKey;engine:string;endpoint:string;query?:string;startedAt:number;endedAt:number;ms:number;http:number|null;calls:number|null;results:number|null;code?:string;message?:string;redirect?:string;fallback?:boolean;gatewayHttp?:number|null}
+type Fault={stage:StageKey;code:string;message:string;name?:string;stack?:string;module?:string;function?:string}
+export type SyncRequest={stage:StageKey;engine:string;endpoint:string;query?:string;startedAt:number;endedAt:number;ms:number;http:number|null;calls:number|null;results:number|null;code?:string;message?:string;redirect?:string;fallback?:boolean;gatewayHttp?:number|null;gatewayCount?:number|null;parsedCount?:number;adoptedCount?:number;eligibleCount?:number;resultFields?:string[];envelopeFields?:string[];filtered?:Record<string,number>}
 export type SyncReport={
-  schemaVersion:1;appVersion:string;buildCommit:string|null;builtAt:string
+  schemaVersion:1|2;tasks?:SyncTaskResult[];webResults?:SearchTrace[];coverResults?:SearchTrace[];sourceCapabilities?:string[];appVersion:string;buildCommit:string|null;builtAt:string
   environment:{browser:string;platform:string;workerVersion:string|null;workerCommit:string|null;workerScript:string|null;cacheVersions:string[];waitingUpdate:boolean|null;latestVersion:string|null}
   source:{originalUrl:string;canonicalUrl:string;title:string;domain:string;adapter:string;methods:string[]}
   sessionId:string;workId:string;startedAt:number;updatedAt:number;endedAt?:number;ms?:number
@@ -47,7 +50,7 @@ function clean(value:string) {
     .replace(/\bBearer\s+[^\s,]+/gi,'[隱藏憑證]')
     .replace(/\b(?:[A-Za-z0-9_+-]{21,}\.[A-Za-z0-9_+-]{15,}(?:\.[A-Za-z0-9_+-]{15,})?|[A-Za-z0-9_+/-]{24,})\b/g,'[隱藏值]').slice(0,1600)
 }
-const freeText=new Set(['title','message','stack','query','reason','browser','platform'])
+const freeText=new Set(['title','summary','message','stack','query','reason','browser','platform'])
 function scrub<T>(value:T,key=''):T {
   if(typeof value==='string')return (freeText.has(key)?clean(value):value) as T
   if(Array.isArray(value))return value.map(item=>scrub(item,key)) as T
@@ -93,7 +96,7 @@ export class SyncJournal {
   private initial=true
   constructor(book:{id:string;title:string;url?:string;originalUrl?:string}) {
     const startedAt=Date.now()
-    this.data={schemaVersion:1,appVersion:__WP_BUILD__.version,buildCommit:__WP_BUILD__.buildCommit,builtAt:__WP_BUILD__.builtAt,
+    this.data={schemaVersion:2,tasks:[],webResults:[],coverResults:[],sourceCapabilities:[],appVersion:__WP_BUILD__.version,buildCommit:__WP_BUILD__.buildCommit,builtAt:__WP_BUILD__.builtAt,
       sessionId:crypto.randomUUID(),workId:book.id,startedAt,updatedAt:startedAt,
       environment:{browser:navigator.userAgent,platform:navigator.platform,workerVersion:null,workerCommit:null,workerScript:null,cacheVersions:[],waitingUpdate:null,latestVersion:null},
       source:{title:clean(book.title),originalUrl:book.originalUrl||book.url?diagnosticUrl(book.originalUrl||book.url||''):'',canonicalUrl:'',domain:'',adapter:'',methods:[]},
@@ -125,10 +128,10 @@ export class SyncJournal {
     Object.assign(stage,{status,startedAt:stage.startedAt??endedAt,endedAt,ms:endedAt-(stage.startedAt??endedAt),details:scrub(details)})
     await this.persist()
   }
-  error(stage:StageKey,code:string,message:string,original?:unknown) {
+  error(stage:StageKey,code:string,message:string,original?:unknown,location?:{module:string;function:string}) {
     // 僅保留瀏覽器堆疊的呼叫列，排除例外第一列可能附帶的請求內容。
     const js=original instanceof Error?{name:original.name,message:original.message,stack:original.stack?.split('\n').filter(line=>/^\s*(at\s|[^\s]+@https?:)/.test(line)).slice(0,8).join('\n')}:undefined
-    this.data.errors.push(scrub({stage,code,message:js?.message?`${message} · ${js.message}`:message,name:js?.name,stack:js?.stack}))
+    this.data.errors.push(scrub({module:location?.module||'manga/sync-work',function:location?.function||stage,stage,code,message:js?.message?`${message} · ${js.message}`:message,name:js?.name,stack:js?.stack}))
   }
   request(entry:SyncRequest) {this.data.requests.push(scrub(entry))}
   async finish(status:FinalStatus,reason:string) {
@@ -157,6 +160,7 @@ export async function readSyncReports(workId?:string) {
     if(entry.finalStatus!=='running'||active.has(entry.sessionId))continue
     const mark=async()=>{
       entry.finalStatus='interrupted'
+      for(const task of entry.tasks||[])if(task.status==='running'){task.status='cancelled';task.endedAt=entry.updatedAt}
       entry.endedAt=entry.updatedAt
       entry.ms=entry.endedAt-entry.startedAt
       for(const stage of entry.stages) if(stage.status==='running'||stage.status==='pending') {

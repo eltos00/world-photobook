@@ -91,7 +91,7 @@ with sync_playwright() as playwright:
     extra = True
     # A fresh document clears the source service's 30s request cache.
     page.reload()
-    page.get_by_role('button', name='同步作品資料').click()
+    page.get_by_role('button', name='全部同步').click()
     expect(page.get_by_text('同步完成 · 來源提供 4 章 · 新增 1 章')).to_be_visible()
     expect(page.get_by_role('heading', name='我的星橋')).to_be_visible()
     expect(page.get_by_role('img', name='我的星橋 封面')).to_have_attribute('src', re.compile('^blob:'))
