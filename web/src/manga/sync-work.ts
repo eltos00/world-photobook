@@ -1,6 +1,6 @@
 import { ApiError, gwCall } from '../api'
 import { BRAVE_IMAGE_ENDPOINT } from '../photo-browsing/image-search-service'
-import { bookSources, editBook, getBook, type Book, type Chapter, type Source } from './library'
+import { bookSources, editBook, getBook, type Book, type Chapter, type Progress, type Source } from './library'
 import { adapterHint, chapterLink, directSource, mergeEntry, openLicense, publicLookupUrl, requestCatalog, sourceUrl, workUrl, type CatalogEntry, type ChapterScan } from './sources'
 import { identity, publicMangaMetadata } from './public-metadata'
 import { diagnosticUrl, syncStages, withSyncReport, type SearchTrace, type StageKey, type SyncJournal, type SyncTask, type SyncTaskResult } from './sync-diagnostics'
@@ -97,21 +97,36 @@ function pageTitle(title:string) {
 function titleMatches(title:string,work:string) {
   return !!identity(work)&&identity(pageTitle(title))===identity(work)
 }
-type CoverChoice={url:string;title:string;source:string;thumbnail?:string;coverUrl?:string;coverLicense?:string;coverCredit?:string;width?:number;height?:number;reason:string}
+type CoverChoice={url:string;title:string;source:string;thumbnail?:string;coverUrl?:string;coverLicense?:string;coverCredit?:string;width?:number;height?:number;reason:string;matchesWork:boolean;duplicateCount?:number}
 export type { CoverChoice }
 function inspectCover(row:Hit,url:string,title:string,knownSource?:string):CoverChoice {
   const page=validResultUrl(row.page_url),image=validResultUrl(row.image_url)
-  const caption=text(row.title,160),label=caption||title
-  const matching=!!page&&(comparable(page)===comparable(url)||!!knownSource&&comparable(page)===comparable(knownSource)||
-    titleMatches(caption.replace(/(?:漫畫?|漫画?|manga)?\s*(?:封面|表紙|cover)\s*$/iu,''),title))
+  const caption=text(row.title,160),article=text(row.article_title,160)
+  const cleanTitle=(value:string)=>pageTitle(value.normalize('NFKC'))
+    .replace(/(?:漫畫?|漫画?|manga)?\s*(?:封面|表紙|cover)\s*$/iu,'')
+    .replace(/\s*(?:\(\s*\d{1,4}\s*\)|第\s*\d{1,4}\s*[卷冊集]|vol\.?\s*\d{1,4})\s*$/iu,'').trim()
+  const named=[caption,article,text(row.alt_text,160)].find(value=>titleMatches(cleanTitle(value),title))
+  const label=named||caption||article||title
+  const matching=!!page&&(comparable(page)===comparable(url)||!!knownSource&&comparable(page)===comparable(knownSource)||!!named)
   const marked=row.is_cover===true||/(?:封面|表紙|\bcover\b)/i.test([row.title,row.alt_text,row.desc].filter(value=>typeof value==='string').join(' '))
   const license=row.license_url||row.license,credit=text(row.author||row.creator)
   const licensed=row.display_allowed===true&&openLicense(license)&&(!String(license).includes('/licenses/')||!!credit)
-  const reason=!page||!image?'圖片或來源網址無效':!matching?'無法確認屬於指定作品':!marked?'缺少作品封面標示':!licensed?'未確認展示授權':'已確認授權'
+  const reason=!page||!image?'圖片或來源網址無效':!matching?'無法確認屬於指定作品':!licensed?'未確認展示授權':!marked?'缺少作品封面標示':'已確認授權'
   const eligible=reason==='已確認授權'
-  return {url:page,title:label,source:page?new URL(page).hostname:'',reason,width:number(row.width)||undefined,height:number(row.height)||undefined,
+  return {url:page,title:label,source:page?new URL(page).hostname:'',reason,matchesWork:matching,width:number(row.width)||undefined,height:number(row.height)||undefined,
     thumbnail:eligible?validResultUrl(row.thumb_url||row.thumb)||image:undefined,coverUrl:eligible?image:undefined,
     coverLicense:eligible?String(license):undefined,coverCredit:eligible?credit:undefined}
+}
+function groupCoverChoices(candidates:CoverChoice[]) {
+  const groups=new Map<string,CoverChoice>()
+  const score=(choice:CoverChoice)=>Number(!!choice.coverUrl)*2+Number(choice.matchesWork)
+  for(const [index,choice] of candidates.entries()){
+    const key=choice.coverUrl?chapterLink(choice.coverUrl):choice.url?comparable(choice.url):`invalid:${index}`
+    const previous=groups.get(key)
+    const preferred=previous&&score(previous)>=score(choice)?previous:choice
+    groups.set(key,{...preferred,duplicateCount:previous?(previous.duplicateCount||0)+1:0})
+  }
+  return [...groups.values()].sort((a,b)=>score(b)-score(a))
 }
 function inspectWeb(row:Hit,url:string,title:string):{trace:SearchTrace;entry?:CatalogEntry} {
   const page=validResultUrl(row.url||row.page_url),name=text(row.title,200),summary=text(row.desc||row.description||row.snippet)
@@ -132,7 +147,7 @@ async function reportSearch(journal:SyncJournal,result:Awaited<ReturnType<typeof
     undefined,{module:'manga/sync-work',function:'reportSearch'})
   journal.request({...result.request,parsedCount:parsed,adoptedCount:adopted,code:code||undefined})
   const {http,gatewayHttp,calls,results,gatewayCount}=result.request
-  await journal.end(result.request.stage,code?'partial':'success',{http,gatewayHttp,calls,results,gatewayCount,parsed,adopted})
+  await journal.end(result.request.stage,code==='SEARCH_NO_ELIGIBLE_RESULTS'?'partial':code?'failed':'success',{http,gatewayHttp,calls,results,gatewayCount,parsed,adopted})
 }
 async function decodeCover(url:string) {
   const image=new Image()
@@ -168,7 +183,7 @@ function sumScans(scans:ChapterScan[]) {
 const metadataKeys=['sourceTitle','originalTitle','metadataSources','author','description','genres','publication','latestTitle','sourceUpdated'] as const
 const cooldown=6*60*60*1000
 
-export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>void,file?:File,render?:(book:Book)=>Promise<boolean>,allowSearch=true,only?:SyncTask) {
+export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>void,file?:File,render?:(book:Book)=>Promise<boolean>,allowSearch=true,only?:SyncTask,forceSource=false) {
   return withSyncReport(book,async journal=>{
     const stats=journal.data.statistics={...baseStats,beforeChapters:book.chapters.length,savedChapters:book.chapters.length}
     const start=(stage:StageKey)=>{notify(syncStages[stage]+'…');return journal.start(stage)}
@@ -245,11 +260,11 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
       const scans:ChapterScan[]=[]
       // 近期確認沒有來源目錄時，單獨同步章節可以直接回覆，不再打原站或搜尋 API。
       const probe=latest.chapterProbe
-      const blocked=only==='chapters'&&!file&&!configured.length&&probe?.url===url&&probe.retryAfter>Date.now()
+      const blocked=only==='chapters'&&!forceSource&&!file&&!configured.length&&probe?.url===url&&probe.retryAfter>Date.now()
       let sourceNote=''
       let canCacheIndex=true
       if(blocked) {
-        sourceNote='近期已確認來源沒有可讀取的章節目錄'
+        sourceNote='沿用上次檢查結果，本次未重新請求原站'
         journal.data.sourceCapabilities!.push('origin-only')
         await journal.end('source','skipped',{reason:sourceNote})
       } else {
@@ -335,7 +350,7 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
         received=found
         if(!found) {
           const code=scan.raw?'CHAPTER_PARSE_FAILED':entries.length?'CHAPTER_INDEX_UNAVAILABLE':'SOURCE_ADAPTER_UNSUPPORTED'
-          note='來源沒有可自動同步的公開章節索引，可查看原站或批次貼上連結。'
+          note=blocked?'沿用上次檢查結果。可點「重新檢查原站」，或直接記錄原站閱讀進度。':'這次未取得公開章節索引，可直接記錄原站閱讀進度或批次貼上連結。'
           journal.error('index',code,note,undefined,{module:'manga/sync-work',function:'mergeChapterCandidates'})
           await journal.end('index','failed',{raw:scan.raw,parsed:scan.parsed,reason:sourceNote||note})
           await journal.end('links','not_run',{reason:note})
@@ -380,7 +395,7 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
       if(wanted.includes('cover'))await task('cover',async()=>{
         const sourceCover=entries.find(entry=>entry.coverUrl)
         if(sourceCover)choices.push({url:sourceCover.url||original,title:sourceCover.title,source:new URL(sourceCover.url||original).hostname,
-          thumbnail:sourceCover.coverUrl,coverUrl:sourceCover.coverUrl,coverLicense:sourceCover.coverLicense,coverCredit:sourceCover.coverCredit,reason:'來源確認授權'})
+          thumbnail:sourceCover.coverUrl,coverUrl:sourceCover.coverUrl,coverLicense:sourceCover.coverLicense,coverCredit:sourceCover.coverCredit,reason:'來源確認授權',matchesWork:true})
         if(!choices.length&&allowSearch&&!file&&(only==='cover'||!latest.cover&&!latest.coverUrl)) {
           stats.fallback=true
           journal.data.source.methods.push('Brave 圖片搜尋')
@@ -389,12 +404,14 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
           const query=title&&title!==host?`${title} 漫畫 封面`:`site:${host}${new URL(diagnosticUrl(url)).pathname} 漫畫封面`
           const result=await brave('images',query,journal)
           const knownSource=latest.metadataSources?.find(value=>!value.includes('wikidata.org/'))
-          choices.push(...result.items.map(row=>inspectCover(row,url,title,knownSource)))
-          journal.data.coverResults!.push(...choices.map(choice=>({title:choice.title,url:traceUrl(choice.url),domain:choice.source,
-            matchesWork:choice.reason!=='無法確認屬於指定作品'&&!!choice.url,adopted:false,reason:choice.reason,
+          const inspected=result.items.map(row=>inspectCover(row,url,title,knownSource))
+          choices.push(...groupCoverChoices(inspected))
+          journal.data.statistics.coverDuplicates=inspected.length-choices.length
+          journal.data.coverResults!.push(...inspected.map(choice=>({title:choice.title,url:traceUrl(choice.url),domain:choice.source,
+            matchesWork:choice.matchesWork,adopted:false,reason:choice.reason,
             license:choice.coverLicense||'未確認',width:choice.width,height:choice.height,
             image:choice.coverUrl?traceUrl(choice.coverUrl):undefined})))
-          await reportSearch(journal,result,choices.filter(choice=>!!choice.url).length,choices.filter(choice=>!!choice.coverUrl).length)
+          await reportSearch(journal,result,inspected.filter(choice=>!!choice.url).length,choices.filter(choice=>!!choice.coverUrl).length)
           const request=journal.data.requests.find(item=>item.stage==='images')
           if(request){request.eligibleCount=request.adoptedCount;request.adoptedCount=0}
           if(choices.length&&!choices.some(choice=>choice.coverUrl))journal.error('images','COVER_LICENSE_UNVERIFIED','搜尋結果沒有已確認可用的封面')
@@ -444,6 +461,7 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
       const failed=tasks.some(task=>task.status==='failed')
       const status=successful?(failed?'partial':'success'):failed?'failed':'partial'
       if(writeFailed&&!stats.indexedDbWritten)note='IndexedDB 寫入失敗'
+      else if(only==='cover'&&choices.length&&!stats.coverEligible)note='已列出去重後的來源。授權未確認的圖片可到原站查看，也可以上傳你有權使用的封面。'
       else if(status==='failed'&&!note)note='未取得可用資料，請查看同步紀錄。'
       else if(only==='metadata'&&status==='success')note='已同步作品資訊'
       else if(status==='partial'&&note)note='部分同步完成 · '+note
@@ -497,4 +515,29 @@ export async function addExternalChapters(book:Book,input:string,kind:Chapter['k
 export async function addExternalChapter(book:Book,title:string,input:string,kind:Chapter['kind']) {
   const result=await addExternalChapters(book,`${title} ${input}`,kind)
   if(result.invalid)throw new Error('請輸入有效的公開 HTTP／HTTPS 章節網址')
+}
+
+export async function recordExternalProgress(book:Book,input:{title:string;url:string;page?:number;total?:number;read:boolean;bookmark?:boolean}) {
+  const url=validResultUrl(input.url)
+  if(!url)throw new Error('請貼上公開的 HTTP／HTTPS 章節網址。')
+  const title=input.title.trim()
+  if(!title)throw new Error('請填寫章節名稱。')
+  const {page,total}=input
+  if(page!==undefined&&(!Number.isSafeInteger(page)||page<1))throw new Error('目前頁數須為正整數。')
+  if(total!==undefined&&(!Number.isSafeInteger(total)||total<1||page===undefined||page>total))
+    throw new Error('請填寫目前頁數，並確認總頁數不小於目前頁數。')
+  let written=false
+  await editBook(book.id,current=>{
+    const stored=current.chapters.find(chapter=>chapterLink(chapter.url)===chapterLink(url))
+    const chapter=stored||{id:crypto.randomUUID(),title,url,kind:'serial' as const}
+    const progress:Progress={workId:current.id,sourceId:chapter.sourceId||current.sourceId,chapterId:chapter.id,
+      page:page===undefined?-1:page-1,total:total??null,offset:0,mode:current.reader.mode,at:Date.now(),
+      percent:page!==undefined&&total!==undefined?Math.round(page/total*100):null,externalUrl:url}
+    written=true
+    return {...current,chapters:stored?current.chapters:[...current.chapters,chapter],progress,
+      externalPositions:{...current.externalPositions,[chapter.id]:progress},
+      externalBookmarks:input.bookmark?{...current.externalBookmarks,[chapter.id]:progress}:current.externalBookmarks,state:current.state==='new'?'reading':current.state,
+      read:input.read?[...new Set([...current.read,chapter.id])]:current.read}
+  })
+  if(!written)throw new Error('找不到要記錄的作品。')
 }

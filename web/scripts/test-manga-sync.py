@@ -133,10 +133,11 @@ with sync_playwright() as playwright:
         if provider=='image-only' and kind=='web':
             return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':5,'results':[],'hidden':{'repost':5}})
         if provider=='image-only' and kind=='images':
-            return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':2,'items':[
+            return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':3,'items':[
                 {'page_url':EXAMPLE+'/fault','image_url':EXAMPLE+'/cover.png','license':'https://creativecommons.org/publicdomain/zero/1.0/',
                  'is_cover':True,'display_allowed':True,'title':'授權測試漫畫封面','width':200,'height':300},
-                {'page_url':EXAMPLE+'/fault','image_url':EXAMPLE+'/bad.png','is_cover':True,'title':'沒有展示授權'}]})
+                {'page_url':EXAMPLE+'/retailer','image_url':EXAMPLE+'/bad.png','title':'固定名稱(1)'},
+                {'page_url':EXAMPLE+'/retailer','image_url':EXAMPLE+'/alternate.png','title':'作品封面','article_title':'固定名稱(1)'}]})
         return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':0,'items':[],'results':[]})
 
     ctx.route('https://www.wikidata.org/w/api.php?**',lambda route:route.fulfill(json={'search':[]},headers={'Access-Control-Allow-Origin':'*'}))
@@ -194,7 +195,8 @@ with sync_playwright() as playwright:
     assert report['statistics']['coverLoaded']==1 and report['statistics']['coverUpdated']
     web=next(request for request in report['requests'] if request['stage']=='web')
     assert (web['results'],web['gatewayCount'],web['parsedCount'],web['adoptedCount'])==(5,0,0,0)
-    assert web['filtered']=={'repost':5} and len(report['coverResults'])==2
+    assert web['filtered']=={'repost':5} and len(report['coverResults'])==3
+    assert report['statistics']['coverDuplicates']==1 and report['coverResults'][1]['matchesWork']
     assert report['statistics']['validChapters']==0 and report['statistics']['savedChapters']==1
     assert report['statistics']['pageRendered'] is True
     dialog.get_by_role('button', name='關閉').click()
@@ -204,7 +206,8 @@ with sync_playwright() as playwright:
     page.get_by_role('button',name='更新漫畫封面').click()
     chooser=page.get_by_role('dialog',name='漫畫封面候選')
     expect(chooser.get_by_role('img',name='授權封面候選')).to_have_count(1)
-    expect(chooser.get_by_text('未確認展示授權')).to_be_visible()
+    expect(chooser.get_by_text('未確認展示授權',exact=False)).to_be_visible()
+    expect(chooser.get_by_text('合併 1 筆重複來源',exact=False)).to_be_visible()
     chooser.get_by_role('button',name='使用此封面').click()
     expect(chooser.get_by_text('已更新為選擇的封面')).to_be_visible()
     chooser.get_by_role('button',name='關閉').click()
@@ -264,4 +267,43 @@ with sync_playwright() as playwright:
     dialog.get_by_role('button',name='關閉').click()
     expect(page.get_by_role('link',name='第 12 話 ↗')).to_have_attribute('href',EXAMPLE+'/explicit-public-chapter')
     print('PASS explicit schema.org ItemList chapter references, chapter-only sync and exact reading link',flush=True)
+    page.get_by_role('button',name='記錄原站閱讀進度').click()
+    progress=page.get_by_role('dialog',name='記錄原站閱讀進度')
+    progress.get_by_label('章節網址',exact=True).fill(EXAMPLE+'/manual-reader#page-7')
+    progress.get_by_label('章節名稱',exact=True).fill('原站第 17 話')
+    progress.get_by_label('目前第幾頁',exact=False).fill('7')
+    progress.get_by_label('總頁數',exact=False).fill('20')
+    progress.get_by_label('加入原站書籤').check()
+    progress.get_by_role('button',name='儲存閱讀進度').click()
+    expect(page.get_by_text('已保存原站閱讀進度')).to_be_visible()
+    expect(page.get_by_text('上次閱讀 原站第 17 話 · 第 7 頁／20 頁 · 35%')).to_be_visible()
+    work_url=page.url
+    page.get_by_role('button',name='返回捷徑').click()
+    shortcut=page.get_by_role('dialog',name='返回世界寫真館')
+    expect(shortcut.get_by_label('作品捷徑')).to_have_value(work_url)
+    shortcut.get_by_role('button',name='關閉').click()
+    page.reload()
+    expect(page.get_by_text('上次閱讀 原站第 17 話 · 第 7 頁／20 頁 · 35%')).to_be_visible()
+    page.get_by_text('原站書籤（1）',exact=True).click()
+    with page.expect_popup() as popup:
+        page.get_by_role('link',name='原站第 17 話 · 第 7 頁 ↗').click()
+    original=popup.value
+    expect(original).to_have_url(EXAMPLE+'/manual-reader#page-7')
+    original.close()
+    expect(page).to_have_url(work_url)
+    expect(page.get_by_text('上次閱讀 原站第 17 話 · 第 7 頁／20 頁 · 35%')).to_be_visible()
+    page.reload()
+    with page.expect_popup() as popup:
+        page.get_by_role('button',name='繼續閱讀',exact=True).click()
+    popup.value.close()
+    expect(page.get_by_text('上次閱讀 原站第 17 話 · 第 7 頁／20 頁 · 35%')).to_be_visible()
+    page.goto(BASE+'#/manga')
+    page.get_by_role('button',name='繼續閱讀',exact=True).click()
+    expect(page.get_by_role('article').filter(has_text='公開目錄驗收').get_by_role('link',name='繼續原站閱讀 ↗')).to_have_attribute('href',EXAMPLE+'/manual-reader#page-7')
+    if ARTIFACTS:
+        dest=Path(ARTIFACTS)
+        dest.mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=str(dest/'manga-external-bookmark-mobile.png'))
+    print('PASS external bookmark, exact popup/one-close return, reload/resume page and shelf shortcut',flush=True)
+
     browser.close()

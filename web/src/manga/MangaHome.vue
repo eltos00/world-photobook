@@ -42,7 +42,7 @@
           </button>
           <div class="caption">
             <button class="title" @click="openBook(work)">{{ work.title }}</button>
-            <small>{{ currentChapter(work)?.title || '尚未閱讀' }}<template v-if="work.progress?.percent!=null"> · {{ work.progress.percent }}%</template></small>
+            <small>{{ currentChapter(work)?.title || '尚未閱讀' }}<template v-if="work.progress?.percent!=null"> · {{ work.progress.percent }}%</template><template v-else-if="work.progress&&work.progress.page>=0"> · 第 {{ work.progress.page+1 }} 頁</template></small>
             <progress v-if="work.progress?.percent!=null" max="100" :value="work.progress.percent" aria-label="作品閱讀進度" />
           </div>
           <button v-if="!selecting" class="menu-icon" :aria-label="'管理 '+work.title" @click="openManage(work)">⋯</button>
@@ -53,8 +53,9 @@
     <section v-else-if="tab==='繼續閱讀'" aria-label="閱讀紀錄">
       <p v-if="!history.length" class="muted">尚無閱讀紀錄。</p>
       <article v-for="work in history" :key="work.id" class="panel row entry">
-        <div><strong>{{ work.title }}</strong><p class="muted">{{ currentChapter(work)?.title }} · {{ work.progress?.total ? '第 '+((work.progress?.page||0)+1)+' 頁' : '原站頁數未知' }}</p></div>
-        <router-link class="btn small" :to="continueTo(work)">繼續閱讀</router-link>
+        <div><strong>{{ work.title }}</strong><p class="muted">{{ currentChapter(work)?.title }} · {{ work.progress&&work.progress.page>=0 ? '第 '+(work.progress.page+1)+' 頁' : '原站頁數未知' }}</p></div>
+        <a v-if="sourceUrl(work.progress?.externalUrl)" class="btn small" :href="sourceUrl(work.progress?.externalUrl)" target="_blank" rel="noopener noreferrer">繼續原站閱讀 ↗</a>
+        <router-link v-else class="btn small" :to="continueTo(work)">繼續閱讀</router-link>
       </article>
     </section>
 

@@ -9,14 +9,14 @@ export type ReaderSettings = {
 }
 export const readerDefaults: ReaderSettings = { mode:'rtl', doubleDirection:'rtl', fit:'contain', trim:false, preload:3, brightness:100, warm:0, light:false, night:false, gap:8, animate:true, wake:false, hand:'right', autoNext:false }
 export type ShelfSettings = { layout: '2'|'3'|'4'|'list'; sort: 'manual'|'title'|'recent'|'updated'; autoCheck: boolean; cacheMB: 128|256|512|1024|2048 }
-export type Progress = { chapterId:string; workId:string; sourceId?:string; page:number; total:number|null; offset:number; mode:Mode; at:number; percent:number|null }
+export type Progress = { chapterId:string; workId:string; sourceId?:string; page:number; total:number|null; offset:number; mode:Mode; at:number; percent:number|null; externalUrl?:string }
 export type Chapter = { id:string; title:string; sourceId?:string; sourceKey?:string; url?:string; date?:string; number?:number; kind?:'serial'|'extra'; added?:boolean; remotes?:string[]; local?: {width:number;height:number}[] }
 export type Book = {
   id:string; title:string; url?:string; originalUrl?:string; sourceId?:string; externalId?:string; cover?:Blob; coverUrl?:string; coverCredit?:string; coverLicense?:string; coverSource?:string
   sourceTitle?:string; originalTitle?:string; metadataSources?:string[]; chapterProbe?:{url:string; retryAfter:number}; latestTitle?:string; sourceUpdated?:string; sourceChapterCount?:number; syncNote?:string; author?:string; description?:string; genres?:string[]; publication?:string; chapters:Chapter[]; shelf:boolean; favorite:boolean
   state:'new'|'reading'|'finished'|'paused'; hidden:boolean; category:string; order:number; updated:number; created:number
   sourceRefs?:{sourceId:string; externalId:string}[]; checked?:number; added?:number; chapterOrder?:'asc'|'desc'; read:string[]; bookmarks:Record<string,number>
-  progress?:Progress; positions:Record<string,Progress>; reader:ReaderSettings; aliases?:string[]
+  progress?:Progress; externalPositions?:Record<string,Progress>; externalBookmarks?:Record<string,Progress>; positions:Record<string,Progress>; reader:ReaderSettings; aliases?:string[]
 }
 export type Source = {
   id:string; name:string; url:string; icon:string; enabled:boolean; order:number; mode:'A'|'B'|'C'; checked?:number; note?:string
@@ -132,12 +132,15 @@ export async function mergeBooks(targetId:string, otherId:string) {
         const row=rows.result
         if(row){const [,chapter,index]=row.key as [string,string,number]; pages.put(row.value,[a.id,chapter,index]);row.delete();row.continue()}
       }
+      const mergedExternal=(field:'externalPositions'|'externalBookmarks')=>Object.fromEntries(
+        Object.entries({...b[field],...a[field]}).map(([id,progress])=>[id,{...progress,workId:a.id}]))
       const positions={...b.positions,...a.positions}
       for(const progress of Object.values(positions)) progress.workId=a.id
       const recent=[a.progress,b.progress].filter(Boolean).sort((x,y)=>y!.at-x!.at)[0]
       const progress=recent ? {...recent,workId:a.id} : undefined
       const refs=[...new Map([...bookSources(a),...bookSources(b)].map(ref=>[JSON.stringify(ref),ref])).values()]
       books.put({...a,sourceRefs:refs,chapters:[...a.chapters,...chapters],read:[...new Set([...a.read,...b.read])],positions,progress,
+        externalPositions:mergedExternal('externalPositions'),externalBookmarks:mergedExternal('externalBookmarks'),
         bookmarks:{...b.bookmarks,...a.bookmarks},aliases:[...new Set([...(a.aliases||[]),b.title,...(b.aliases||[])])]},a.id)
       books.delete(b.id)
     }
@@ -171,10 +174,11 @@ export function readProgress(book:Book,chapter:Chapter,page:number,offset:number
 }
 export function openExternalChapter(book:Book,chapter:Chapter) {
   return editBook(book.id,current=>{
-    const progress:Progress={workId:book.id,sourceId:chapter.sourceId||book.sourceId,chapterId:chapter.id,page:-1,total:null,
-      offset:0,mode:current.reader.mode,at:Date.now(),percent:null}
+    const saved=current.externalPositions?.[chapter.id]
+    const progress:Progress=saved?{...saved,at:Date.now()}:{workId:book.id,sourceId:chapter.sourceId||book.sourceId,chapterId:chapter.id,page:-1,total:null,
+      offset:0,mode:current.reader.mode,at:Date.now(),percent:null,externalUrl:chapter.url}
     return {...current,state:current.state==='new'?'reading':current.state,progress,
-      positions:current.positions[chapter.id]?.total?current.positions:{...current.positions,[chapter.id]:progress}}
+      externalPositions:{...current.externalPositions,[chapter.id]:progress}}
   })
 }
 export function shelfSettings():ShelfSettings {
