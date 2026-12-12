@@ -25,7 +25,10 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        with:
+          cmdline-tools-version: 13114758
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
       - run: npm ci && npm run android:sync
         working-directory: web
       - name: Build and test preview APK
@@ -76,7 +79,10 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        with:
+          cmdline-tools-version: 13114758
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
       - run: npm ci && npm run android:sync
         working-directory: web
       - name: Sign official APK and publish release

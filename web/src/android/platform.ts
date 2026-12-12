@@ -11,6 +11,7 @@ type PhotobookNative={
   openManga(input:{work:string;original:string;url:string;restore:boolean}):Promise<BrowserResult>
   positions(input:{work:string}):Promise<{latest?:NativePosition;history?:NativePosition[]}>
   immersive(input:{enabled:boolean}):Promise<void>
+  mangaControls(input:{volumeKeys:boolean;wake:boolean}):Promise<void>
   info():Promise<{version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}>
   shareText(input:{text:string;title:string}):Promise<void>
   session(input:{key:string;action:'get'|'set'|'remove';value?:string}):Promise<{value?:string}>

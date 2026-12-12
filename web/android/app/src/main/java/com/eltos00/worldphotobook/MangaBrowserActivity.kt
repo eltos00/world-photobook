@@ -188,6 +188,11 @@ class MangaBrowserActivity : AppCompatActivity() {
             .put("restore", restoreResult).put("at", System.currentTimeMillis()))
     }
 
+    override fun onConfigurationChanged(config: android.content.res.Configuration) {
+        super.onConfigurationChanged(config)
+        if (::controls.isInitialized) controls.post { renderTools() }
+    }
+
     override fun onPause() {
         if (::browser.isInitialized) {
             handler.removeCallbacks(savePending)

@@ -86,6 +86,16 @@ class PhotobookPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun mangaControls(call: PluginCall) {
+        activity.runOnUiThread {
+            (activity as? MainActivity)?.mangaVolumeKeys = call.getBoolean("volumeKeys") == true
+            if (call.getBoolean("wake") == true) activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun info(call: PluginCall) {
         call.resolve(JSObject().put("version", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
             .put("android", android.os.Build.VERSION.RELEASE).put("webView", WebView.getCurrentWebViewPackage()?.versionName)

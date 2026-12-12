@@ -54,6 +54,7 @@
 </template>
 
 <script setup lang="ts">
+import { androidNative, nativePhotobook } from '../android/platform'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
@@ -309,8 +310,15 @@ watch(()=>settings.value.trim,()=>{if(loaded){cancelPages();syncPages()}})
 watch(()=>settings.value.preload,syncPages)
 watch([ui,page,zoom,vertical],()=>{void nextTick(placeCounter)})
 watch(settings,()=>{if(loaded){save();void wakeLock()}},{deep:true})
-onMounted(()=>{document.addEventListener('keydown',keys);document.addEventListener('visibilitychange',wakeLock);window.addEventListener('pagehide',save);window.addEventListener('resize',placeCounter)})
-onBeforeUnmount(()=>{revision++;save();cancelPages();clearTimeout(scrollTimer);clearTimeout(tapTimer);document.removeEventListener('keydown',keys)
+function volumeTurn(event:Event) {
+  const detail=(event as CustomEvent<{direction:number}>).detail
+  if(detail?.direction===1||detail?.direction===-1)turn(detail.direction)
+}
+if(androidNative)watch(()=>({volumeKeys:!!settings.value.volumeKeys&&!options.value&&!directory.value,wake:settings.value.wake}),flags=>{
+  void nativePhotobook.mangaControls(flags).catch(()=>undefined)
+},{immediate:true})
+onMounted(()=>{window.addEventListener('wp-manga-volume',volumeTurn);document.addEventListener('keydown',keys);document.addEventListener('visibilitychange',wakeLock);window.addEventListener('pagehide',save);window.addEventListener('resize',placeCounter)})
+onBeforeUnmount(()=>{window.removeEventListener('wp-manga-volume',volumeTurn);if(androidNative)void nativePhotobook.mangaControls({volumeKeys:false,wake:false}).catch(()=>undefined);revision++;save();cancelPages();clearTimeout(scrollTimer);clearTimeout(tapTimer);document.removeEventListener('keydown',keys)
   document.removeEventListener('visibilitychange',wakeLock);window.removeEventListener('pagehide',save);window.removeEventListener('resize',placeCounter);void wake?.release().catch(()=>{})})
 </script>
 
