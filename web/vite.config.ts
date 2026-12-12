@@ -13,9 +13,10 @@ const buildCommit = (() => {
   try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }
   catch { return null }
 })()
-const release = {version, buildCommit, builtAt:new Date().toISOString()}
-
-export default defineConfig({
+export default defineConfig(({mode})=>{
+const android=mode==='android'
+const release = {version:android?'9.0.0':version, buildCommit, builtAt:new Date().toISOString()}
+return {
   define: { __WP_BUILD__: JSON.stringify(release) },
   worker: { format: 'es' },
   base: './',
@@ -56,7 +57,7 @@ export default defineConfig({
         this.emitFile({ type: 'asset', fileName: 'pdf-support/LICENSE', source: readFileSync(join(pdfPackage, 'LICENSE')) })
       },
     },
-    VitePWA({
+    ...(!android?[VitePWA({
       registerType: 'prompt',
       injectRegister: null,
       includeAssets: ['icons/*.png', 'icons/*.svg'],
@@ -91,7 +92,8 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate', options: { cacheName: 'wp-thumbs-cors-v2', expiration: { maxEntries: 1500, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [200] } } }
         ]
       }
-    })
+    })]:[])
   ],
   build: { chunkSizeWarningLimit: 800 }
+}
 })

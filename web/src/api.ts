@@ -7,7 +7,7 @@ import { getDictionary, multilingualQueries, searchGroups, setUserDictionary, ex
 import { resolveName } from './names'
 import { appVersion } from './version'
 
-export const authState = reactive({ needLogin: false, ready: false, email: '', isOwner: false, hasOwner: true })
+export const authState = reactive({ needLogin: false, ready: false, email: '', userId: '', isOwner: false, hasOwner: true })
 
 export class ApiError extends Error {
   status: number
@@ -436,6 +436,7 @@ export async function refreshAuth() {
   const { data } = await sb.auth.getSession()
   const s = data.session
   authState.email = s?.user?.email || ''
+  authState.userId = s?.user?.id || ''
   if (!s) { authState.needLogin = true; authState.ready = true; return false }
   const st: any = (await sb.rpc('wp_owner_status')).data || {}
   authState.hasOwner = !!st.has_owner

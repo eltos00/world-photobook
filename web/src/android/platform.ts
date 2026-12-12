@@ -1,0 +1,60 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { App } from '@capacitor/app'
+
+export const androidNative=Capacitor.getPlatform()==='android'
+export type NativePosition={
+  workId:string;url:string;original?:string;title:string;chapter?:string;chapterNumber?:string
+  page:null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
+}
+type BrowserResult={shelf:boolean;saved:boolean;load:string;restore:string;url?:string}
+type PhotobookNative={
+  openManga(input:{work:string;original:string;url:string;restore:boolean}):Promise<BrowserResult>
+  positions(input:{work:string}):Promise<{latest?:NativePosition;history?:NativePosition[]}>
+  immersive(input:{enabled:boolean}):Promise<void>
+  info():Promise<{version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}>
+  shareText(input:{text:string;title:string}):Promise<void>
+  session(input:{key:string;action:'get'|'set'|'remove';value?:string}):Promise<{value?:string}>
+  beginExport(input:{name:string;mime:string}):Promise<{id:string}>
+  exportChunk(input:{id:string;data:string;last:boolean}):Promise<void>
+  cancelExport(input:{id:string}):Promise<void>
+}
+export const nativePhotobook=registerPlugin<PhotobookNative>('Photobook')
+export const nativeSessionStorage=androidNative?{
+  async getItem(key:string){return (await nativePhotobook.session({key,action:'get'})).value??null},
+  async setItem(key:string,value:string){await nativePhotobook.session({key,value,action:'set'})},
+  async removeItem(key:string){await nativePhotobook.session({key,action:'remove'})},
+}:undefined
+
+export function listenAndroidBack(onBack:(canGoBack:boolean)=>void) {
+  return androidNative?App.addListener('backButton',event=>onBack(event.canGoBack)):undefined
+}
+export function readableHttps(input:string|undefined) {
+  if(!input)return ''
+  try {
+    const url=new URL(input)
+    return url.protocol==='https:'&&!url.username&&!url.password?url.href:''
+  } catch {return ''}
+}
+const exportChunkSize=240_000
+export async function saveFile(blob:Blob,name:string){
+  if(!androidNative) {
+    const url=URL.createObjectURL(blob)
+    const link=document.createElement('a')
+    link.href=url;link.download=name;link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),2000)
+    return
+  }
+  const {id}=await nativePhotobook.beginExport({name,mime:blob.type})
+  try {
+    for(let offset=0;offset<blob.size||offset===0;offset+=exportChunkSize) {
+      const end=Math.min(blob.size,offset+exportChunkSize)
+      const bytes=new Uint8Array(await blob.slice(offset,end).arrayBuffer())
+      let binary=''
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+      await nativePhotobook.exportChunk({id,data:btoa(binary),last:end===blob.size})
+    }
+  } catch(error) {
+    await nativePhotobook.cancelExport({id}).catch(()=>undefined)
+    throw error
+  }
+}

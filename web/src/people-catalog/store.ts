@@ -20,10 +20,10 @@ export const catalogOwner=ref('guest')
 const connections=new Map<string,Promise<IDBDatabase>>()
 let manifestRequest:ReturnType<typeof seedManifest>|undefined
 const ownerKey = 'wp-catalog-owner'
-export function allowLocalCatalog(verified = false) {
+export function allowLocalCatalog(verified = false, sessionOwner = '') {
   try {
     const stored = JSON.parse(localStorage.getItem('wp-auth') || '{}')
-    const id = typeof stored.user?.id==='string' ? stored.user.id : ''
+    const id = sessionOwner || (typeof stored.user?.id==='string' ? stored.user.id : '')
     if (verified && id) localStorage.setItem(ownerKey,id)
     return id && localStorage.getItem(ownerKey)===id ? id : ''
   } catch { return '' }

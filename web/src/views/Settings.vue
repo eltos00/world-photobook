@@ -4,6 +4,7 @@
     <h1 class="page-title">設定</h1>
     <router-link to="/people/manage" class="btn small">人物資料庫管理</router-link>
     <div class="quick row">
+      <router-link to="/backup" class="btn small"><Icon name="database" :size="15" />備份與移轉</router-link>
       <router-link to="/sources" class="btn small"><Icon name="database" :size="15" />來源管理</router-link>
       <router-link to="/people" class="btn small"><Icon name="user" :size="15" />人物資料庫</router-link>
       <router-link to="/check" class="btn small"><Icon name="shield" :size="15" />照片待審核</router-link>
@@ -15,7 +16,7 @@
       <router-link to="/install" class="btn small"><Icon name="download" :size="15" />安裝</router-link><router-link to="/ai" class="btn small"><Icon name="sparkle" :size="15" />本機 AI 助手</router-link>
     </div>
 
-    <section class="panel" aria-labelledby="site-update-title">
+    <section v-if="!androidNative" class="panel" aria-labelledby="site-update-title">
       <h2 id="site-update-title" class="serif">版本與更新</h2>
       <div class="row">
         <span>目前版本 <b>V{{ appVersion }}</b></span>
@@ -28,6 +29,11 @@
       <p class="muted small" role="status">{{ pwaState.message || (pwaState.needRefresh ? '有新版可用。' : '可隨時手動檢查是否有新版。') }}</p>
     </section>
 
+    <section v-if="androidNative" class="panel">
+      <h2 class="serif">Android 版本</h2>
+      <p>目前版本 V{{ appVersion }}</p>
+      <a class="btn small" href="https://github.com/eltos00/world-photobook/releases" target="_blank" rel="noopener noreferrer">查看正式版本與更新內容 ↗</a>
+    </section>
     <section class="panel">
       <h2 class="serif">外觀</h2>
       <div class="row">
@@ -189,6 +195,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { androidNative } from '../android/platform'
 import { applyUpdate, checkForUpdate, pwaState } from '../pwa'
 import { appVersion } from '../version'
 import { photoFits, photoSettings, photoToggles } from '../photo-browsing/preferences'
