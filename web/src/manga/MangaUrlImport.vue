@@ -21,10 +21,15 @@
           <p v-if="result.entry.description" class="synopsis">{{ result.entry.description }}</p>
         </div>
       </section>
-      <label v-else class="fallback">選取已儲存的網頁（HTML）
-        <input type="file" accept=".html,.htm,text/html" :disabled="busy" @change="savedPage">
-        <small class="muted">請使用此作品的網頁檔案。匯入僅讀取作品欄位和章節連結。</small>
-      </label>
+      <template v-else>
+        <small class="muted">可先儲存原站書籤，再從作品頁同步資料或手動加入章節。</small>
+        <details>
+          <summary>從已儲存的 HTML 補充（選用）</summary>
+          <label class="fallback">選取已儲存的網頁（HTML）
+            <input type="file" accept=".html,.htm,text/html" :disabled="busy" @change="savedPage">
+          </label>
+        </details>
+      </template>
       <a :href="result.originalUrl" target="_blank" rel="noopener noreferrer" class="gold">開啟原站 ↗</a>
       <label>{{ result.entry?'自訂書架名稱':'作品名稱（選填）' }}<input v-model.trim="title" maxlength="150" class="input" :placeholder="result.entry?.title||siteName" :disabled="busy"></label>
       <button class="btn primary" :disabled="busy" @click="save">{{ result.entry?'加入書架':'儲存原站書籤' }}</button>
