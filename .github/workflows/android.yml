@@ -33,7 +33,7 @@ jobs:
         working-directory: web
       - name: Build and test preview APK
         working-directory: web/android
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
         env:
           WP_BUILD_COMMIT: ${{ github.sha }}
       - name: Prepare KVM for Android emulator
@@ -47,7 +47,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd web/android && ./gradlew --no-daemon connectedDebugAndroidTest
+          script: cd web/android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
         env:
           WP_BUILD_COMMIT: ${{ github.sha }}
       - uses: actions/upload-artifact@v4
@@ -105,7 +105,7 @@ jobs:
           tag="${GITHUB_REF_NAME#android-v}"
           app_version="$(sed -n 's/^[[:space:]]*versionName "\(.*\)"/\1/p' web/android/app/build.gradle)"
           test "$tag" = "$app_version"
-          (cd web/android && ./gradlew --no-daemon assembleRelease)
+          (cd web/android && ./gradlew --no-daemon :app:assembleRelease)
           apk="world-photobook-${tag}.apk"
           cp web/android/app/build/outputs/apk/release/app-release.apk "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"

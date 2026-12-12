@@ -11,7 +11,7 @@ cd web
 npm ci
 npm run android:sync
 cd android
-WP_BUILD_COMMIT="$(git rev-parse HEAD)" ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
+WP_BUILD_COMMIT="$(git rev-parse HEAD)" ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
 測試包採用 `com.eltos00.worldphotobook.preview`。正式版方案採用 `com.eltos00.worldphotobook`。正式發布工作流程讀取 GitHub Actions 的 `WP_ANDROID_KEY_B64`、`WP_ANDROID_STORE_PASSWORD`、`WP_ANDROID_KEY_ALIAS` 與 `WP_ANDROID_KEY_PASSWORD`。正式安裝升級沿用相同 applicationId 與簽章。發布工作流程接受 `android-v版本號` 標籤，並核對 Gradle 版本號。
