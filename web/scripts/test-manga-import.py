@@ -121,7 +121,7 @@ with sync_playwright() as playwright:
         page.goto(BASE + '#/manga')
         preview(KINGDOM + '?from=%-list%2f')
         expect(page.get_by_text(re.compile('無法跨網域讀取原站資料|讀取原站逾時'))).to_be_visible(timeout=12000)
-        expect(page.get_by_role('link', name='開啟原站')).to_have_attribute('href', KINGDOM)
+        expect(page.get_by_role('link', name='開啟原站')).to_have_attribute('href', KINGDOM + '?from=%-list%2f')
         page.get_by_label('作品名稱（選填）').fill('王者天下（書架自訂）')
         page.get_by_role('button', name='儲存原站書籤').click()
         expect(page.get_by_text('尚未取得章節', exact=False)).to_be_visible()
