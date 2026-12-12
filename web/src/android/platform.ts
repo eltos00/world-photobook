@@ -14,6 +14,7 @@ type PhotobookNative={
   info():Promise<{version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}>
   shareText(input:{text:string;title:string}):Promise<void>
   session(input:{key:string;action:'get'|'set'|'remove';value?:string}):Promise<{value?:string}>
+  beginShare(input:{mime:string}):Promise<{id:string}>
   beginExport(input:{name:string;mime:string}):Promise<{id:string}>
   exportChunk(input:{id:string;data:string;last:boolean}):Promise<void>
   cancelExport(input:{id:string}):Promise<void>
@@ -44,7 +45,13 @@ export async function saveFile(blob:Blob,name:string){
     setTimeout(()=>URL.revokeObjectURL(url),2000)
     return
   }
-  const {id}=await nativePhotobook.beginExport({name,mime:blob.type})
+  await transferFile(blob,nativePhotobook.beginExport({name,mime:blob.type}))
+}
+export function shareNativePhoto(blob:Blob) {
+  return transferFile(blob,nativePhotobook.beginShare({mime:blob.type}))
+}
+async function transferFile(blob:Blob,start:Promise<{id:string}>) {
+  const {id}=await start
   try {
     for(let offset=0;offset<blob.size||offset===0;offset+=exportChunkSize) {
       const end=Math.min(blob.size,offset+exportChunkSize)

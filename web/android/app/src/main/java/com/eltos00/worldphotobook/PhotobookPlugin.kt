@@ -1,6 +1,9 @@
 package com.eltos00.worldphotobook
 
 import android.app.Activity
+import android.content.ClipData
+import androidx.core.content.FileProvider
+import java.io.File
 import android.content.Intent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -30,6 +33,7 @@ class PhotobookPlugin : Plugin() {
     private val alias = "world-photobook-session"
     private var export: Pair<String, OutputStream>? = null
     private var exportedBytes = 0L
+    private var sharedFile: Pair<File,String>? = null
 
     override fun shouldOverrideLoad(url: android.net.Uri): Boolean? {
         if (url.scheme == "https" && url.host == "localhost" && url.port == -1 && url.userInfo == null) return false
@@ -98,6 +102,38 @@ class PhotobookPlugin : Plugin() {
     }
 
     @PluginMethod
+    @Synchronized
+    fun beginShare(call: PluginCall) {
+        if (export != null) { call.reject("已有匯出工作"); return }
+        val type = call.getString("mime")
+        val extension = when (type) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> { call.reject("不支援的圖片格式"); return }
+        }
+        runCatching {
+            val directory = File(context.cacheDir, "share")
+            check(directory.isDirectory || directory.mkdirs())
+            directory.listFiles()?.filter { System.currentTimeMillis()-it.lastModified() > 86_400_000 }?.forEach { it.delete() }
+            val id = UUID.randomUUID().toString()
+            val file = File(directory, "photobook-$id.$extension")
+            export = id to file.outputStream()
+            sharedFile = file to requireNotNull(type)
+            exportedBytes = 0
+            call.resolve(JSObject().put("id", id))
+        }.onFailure { call.reject("無法準備圖片分享") }
+    }
+
+    private fun showShare(file: File, type: String) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri("世界寫真館", uri)
+        activity.startActivity(Intent.createChooser(intent, "分享照片"))
+    }
+
+    @PluginMethod
     fun beginExport(call: PluginCall) {
         if (export != null) { call.reject("已有匯出工作"); return }
         val suggested = call.getString("name")?.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")?.take(120) ?: "world-photobook-backup.zip"
@@ -135,7 +171,11 @@ class PhotobookPlugin : Plugin() {
             exportedBytes += bytes.size
             require(exportedBytes <= 2_000_000_000L)
             file.second.write(bytes)
-            if (call.getBoolean("last") == true) closeExport()
+            if (call.getBoolean("last") == true) {
+                val share = sharedFile
+                closeExport(keepShare = share != null)
+                if (share != null) activity.runOnUiThread { showShare(share.first, share.second) }
+            }
             call.resolve()
         }.onFailure { closeExport(); call.reject("寫入檔案失敗") }
     }
@@ -147,9 +187,11 @@ class PhotobookPlugin : Plugin() {
         call.resolve()
     }
 
-    private fun closeExport() {
+    private fun closeExport(keepShare: Boolean = false) {
         val stream = export?.second
         export = null
+        if (!keepShare) sharedFile?.first?.delete()
+        sharedFile = null
         runCatching { stream?.close() }
     }
 

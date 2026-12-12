@@ -29,7 +29,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 90000
         versionName "9.0.0"
-        buildConfigField 'String', 'BUILD_COMMIT', '"' + commitSha + '"' 
+        buildConfigField 'String', 'BUILD_COMMIT', '"' + commitSha + '"'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
