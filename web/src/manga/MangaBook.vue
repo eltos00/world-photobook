@@ -21,9 +21,11 @@
           <p v-if="latest">最新章節 {{ latest.title }} · 已讀 {{ book.read.length }} 章</p>
           <p v-else-if="book.latestTitle">最新章節 {{ book.latestTitle }}</p>
           <p v-if="book.sourceUpdated" class="muted">來源更新 {{ book.sourceUpdated }}</p>
-          <p v-if="book.progress">上次閱讀 {{ current?.title }}<template v-if="book.progress.total"> · 第 {{ book.progress.page+1 }} 頁 · {{ book.progress.percent }}%</template><template v-else> · 原站頁數未知</template></p>
+          <p v-if="book.progress">上次閱讀 {{ current?.title }}<template v-if="book.progress.page>=0"> · 第 {{ book.progress.page+1 }} 頁<template v-if="book.progress.total">／{{ book.progress.total }} 頁 · {{ book.progress.percent }}%</template><template v-else> · 總頁數未知</template></template><template v-else> · 原站頁數未知</template></p>
           <div class="row">
             <button v-if="current || book.chapters.length" class="btn primary" @click="continueReading">{{ book.progress ? '繼續閱讀' : '開始閱讀' }}</button>
+            <button v-if="originalLink||book.progress?.externalUrl" class="btn" @click="openProgressEditor">記錄原站閱讀進度</button>
+            <button v-if="originalLink" class="btn" @click="shortcutOpen=true;shortcutNotice=''">返回捷徑</button>
             <a v-if="originalLink" :href="originalLink" class="btn" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
             <button class="btn" @click="toggleShelf">{{ book.shelf?'移出書架':'加入書架' }}</button>
           </div>
@@ -47,11 +49,21 @@
         <button v-if="book.url" class="btn small" @click="openManual">補充作品資料</button>
         <small v-if="book.checked" class="muted">檢查時間 {{ new Date(book.checked).toLocaleString() }}</small>
       </div>
+      <details v-if="externalBookmarks.length" class="catalog">
+        <summary class="gold">原站書籤（{{ externalBookmarks.length }}）</summary>
+        <div v-for="entry in externalBookmarks" :key="entry.chapter.id" class="row bookmark-row">
+          <a :href="entry.progress.externalUrl" target="_blank" rel="noopener noreferrer" class="gold" @click="resumeBookmark(entry.chapter,entry.progress)">
+            {{ entry.chapter.title }}<template v-if="entry.progress.page>=0"> · 第 {{ entry.progress.page+1 }} 頁</template> ↗
+          </a>
+          <button class="btn small" :aria-label="'移除書籤 '+entry.chapter.title" @click="removeExternalBookmark(entry.chapter.id)">移除書籤</button>
+        </div>
+      </details>
       <section class="catalog" aria-labelledby="chapters-heading">
         <div class="row tools">
           <h2 id="chapters-heading" class="serif">章節目錄</h2>
           <span class="spacer" />
           <button v-if="canSync" class="btn small" :disabled="checking" @click="check(undefined,'chapters')">同步章節</button>
+          <button v-if="canSync&&recentChapterProbe" class="btn small" :disabled="checking" @click="check(undefined,'chapters',true)">重新檢查原站</button>
           <a v-if="originalLink" class="btn small" :href="originalLink" target="_blank" rel="noopener noreferrer">查看原站章節 ↗</a>
           <button class="btn small" @click="openExternalEditor">手動加入章節</button>
           <button class="btn small" @click="batchOpen=true;batchText='';batchStatus=''">批次貼上章節</button>
@@ -140,6 +152,30 @@
         <button class="btn primary" :disabled="externalSaving">儲存章節</button>
       </form>
     </Modal>
+    <Modal :open="shortcutOpen" title="返回世界寫真館" @close="shortcutOpen=false">
+      <p>原站在獨立分頁開啟。關閉原站分頁，即可回到目前作品。</p>
+      <p>也可把下方作品連結存到瀏覽器書籤，日後一鍵回到書架裡的這部作品。</p>
+      <a class="gold" :href="returnUrl">回到《{{ book?.title }}》</a>
+      <label>作品捷徑<input ref="shortcutField" class="input" :value="returnUrl" readonly @focus="shortcutField?.select()"></label>
+      <button class="btn primary" @click="copyReturnUrl">複製作品捷徑</button>
+      <p v-if="shortcutNotice" role="status">{{ shortcutNotice }}</p>
+    </Modal>
+    <Modal :open="progressOpen" title="記錄原站閱讀進度" @close="progressOpen=false">
+      <form class="external-form" @submit.prevent="saveExternalProgress">
+        <p class="muted">從原站複製正在閱讀的章節網址。儲存後可從書架回到該章，頁數由你填寫。</p>
+        <label>章節網址<input v-model.trim="progressDraft.url" type="url" class="input" maxlength="2048" required></label>
+        <button class="btn small" type="button" @click="pasteProgressLink">讀取剪貼簿</button>
+        <label>章節名稱<input v-model.trim="progressDraft.title" class="input" maxlength="150" required></label>
+        <div class="row">
+          <label>目前第幾頁（選填）<input v-model="progressDraft.page" type="number" min="1" step="1" class="input"></label>
+          <label>總頁數（選填）<input v-model="progressDraft.total" type="number" min="1" step="1" class="input"></label>
+        </div>
+        <label><input v-model="progressDraft.bookmark" type="checkbox"> 加入原站書籤</label>
+        <label><input v-model="progressDraft.read" type="checkbox"> 同時標記這章為已讀</label>
+        <p v-if="progressNotice" role="status">{{ progressNotice }}</p>
+        <button class="btn primary" :disabled="externalSaving">儲存閱讀進度</button>
+      </form>
+    </Modal>
     <Modal :open="batchOpen" title="批次貼上章節" @close="batchOpen=false">
       <form class="external-form" @submit.prevent="saveBatch">
         <label>章節名稱與網址，每行一筆
@@ -159,7 +195,7 @@
         <div>
           <strong>{{ choice.title }}</strong>
           <p class="muted">{{ choice.source }}<template v-if="choice.width&&choice.height"> · {{ choice.width }} × {{ choice.height }}</template><template v-else> · 尺寸未知</template></p>
-          <p>{{ choice.reason }}</p>
+          <p><template v-if="choice.matchesWork">作品相符 · </template>{{ choice.reason }}<template v-if="choice.duplicateCount"> · 合併 {{ choice.duplicateCount }} 筆重複來源</template></p>
           <div class="row">
             <a v-if="choice.url" :href="choice.url" target="_blank" rel="noopener noreferrer" class="gold">前往原始來源 ↗</a>
             <a v-if="choice.coverLicense" :href="choice.coverLicense" target="_blank" rel="noopener noreferrer" class="gold">授權條款 ↗</a>
@@ -181,11 +217,11 @@ import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import MangaSyncHistory from './MangaSyncHistory.vue'
-import { addExternalChapter, addExternalChapters, chooseMangaCover, type CoverChoice } from './sync-work'
+import { addExternalChapter, addExternalChapters, chooseMangaCover, recordExternalProgress, type CoverChoice } from './sync-work'
 import type { SyncTask } from './sync-diagnostics'
 import ReaderOptions from './ReaderOptions.vue'
 import { acceptedPhotoFiles, previewDevicePhoto } from '../photo-browsing/device-albums'
-import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, openExternalChapter, type Book, type Chapter, type Source } from './library'
+import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, openExternalChapter, type Book, type Chapter, type Progress, type Source } from './library'
 import { chapterNumber, chapterSourceEnabled, MangaSourceService, sourceUrl, workUrl } from './sources'
 const props=defineProps<{id:string}>()
 const router=useRouter(), book=shallowRef<Book>(),source=shallowRef<Source>(),sources=shallowRef<Source[]>([]),cover=ref('')
@@ -195,10 +231,27 @@ const coverFailed=ref(false),manualOpen=ref(false),historyOpen=ref(false),extern
 const coverChoices=shallowRef<CoverChoice[]>([]),coverOpen=ref(false),coverChoiceStatus=ref(''),selectingCover=ref(false)
 const batchOpen=ref(false),batchText=ref(''),batchStatus=ref(''),batchKind=ref<'serial'|'extra'>('serial')
 const hostOf=(url:string)=>{const safe=sourceUrl(url);return safe?new URL(safe).hostname:''}
+const shortcutOpen=ref(false),shortcutNotice=ref(''),shortcutField=ref<HTMLInputElement>()
+const returnUrl=computed(()=>{
+  const url=new URL(window.location.href)
+  url.search='';url.hash=router.resolve({name:'manga-book',params:{id:props.id}}).href.split('#')[1]||''
+  return url.href
+})
+const progressOpen=ref(false),progressNotice=ref('')
+const progressDraft=ref<{url:string;title:string;page:number|'';total:number|'';read:boolean;bookmark:boolean}>({url:'',title:'',page:'',total:'',read:false,bookmark:false})
 const externalDraft=ref<{title:string;url:string;kind:'serial'|'extra'}>({title:'',url:'',kind:'serial'})
 const originalLink=computed(()=>sourceUrl(book.value?.originalUrl||book.value?.url))
 const manual=ref({title:'',author:'',genres:'',description:'',url:''})
 const canSync=computed(()=>!!book.value&&(!!book.value.url||bookSources(book.value).length>0))
+const externalBookmarks=computed(()=>{
+  const work=book.value
+  if(!work)return []
+  return Object.values(work.externalBookmarks||{}).sort((a,b)=>b.at-a.at).flatMap(progress=>{
+    const chapter=work.chapters.find(item=>item.id===progress.chapterId)
+    return chapter&&sourceUrl(progress.externalUrl)?[{chapter,progress}]:[]
+  })
+})
+const recentChapterProbe=computed(()=>!!book.value?.chapterProbe&&book.value.chapterProbe.url===workUrl(book.value.url||originalLink.value)&&book.value.chapterProbe.retryAfter>Date.now())
 const current=computed(()=>book.value?.chapters.find(chapter=>chapter.id===book.value?.progress?.chapterId))
 const readIds=computed(()=>new Set(book.value?.read))
 const order=computed(()=>book.value?.chapterOrder||(book.value?.url?'desc':'asc'))
@@ -275,10 +328,11 @@ function readerTo(chapter:Chapter){return {name:'manga-reader',params:{id:props.
 function continueReading(){
   const chapter=current.value||(book.value?.url?latest.value:book.value?.chapters[0])||book.value?.chapters[0]
   if(!chapter)return
-  if(canRead(chapter))void router.push(readerTo(chapter))
+  const recorded=book.value?.progress?.externalUrl
+  if(!recorded&&canRead(chapter))void router.push(readerTo(chapter))
   else {
-    const url=chapter.url||book.value?.url
-    if(url){void external(chapter);window.open(url,'_blank','noopener,noreferrer')}
+    const url=sourceUrl(recorded||chapter.url||book.value?.url)
+    if(url){external(chapter);window.open(url,'_blank','noopener,noreferrer')}
   }
 }
 function external(chapter:Chapter){if(book.value)void openExternalChapter(book.value,chapter)}
@@ -351,6 +405,53 @@ async function saveExternal(){
   } catch(error){externalError.value=error instanceof Error?error.message:'無法保存章節連結'}
   finally {externalSaving.value=false}
 }
+async function copyReturnUrl(){
+  try {await navigator.clipboard.writeText(returnUrl.value);shortcutNotice.value='已複製作品捷徑'}
+  catch {shortcutField.value?.focus();shortcutNotice.value='請複製已選取的作品捷徑。'}
+}
+function resumeBookmark(chapter:Chapter,progress:Progress){
+  const work=book.value
+  if(!work)return
+  void recordExternalProgress(work,{url:progress.externalUrl||'',title:chapter.title,
+    page:progress.page>=0?progress.page+1:undefined,total:progress.total??undefined,read:false})
+    .catch(()=>{notice.value='無法更新原站閱讀進度'})
+}
+async function removeExternalBookmark(id:string){
+  if(!book.value)return
+  await editBook(props.id,current=>{
+    const bookmarks={...current.externalBookmarks}
+    delete bookmarks[id]
+    return {...current,externalBookmarks:bookmarks}
+  })
+  notice.value='已移除原站書籤'
+}
+function openProgressEditor(){
+  const progress=book.value?.progress
+  const chapter=current.value
+  const saved=chapter&&book.value?.externalPositions?.[chapter.id]
+  const externalUrl=progress?.externalUrl||chapter?.url
+  progressDraft.value={url:externalUrl||'',title:externalUrl?chapter?.title||'':'',
+    page:saved&&saved.page>=0?saved.page+1:'',total:saved?.total??'',read:false,bookmark:false}
+  progressNotice.value='';progressOpen.value=true
+}
+async function pasteProgressLink(){
+  try {
+    const value=(await navigator.clipboard.readText()).trim()
+    if(!sourceUrl(value)){progressNotice.value='剪貼簿裡沒有章節網址。';return}
+    progressDraft.value.url=value
+    progressNotice.value=''
+  } catch {progressNotice.value='可長按網址欄位，直接貼上原站網址。'}
+}
+async function saveExternalProgress(){
+  if(!book.value||externalSaving.value)return
+  externalSaving.value=true
+  try {
+    const {page,total,...draft}=progressDraft.value
+    await recordExternalProgress(book.value,{...draft,page:page===''?undefined:page,total:total===''?undefined:total})
+    progressOpen.value=false;notice.value='已保存原站閱讀進度'
+  }catch(error){progressNotice.value=error instanceof Error?error.message:'無法保存原站閱讀進度'}
+  finally{externalSaving.value=false}
+}
 async function saveBatch(){
   if(!book.value||externalSaving.value)return
   externalSaving.value=true
@@ -367,7 +468,7 @@ async function applyCover(choice:CoverChoice){
   catch {coverChoiceStatus.value='這張封面無法載入，已保留原有封面'}
   finally {selectingCover.value=false}
 }
-async function check(file?:File,task?:SyncTask){
+async function check(file?:File,task?:SyncTask,forceSource=false){
   if(!book.value||checking.value)return
   checking.value=true
   try{
@@ -378,7 +479,7 @@ async function check(file?:File,task?:SyncTask){
       await nextTick()
       return book.value?.id===id&&book.value?.checked===saved.checked&&book.value?.chapters.length===saved.chapters.length
         &&book.value?.coverUrl===saved.coverUrl&&!!grid.value?.isConnected
-    },true,task)
+    },true,task,forceSource)
     if(!task||task==='cover')coverChoices.value=result.choices
     if(task==='cover'){coverOpen.value=true;coverChoiceStatus.value=result.note||''}
     notice.value=result.note||`同步完成 · 來源提供 ${result.received} 章 · 新增 ${result.count} 章`
@@ -394,7 +495,7 @@ async function saveOptions(){const reader={...settings.value};await editBook(pro
 .profile{display:grid;grid-template-columns:minmax(96px,155px) 1fr;align-items:start;gap:16px;margin:16px 0}.cover{aspect-ratio:2/3;background:var(--bg2);border-radius:12px;overflow:hidden;display:grid;place-items:center;color:var(--gold)}.cover img{width:100%;height:100%;object-fit:contain}
 .profile .page-title{margin:0;overflow-wrap:anywhere}.profile p{margin:6px 0}.description{white-space:pre-wrap;line-height:1.55}.spacer{flex:1}.order{width:auto}.tools{margin:12px 0}.tools h2{margin:0}.picker{position:relative}.picker input{position:absolute;inset:0;opacity:0;width:100%}
 
-.cover-choice{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.cover-choice img{width:75px;height:110px;object-fit:contain}.cover-choice p{margin:4px 0}.metadata-sources{font-size:.85rem;margin:10px 0}.external-form{display:grid;gap:10px}.catalog{border-top:1px solid var(--line);margin-top:20px;padding-top:8px}
+.bookmark-row{justify-content:space-between;padding:8px 0}.cover-choice{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.cover-choice img{width:75px;height:110px;object-fit:contain}.cover-choice p{margin:4px 0}.metadata-sources{font-size:.85rem;margin:10px 0}.external-form{display:grid;gap:10px}.catalog{border-top:1px solid var(--line);margin-top:20px;padding-top:8px}
 .chapter-filters{display:grid;gap:10px}.ranges summary{cursor:pointer;color:var(--gold)}.range-inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .chapter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;scroll-margin-top:12px}
 .chapter{min-width:0;min-height:64px;display:grid;align-content:center;text-align:center;overflow-wrap:anywhere;padding:3px;background:var(--bg2);border:1px solid var(--line);border-radius:9px}
