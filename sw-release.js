@@ -1,0 +1,1 @@
+self.addEventListener('message',event=>{if(event.data?.type==='WP_RELEASE_INFO')event.ports[0]?.postMessage({"version":"8.0.55","buildCommit":"9b117fbde3ec9da7d0f8d3d6cd432e8a0d0c6d31","builtAt":"2026-12-12T09:32:57.852Z"})})
