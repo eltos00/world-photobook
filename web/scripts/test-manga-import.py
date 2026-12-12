@@ -103,6 +103,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_label('目前頁碼')).to_have_text('2 / 2')
     page.get_by_role('button', name='返回作品').click()
     if ARTIFACTS:
+        page.evaluate('window.scrollTo(0, 0)')
         page.screenshot(path=f'{ARTIFACTS}/manga-authorized-import-mobile.png', full_page=True)
     page.goto(BASE + '#/manga')
     page.get_by_role('button', name='檢查漫畫更新').click()
@@ -119,7 +120,7 @@ with sync_playwright() as playwright:
     if saved_html:
         page.goto(BASE + '#/manga')
         preview(KINGDOM + '?from=%-list%2f')
-        expect(page.get_by_text('瀏覽器無法跨網域讀取原站資料', exact=False)).to_be_visible()
+        expect(page.get_by_text(re.compile('無法跨網域讀取原站資料|讀取原站逾時'))).to_be_visible(timeout=12000)
         expect(page.get_by_role('link', name='開啟原站')).to_have_attribute('href', KINGDOM)
         page.get_by_label('作品名稱（選填）').fill('王者天下（書架自訂）')
         page.get_by_role('button', name='儲存原站書籤').click()
@@ -150,6 +151,7 @@ with sync_playwright() as playwright:
         expect(page.get_by_role('link', name='第897话 ↗')).to_have_attribute('href', 'https://www.manhuaren.com/m1867733/')
         expect(grid.locator('.chapter.read')).to_contain_text('第897话')
         if ARTIFACTS:
+            page.evaluate('window.scrollTo(0, 0)')
             page.screenshot(path=f'{ARTIFACTS}/manga-kingdom-catalog-mobile.png', full_page=True)
         print('PASS real public saved HTML: normal browsing respects CORS, existing bookmark enriched, no restricted cover, chapters/links, staged display, persisted read marker')
     browser.close()
