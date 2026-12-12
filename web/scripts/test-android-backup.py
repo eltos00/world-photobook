@@ -23,10 +23,22 @@ with sync_playwright() as playwright:
       await new Promise(resolve=>tx.oncomplete=resolve);
       db.close();
     }""")
+    page.evaluate("""async () => {
+      const request=indexedDB.open('wp-people-catalog-12345678-1234-1234-1234-123456789012',5);
+      request.onupgradeneeded=()=>request.result.createObjectStore('persons');
+      const db=await new Promise(resolve=>request.onsuccess=()=>resolve(request.result));
+      const tx=db.transaction('persons','readwrite');
+      tx.objectStore('persons').put({title:'PRIVATE OTHER ACCOUNT'},'stored');
+      await new Promise(resolve=>tx.oncomplete=resolve);
+      db.close();
+    }""")
     with page.expect_download() as download:
         page.get_by_role('button',name='匯出備份 ZIP').click()
     assert download.value.suggested_filename.endswith('.zip')
     data=open(download.value.path(),'rb').read()
+    import io
+    import zipfile
+    assert b'PRIVATE OTHER ACCOUNT' not in zipfile.ZipFile(io.BytesIO(data)).read('manifest.json')
     target=browser.new_context(service_workers='block')
     target.add_init_script("localStorage.setItem('wp-install-done','1')")
     app=target.new_page()

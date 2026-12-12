@@ -18,6 +18,7 @@
 </template>
 <script setup lang="ts">
 import {ref,shallowRef,onBeforeUnmount} from 'vue'
+import { catalogOwner } from '../people-catalog/store'
 import {exportLocalData,previewLocalBackup} from '../android/backup'
 
 const preview=shallowRef<Awaited<ReturnType<typeof previewLocalBackup>>>()
@@ -26,7 +27,7 @@ function reload(){location.reload()}
 onBeforeUnmount(()=>{if(!busy.value)void preview.value?.cancel()})
 async function backup(){
   busy.value=true;status.value='正在整理備份…'
-  try {await exportLocalData();status.value='已匯出備份'}catch(error){status.value=error instanceof Error?error.message:'備份匯出失敗'}
+  try {await exportLocalData(catalogOwner.value);status.value='已匯出備份'}catch(error){status.value=error instanceof Error?error.message:'備份匯出失敗'}
   finally{busy.value=false}
 }
 async function select(event:Event){

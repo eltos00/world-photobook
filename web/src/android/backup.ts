@@ -36,7 +36,9 @@ function cleanText(value:string){
   }catch{return value}
 }
 
-export async function exportLocalData(){
+export async function exportLocalData(owner:string){
+  if(owner==='guest'&&localStorage.getItem('wp-catalog-owner'))
+    throw new Error('請先登入原帳號，再匯出這個瀏覽器的備份。')
   const zip=new ZipWriter(new BlobWriter('application/zip'))
   const manifest:Manifest={format:'wp-local-backup',version:1,createdAt:new Date().toISOString(),databases:[],settings:{}}
   let count=0,bytes=0
@@ -64,10 +66,14 @@ export async function exportLocalData(){
   }
   for(const meta of await indexedDB.databases()){
     const names=meta.name?storeNames(meta.name):undefined
-    if(!meta.name||!names)continue
+    if(!meta.name||!names||meta.name.startsWith('wp-people-catalog-')&&meta.name!=='wp-people-catalog-'+owner)continue
     const db=await idb(indexedDB.open(meta.name))
     try {
       const database:Snapshot={name:db.name,version:db.version,stores:[]}
+      // 同一瀏覽器可能切換帳號。相簿資料及圖片索引僅匯出目前帳號的範圍。
+      const albumIds=db.name==='wp-device-albums'&&db.objectStoreNames.contains('albums')
+        ?new Set((await idb(db.transaction('albums').objectStore('albums').getAll()) as {id:string;owner:string}[])
+          .filter(album=>album.owner===owner).map(album=>album.id)):undefined
       for(const name of names.filter(name=>db.objectStoreNames.contains(name))){
         const store=db.transaction(name).objectStore(name)
         const indexes=Array.from(store.indexNames).map(name=>{
@@ -76,13 +82,21 @@ export async function exportLocalData(){
         })
         const [keys,values]=await Promise.all([idb(store.getAllKeys()),idb(store.getAll())])
         const serialized:Store={name,keyPath:store.keyPath,autoIncrement:store.autoIncrement,indexes,rows:[]}
-        for(const [index,value] of values.entries())serialized.rows.push({key:keys[index],value:await encode(value)})
+        for(const [index,value] of values.entries()){
+          const key=keys[index]
+          if(albumIds&&(name==='covers'?(!Array.isArray(key)||key[0]!==owner):
+            !albumIds.has(String(Array.isArray(key)?key[0]:key))))continue
+          if(db.name==='wp-global-search-memory'&&key!==owner&&
+            !(typeof key==='string'&&key.startsWith(`explore-preview:${owner}:`)))continue
+          serialized.rows.push({key,value:await encode(value)})
+        }
         database.stores.push(serialized)
       }
       manifest.databases.push(database)
     } finally {db.close()}
   }
   for(const key of Object.keys(localStorage).filter(isSetting)){
+    if(key.startsWith('wp-person-gallery-v1:')&&key!=='wp-person-gallery-v1:'+owner)continue
     const value=localStorage.getItem(key)
     if(value!==null)manifest.settings[key]=value
   }
