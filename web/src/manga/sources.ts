@@ -9,7 +9,7 @@ export function sourceUrl(input: unknown, base?: string) {
     return url.href
   } catch { return '' }
 }
-export type CatalogEntry={ externalId:string; title:string; url?:string; coverUrl?:string; coverCredit?:string; coverLicense?:string; author?:string; description?:string; genres?:string[]; publication?:string; latestTitle?:string; sourceUpdated?:string; coverUnavailable?:boolean; scan?:ChapterScan; chapters:Chapter[] }
+export type CatalogEntry={ externalId:string; title:string; originalTitle?:string; metadataSources?:string[]; url?:string; coverUrl?:string; coverCredit?:string; coverLicense?:string; author?:string; description?:string; genres?:string[]; publication?:string; latestTitle?:string; sourceUpdated?:string; coverUnavailable?:boolean; scan?:ChapterScan; chapters:Chapter[] }
 export type ChapterScan={raw:number;parsed:number;invalid:number;duplicate:number;excluded:number}
 const chapterScan=():ChapterScan=>({raw:0,parsed:0,invalid:0,duplicate:0,excluded:0})
 type Catalog={adapter?:string;scan?:ChapterScan;mode:Source['mode']; entries:CatalogEntry[]; capabilities:string[]; note?:string}
@@ -135,7 +135,7 @@ const feed: MangaSourceAdapter={
       }
       entries.push({externalId,title,url:approvedUrl(work.url,source.url)||source.url,author:string(work.author)||undefined,
         description:string(work.description,4000)||undefined,genres:Array.isArray(work.genres)?work.genres.map(x=>string(x,50)).filter(Boolean):[],
-        publication:string(work.status,70)||undefined,coverUrl:licensed?approvedUrl(work.cover,source.url)||undefined:undefined,
+        originalTitle:string(work.originalTitle)||undefined,publication:string(work.status,70)||undefined,coverUrl:licensed?approvedUrl(work.cover,source.url)||undefined:undefined,
         coverCredit:licensed?string(work.author):undefined,coverLicense:licensed?string(work.license):undefined,
         coverUnavailable:!!work.cover&&!licensed,latestTitle:string(work.latestTitle)||undefined,sourceUpdated:knownDate(work.dateModified),chapters,scan})
     }
@@ -171,15 +171,33 @@ const html: MangaSourceAdapter={
     if (!work||boolDenied(work)) return fallback()
     const title=string(work.name)
     if (!title) return fallback()
-    const parts=Array.isArray(work.hasPart)?work.hasPart:work.hasPart?[work.hasPart]:[]
+    const graph=new Map(metadata.flatMap(node=>{
+      const id=string(node['@id'])
+      return id?[[id,node] as const]:[]
+    }))
+    const resolvePart=(part:unknown)=>{
+      const id=typeof part==='string'?part:record(part)?string(part['@id']):''
+      return id&&graph.has(id)?graph.get(id)!:record(part)?part:undefined
+    }
+    const parts=[work.hasPart].flat().filter(Boolean).flatMap(part=>{
+      const node=resolvePart(part)
+      return Array.isArray(node?.itemListElement)?node.itemListElement:[part]
+    }).slice(0,3000)
     const scan=chapterScan()
     scan.raw=parts.length
-    const chapters=rows(parts).flatMap(part=>{
-      const title=string(part.name), url=approvedUrl(part.url||part['@id'],source.url)
-      if(!title||boolDenied(part)){scan.excluded++;return []}
+    const chapters=parts.flatMap(part=>{
+      const row=resolvePart(part)
+      const item=row&&resolvePart(row.item)
+      const chapter=item||row
+      if(!chapter||boolDenied(chapter)||row&&boolDenied(row)){scan.excluded++;return []}
+      const title=string(chapter.name)
+      if(!title){scan.excluded++;return []}
       scan.parsed++
-      if(!url){scan.invalid++;return []}
-      return [{id:JSON.stringify([source.id,url]),sourceId:source.id,sourceKey:source.url,title,url,kind:'serial' as const,number:chapterNumber(title),date:knownDate(part.datePublished)}]
+      const url=approvedUrl(chapter.url||row?.url||chapter['@id'],source.url)
+      const explicit=!!(chapter.url||row?.url)
+      if(!url||url===source.url||!explicit&&workUrl(url)===workUrl(source.url)){scan.invalid++;return []}
+      return [{id:JSON.stringify([source.id,chapterLink(url)]),sourceId:source.id,sourceKey:source.url,title,url,kind:'serial' as const,
+        number:chapterNumber(title),date:knownDate(chapter.datePublished)}]
     })
     const image=[work.image].flat().find(item=>record(item)&&openLicense(item.license)&&
       (!String(item.license).includes('/licenses/')||!!string(item.creditText))&&!!approvedUrl(item.contentUrl||item.url,source.url))
@@ -285,7 +303,7 @@ export function mergeEntry(book:Book,entry:CatalogEntry) {
       count++
     }
   }
-  return {book:{...book,chapters,sourceTitle:entry.title,latestTitle:entry.latestTitle||book.latestTitle,
+  return {book:{...book,chapters,sourceTitle:entry.title,originalTitle:entry.originalTitle||book.originalTitle,metadataSources:[...new Set([...(book.metadataSources||[]),...(entry.metadataSources||[])])],latestTitle:entry.latestTitle||book.latestTitle,
     sourceUpdated:entry.sourceUpdated||book.sourceUpdated,sourceChapterCount:entry.chapters.length||book.sourceChapterCount,
     author:entry.author||book.author,description:entry.description||book.description,
     genres:entry.genres?.length?entry.genres:book.genres,publication:entry.publication||book.publication,
@@ -359,9 +377,9 @@ export class MangaSourceService {
     await putBook(entry?mergeEntry(book,entry).book:book)
     return book.id
   }
-  static async syncWork(book:Book,sources:Source[],stage:(text:string)=>void,file?:File,render?:(current:Book)=>Promise<boolean>,allowSearch=true) {
+  static async syncWork(book:Book,sources:Source[],stage:(text:string)=>void,file?:File,render?:(current:Book)=>Promise<boolean>,allowSearch=true,task?:import('./sync-diagnostics').SyncTask) {
     const {syncMangaWork}=await import('./sync-work')
-    return syncMangaWork(book,sources,stage,file,render,allowSearch)
+    return syncMangaWork(book,sources,stage,file,render,allowSearch,task)
   }
   static async updates(sources:Source[],only?:string,progress?:(status:string)=>void,includeDirect=true) {
     const books=(await listBooks()).filter(book=>book.shelf&&(!only||book.id===only)&&

@@ -46,7 +46,7 @@ def wait_report(page, pattern=r'^(成功|部分成功|失敗|中斷) · V'):
     dialog = open_history(page)
     expect(dialog.get_by_role('heading', name=re.compile(pattern))).to_be_visible(timeout=26000)
     report = export(page, dialog)
-    assert report['schemaVersion'] == 1
+    assert report['schemaVersion'] == 2
     return dialog, report
 
 
@@ -62,10 +62,10 @@ with sync_playwright() as playwright:
         page.evaluate("navigator.serviceWorker.ready.then(()=>true)")
         page.reload()
         page.wait_for_function("!!navigator.serviceWorker.controller")
-        for url, title in [(KINGDOM,'王者天下'), (MANHUAGUI,'漫畫櫃測試')]:
+        for url, title in [(KINGDOM,'王者天下'), (MANHUAGUI,'王者天下')]:
             add_work(page, url, title)
             expect(page.get_by_role('link', name='查看原站章節', exact=False)).to_have_attribute('href',url)
-            page.get_by_role('button', name='同步作品資料').click()
+            page.get_by_role('button', name='全部同步').click()
             dialog, report = wait_report(page)
             assert len(report['stages']) == 14 and any(request['stage']=='source' for request in report['requests'])
             assert any(request['stage']=='web' for request in report['requests']) or report['statistics']['metadataObtained']
@@ -97,6 +97,13 @@ with sync_playwright() as playwright:
     def fixture(route):
         path = urlparse(route.request.url).path
         headers = {'Access-Control-Allow-Origin': '*'}
+        if path == '/schema':
+            structured={'@context':'https://schema.org','@graph':[
+              {'@type':'ComicSeries','name':'公開目錄驗收','hasPart':{'@id':'#toc'}},
+              {'@type':'ItemList','@id':'#toc','itemListElement':[{'@type':'ListItem','position':1,'item':{'@id':'#volume'}}]},
+              {'@type':'ComicStory','@id':'#volume','name':'第 12 話','url':'/explicit-public-chapter'}]}
+            return route.fulfill(headers=headers,content_type='text/html',
+                                 body='<script type="application/ld+json">'+json.dumps(structured)+'</script>')
         if path == '/cover.png':
             return route.fulfill(headers=headers, content_type='image/png', body=base64.b64decode(png))
         if mode == 'blocked':
@@ -120,18 +127,24 @@ with sync_playwright() as playwright:
             status = 403 if kind=='web' else 429
             return route.fulfill(json={'ok':False,'api_calls':1,'switched':[{'provider':'brave','reason':'auth' if kind=='web' else 'quota',
                 'http_status':status,'message':'api_key: fixture-secret-DO-NOT-EXPORT'}]})
+        if provider=='wrong-work' and kind=='web':
+            return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':1,'results':[
+                {'title':'另一部作品','url':'https://public.example/another','desc':'這是不同漫畫的摘要。','host':'public.example'}]})
+        if provider=='image-only' and kind=='web':
+            return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':5,'results':[],'hidden':{'repost':5}})
         if provider=='image-only' and kind=='images':
             return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':2,'items':[
                 {'page_url':EXAMPLE+'/fault','image_url':EXAMPLE+'/cover.png','license':'https://creativecommons.org/publicdomain/zero/1.0/',
-                 'is_cover':True,'display_allowed':True,'title':'授權測試漫畫封面'},
-                {'page_url':EXAMPLE+'/fault','image_url':EXAMPLE+'/bad.png','title':'沒有展示授權'}]})
+                 'is_cover':True,'display_allowed':True,'title':'授權測試漫畫封面','width':200,'height':300},
+                {'page_url':EXAMPLE+'/fault','image_url':EXAMPLE+'/bad.png','is_cover':True,'title':'沒有展示授權'}]})
         return route.fulfill(json={'ok':True,'http_status':200,'api_calls':1,'raw':0,'items':[],'results':[]})
 
+    ctx.route('https://www.wikidata.org/w/api.php?**',lambda route:route.fulfill(json={'search':[]},headers={'Access-Control-Allow-Origin':'*'}))
     ctx.route(EXAMPLE+'/**', fixture)
     ctx.route('https://*.supabase.co/functions/v1/wp-gw', gateway)
     add_work(page, EXAMPLE+'/fault?token=super-private-fixture#chapter', '固定名稱')
     expect(page.get_by_role('link', name='查看原站章節', exact=False)).to_have_attribute('href', EXAMPLE+'/fault?token=super-private-fixture#chapter')
-    page.get_by_role('button', name='同步作品資料').click()
+    page.get_by_role('button', name='全部同步').click()
     dialog, report = wait_report(page, r'^失敗 · V')
     assert gateway_kinds==['web','images']
     assert report['source']['originalUrl'].endswith('/fault#chapter') and report['source']['canonicalUrl'].endswith('/fault')
@@ -161,35 +174,61 @@ with sync_playwright() as playwright:
     expect(page.get_by_text('原站頁數未知',exact=False)).to_be_visible()
     print('PASS CORS unknown, API permission/quota, redaction, mobile copy/JSON and manually saved chapter/position',flush=True)
 
+    provider='wrong-work'
+    page.get_by_role('button',name='同步作品資訊').click()
+    dialog, report=wait_report(page,r'^失敗 · V')
+    assert [task['task'] for task in report['tasks']]==['metadata']
+    assert report['webResults'][0]['summary']=='這是不同漫畫的摘要。'
+    assert not report['webResults'][0]['adopted'] and not report['webResults'][0]['matchesWork']
+    dialog.get_by_role('button',name='關閉').click()
+
     # 即使章節無法讀取，也能單獨取得及保存已授權圖片。
     mode,provider='broken','image-only'
     # 去除這筆情境專用的私有查詢，讓圖片結果能依精確作品網址配對。
     page.get_by_role('button', name='補充作品資料').click()
     page.get_by_label('原站作品或章節目錄網址').fill(EXAMPLE+'/fault#chapter')
     page.get_by_role('button', name='儲存基本資料').click()
-    page.get_by_role('button', name='同步作品資料').click()
+    page.get_by_role('button', name='全部同步').click()
     dialog, report = wait_report(page,r'^部分成功 · V')
-    assert {'CHAPTER_PARSE_FAILED','EMPTY_SEARCH_RESULTS'} <= {x['code'] for x in report['errors']}
+    assert {'CHAPTER_PARSE_FAILED','SEARCH_NO_ELIGIBLE_RESULTS'} <= {x['code'] for x in report['errors']}
     assert report['statistics']['coverLoaded']==1 and report['statistics']['coverUpdated']
+    web=next(request for request in report['requests'] if request['stage']=='web')
+    assert (web['results'],web['gatewayCount'],web['parsedCount'],web['adoptedCount'])==(5,0,0,0)
+    assert web['filtered']=={'repost':5} and len(report['coverResults'])==2
     assert report['statistics']['validChapters']==0 and report['statistics']['savedChapters']==1
     assert report['statistics']['pageRendered'] is True
     dialog.get_by_role('button', name='關閉').click()
     assert page.get_by_role('img',name='固定名稱 封面').evaluate('(image)=>image.decode().then(()=>image.naturalWidth)')==200
     print('PASS malformed chapter index and empty web results, licensed image search still persists and renders',flush=True)
 
+    page.get_by_role('button',name='更新漫畫封面').click()
+    chooser=page.get_by_role('dialog',name='漫畫封面候選')
+    expect(chooser.get_by_role('img',name='授權封面候選')).to_have_count(1)
+    expect(chooser.get_by_text('未確認展示授權')).to_be_visible()
+    chooser.get_by_role('button',name='使用此封面').click()
+    expect(chooser.get_by_text('已更新為選擇的封面')).to_be_visible()
+    chooser.get_by_role('button',name='關閉').click()
+    page.get_by_role('button',name='批次貼上章節').click()
+    batch=page.get_by_role('dialog',name='批次貼上章節')
+    batch.locator('textarea').fill('第 110 話 https://manga-test.example/110\n第 28 話 https://manga-test.example/28\n重複 https://manga-test.example/28\n錯誤網址 javascript:alert(1)')
+    batch.get_by_role('button',name='匯入章節連結').click()
+    expect(batch.get_by_text('已加入 2 章 · 重複 1 筆 · 無效 1 筆')).to_be_visible()
+    batch.get_by_role('button',name='關閉').click()
+    expect(page.get_by_role('link',name='第 28 話 ↗')).to_have_attribute('href',EXAMPLE+'/28')
+    expect(page.get_by_role('link',name='第 110 話 ↗')).to_have_attribute('href',EXAMPLE+'/110')
     mode,provider='success','empty'
-    page.get_by_role('button', name='同步作品資料').click()
+    page.get_by_role('button', name='全部同步').click()
     dialog, report = wait_report(page,r'^成功 · V')
     assert report['statistics']['validChapters']==2
     assert report['statistics']['duplicateChapters']==1
     assert report['statistics']['excludedChapters']==1
     assert report['statistics']['newChapters']==2
-    assert report['statistics']['savedChapters']==3
+    assert report['statistics']['savedChapters']==5
     dialog.get_by_role('button', name='關閉').click()
     page.evaluate("""() => {const put=IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put=function(...args){const request=put.apply(this,args);
         if(this.name==='books')this.transaction.abort();return request}}""")
-    page.get_by_role('button', name='同步作品資料').click()
+    page.get_by_role('button', name='全部同步').click()
     expect(page.get_by_text('IndexedDB 寫入失敗',exact=True)).to_be_visible(timeout=18000)
     dialog, report = wait_report(page,r'^失敗 · V')
     assert any(x['code']=='INDEXEDDB_WRITE_FAILED' for x in report['errors'])
@@ -199,7 +238,7 @@ with sync_playwright() as playwright:
     print('PASS authorized source chapters with invalid and duplicate exclusions, safe DB write failure',flush=True)
 
     page.evaluate("(site)=>{const read=window.fetch;window.fetch=(u,...args)=>String(u).startsWith(site)?new Promise(()=>{}):read(u,...args)}", EXAMPLE)
-    page.get_by_role('button', name='同步作品資料').click()
+    page.get_by_role('button', name='全部同步').click()
     dialog=open_history(page)
     expect(dialog.get_by_role('heading',name=re.compile('^執行中 · V'))).to_be_visible()
     page.reload()
@@ -215,4 +254,14 @@ with sync_playwright() as playwright:
     page.get_by_role('button',name='全部漫畫同步紀錄').click()
     expect(page.get_by_text('沒有符合條件的同步紀錄。')).to_be_visible()
     print('PASS interrupted stage survives reload, clear only-logs, global history',flush=True)
+    page.get_by_role('dialog',name='漫畫同步紀錄').get_by_role('button',name='關閉').click()
+    add_work(page,EXAMPLE+'/schema','公開目錄驗收')
+    page.get_by_role('button',name='同步章節',exact=True).click()
+    dialog, report=wait_report(page,r'^成功 · V')
+    assert report['source']['adapter']=='schema.org'
+    assert [task['task'] for task in report['tasks']]==['chapters']
+    assert report['statistics']['validChapterUrls']==1
+    dialog.get_by_role('button',name='關閉').click()
+    expect(page.get_by_role('link',name='第 12 話 ↗')).to_have_attribute('href',EXAMPLE+'/explicit-public-chapter')
+    print('PASS explicit schema.org ItemList chapter references, chapter-only sync and exact reading link',flush=True)
     browser.close()

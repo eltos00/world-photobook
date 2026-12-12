@@ -12,8 +12,8 @@ export type ShelfSettings = { layout: '2'|'3'|'4'|'list'; sort: 'manual'|'title'
 export type Progress = { chapterId:string; workId:string; sourceId?:string; page:number; total:number|null; offset:number; mode:Mode; at:number; percent:number|null }
 export type Chapter = { id:string; title:string; sourceId?:string; sourceKey?:string; url?:string; date?:string; number?:number; kind?:'serial'|'extra'; added?:boolean; remotes?:string[]; local?: {width:number;height:number}[] }
 export type Book = {
-  id:string; title:string; url?:string; originalUrl?:string; sourceId?:string; externalId?:string; cover?:Blob; coverUrl?:string; coverCredit?:string; coverLicense?:string
-  sourceTitle?:string; latestTitle?:string; sourceUpdated?:string; sourceChapterCount?:number; syncNote?:string; author?:string; description?:string; genres?:string[]; publication?:string; chapters:Chapter[]; shelf:boolean; favorite:boolean
+  id:string; title:string; url?:string; originalUrl?:string; sourceId?:string; externalId?:string; cover?:Blob; coverUrl?:string; coverCredit?:string; coverLicense?:string; coverSource?:string
+  sourceTitle?:string; originalTitle?:string; metadataSources?:string[]; chapterProbe?:{url:string; retryAfter:number}; latestTitle?:string; sourceUpdated?:string; sourceChapterCount?:number; syncNote?:string; author?:string; description?:string; genres?:string[]; publication?:string; chapters:Chapter[]; shelf:boolean; favorite:boolean
   state:'new'|'reading'|'finished'|'paused'; hidden:boolean; category:string; order:number; updated:number; created:number
   sourceRefs?:{sourceId:string; externalId:string}[]; checked?:number; added?:number; chapterOrder?:'asc'|'desc'; read:string[]; bookmarks:Record<string,number>
   progress?:Progress; positions:Record<string,Progress>; reader:ReaderSettings; aliases?:string[]

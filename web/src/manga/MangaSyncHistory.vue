@@ -32,6 +32,14 @@
       <p>有效章節 {{ selected.statistics.validChapters??0 }} · 新增 {{ selected.statistics.newChapters??0 }} · 已保存 {{ selected.statistics.savedChapters??'未知' }}</p>
       <p>封面載入 {{ selected.statistics.coverLoaded??0 }} 張 · {{ selected.statistics.coverUpdated?'已更新封面':'封面未變更' }}<template v-if="selected.statistics.metadataUpdated"> · 已更新作品資料</template></p>
       <p v-if="selected.errors.length" class="muted">錯誤階段 {{ [...new Set(selected.errors.map(error=>syncStages[error.stage]))].join('、') }}</p>
+      <p v-for="task in selected.tasks" :key="task.task">{{ taskNames[task.task] }} · {{ stageLabels[task.status] }}<template v-if="task.saved"> · 已保存</template></p>
+      <details v-if="selected.webResults?.length||selected.coverResults?.length">
+        <summary>逐筆搜尋診斷</summary>
+        <ul><li v-for="(result,index) in [...(selected.webResults||[]),...(selected.coverResults||[])]" :key="index">
+          {{ result.title||'無標題' }} · {{ result.reason }}
+          <span>{{ result.url }}</span><span v-if="result.summary">{{ result.summary }}</span>
+        </li></ul>
+      </details>
       <details>
         <summary>版本、來源和 API 請求</summary>
         <dl>
@@ -51,6 +59,7 @@
             <span>{{ request.endpoint }}<template v-if="request.query"> · {{ request.query }}</template></span>
             <span>HTTP {{ request.http??'未知' }}<template v-if="request.gatewayHttp"> · 閘道 HTTP {{ request.gatewayHttp }}</template>
               · 回傳 {{ request.results??'未知' }}<template v-if="request.redirect"> · 重新導向 {{ redirects[request.redirect]||request.redirect }}</template></span>
+            <span v-if="request.gatewayCount!==undefined">閘道轉換後 {{ request.gatewayCount??'未知' }} · 已解析 {{ request.parsedCount }} · 採用 {{ request.adoptedCount }}</span>
             <span v-if="request.code">{{ request.code }} · {{ request.message }}</span>
           </li>
         </ul>
@@ -95,6 +104,7 @@ const items=shallowRef<SyncReport[]>([])
 const chosen=ref(''),filter=ref(''),info=ref(''),copyText=ref(''),confirmClear=ref(false)
 const manualCopy=ref<HTMLTextAreaElement>()
 const finalLabels={running:'執行中',success:'成功',partial:'部分成功',failed:'失敗',interrupted:'中斷',cancelled:'已取消'}
+const taskNames={metadata:'作品資訊',cover:'漫畫封面',chapters:'章節目錄'}
 const stageLabels={pending:'等待執行',running:'執行中',success:'成功',partial:'部分成功',failed:'失敗',not_run:'未執行',skipped:'略過',cancelled:'已取消'}
 const redirects:Record<string,string>={unknown:'未知',none:'無',blocked:'原站要求重新導向',not_applicable:'不適用'}
 const date=(when:number)=>new Date(when).toLocaleString()
