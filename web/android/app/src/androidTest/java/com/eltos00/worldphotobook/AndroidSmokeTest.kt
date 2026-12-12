@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.json.JSONObject
 import java.io.File
+import java.util.regex.Pattern
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
@@ -203,8 +204,15 @@ class AndroidSmokeTest {
                 val toolbar = device.wait(Until.findObject(By.desc("返回漫畫書架")), 12_000)
                 assertTrue(toolbar != null)
                 // 原站可依當時網路或存取條件回傳不同結果，輸出真實導覽事件供驗收。
-                Thread.sleep(5_000)
-                device.pressBack()
+                val chapter = device.wait(Until.findObject(By.text(Pattern.compile("第\\s*[0-9]+\\s*[話话回章]"))), 8_000)
+                chapter?.click()
+                if (chapter != null) Thread.sleep(3_000)
+                repeat(4) {
+                    if (device.hasObject(By.desc("返回漫畫書架"))) {
+                        device.pressBack()
+                        device.wait(Until.gone(By.desc("返回漫畫書架")), 1_500)
+                    }
+                }
                 assertTrue(device.wait(Until.gone(By.desc("返回漫畫書架")), 8_000))
                 click(scenario, "Android 瀏覽診斷")
                 var browser = "null"
@@ -214,7 +222,7 @@ class AndroidSmokeTest {
                     """.trimIndent())
                     browser.startsWith("{")
                 }
-                saveReport("android-$id", JSONObject().put("sync",sync).put("browser",JSONObject(browser)))
+                saveReport("android-$id", JSONObject().put("sync",sync).put("browser",JSONObject(browser)).put("visibleChapterLink", chapter != null))
                 device.pressBack()
             }
         }
