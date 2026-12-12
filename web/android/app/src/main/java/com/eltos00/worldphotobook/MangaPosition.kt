@@ -82,11 +82,11 @@ object MangaPosition {
         return "${uri.scheme}://${uri.host}$path"
     }
 
-    private fun file(context: Context, work: String, suffix: String = ""): AtomicFile {
+    private fun file(context: Context, work: String, report: Boolean = false): AtomicFile {
         require(validWork(work))
-        val directory = File(context.filesDir, "manga-browser")
+        val directory = File(context.filesDir, if (report) "manga-browser-diagnostics" else "manga-browser")
         check(directory.isDirectory || directory.mkdirs())
-        return AtomicFile(File(directory, "$work$suffix.json"))
+        return AtomicFile(File(directory, "$work.json"))
     }
 
     fun read(context: Context, work: String): JSONObject =
@@ -107,10 +107,10 @@ object MangaPosition {
     }.getOrDefault(false)
 
     fun readDiagnostic(context: Context, work: String): JSONObject? =
-        runCatching { JSONObject(String(file(context, work, "-diagnostic").readFully(), Charsets.UTF_8)) }.getOrNull()
+        runCatching { JSONObject(String(file(context, work, report = true).readFully(), Charsets.UTF_8)) }.getOrNull()
 
     fun writeDiagnostic(context: Context, work: String, value: JSONObject): Boolean =
-        runCatching { writeFile(file(context, work, "-diagnostic"), value) }.getOrDefault(false)
+        runCatching { writeFile(file(context, work, report = true), value) }.getOrDefault(false)
 
     private fun writeFile(storage: AtomicFile, value: JSONObject): Boolean {
         val output = storage.startWrite()
