@@ -54,6 +54,8 @@ class PhotobookPlugin : Plugin() {
         val intent = Intent(context, MangaBrowserActivity::class.java)
             .putExtra("work", id).putExtra("original", original).putExtra("url", url)
             .putExtra("restore", call.getBoolean("restore", false))
+            .putExtra("workTitle", call.getString("workTitle").orEmpty().take(160))
+            .putExtra("knownChapter", call.getString("knownChapter").orEmpty().take(160))
         startActivityForResult(call, intent, "readerResult")
     }
 
@@ -64,7 +66,8 @@ class PhotobookPlugin : Plugin() {
             .put("saved", values?.getBooleanExtra("saved", false) ?: false)
             .put("load", values?.getStringExtra("load") ?: "closed")
             .put("restore", values?.getStringExtra("restore") ?: "unknown")
-            .put("url", values?.getStringExtra("url")))
+            .put("url", values?.getStringExtra("url"))
+            .put("events", org.json.JSONArray(values?.getStringExtra("events") ?: "[]")))
     }
 
     @PluginMethod
@@ -73,6 +76,15 @@ class PhotobookPlugin : Plugin() {
         if (!MangaPosition.validWork(work)) { call.reject("作品 ID 無效"); return }
         call.resolve(JSObject(MangaPosition.read(context, requireNotNull(work)).toString()))
     }
+
+    @PluginMethod
+    fun requestMangaCatalog(call: PluginCall) {
+        catalogExecutor.execute {
+            call.resolve(JSObject(MangaCatalog.request(call.getString("url")).toString()))
+        }
+    }
+
+    private val catalogExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     @PluginMethod
     fun immersive(call: PluginCall) {
@@ -99,7 +111,7 @@ class PhotobookPlugin : Plugin() {
     fun info(call: PluginCall) {
         call.resolve(JSObject().put("version", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
             .put("android", android.os.Build.VERSION.RELEASE).put("webView", WebView.getCurrentWebViewPackage()?.versionName)
-            .put("commit", BuildConfig.BUILD_COMMIT).put("debug", BuildConfig.DEBUG))
+            .put("mangaCatalog", true).put("commit", BuildConfig.BUILD_COMMIT).put("debug", BuildConfig.DEBUG))
     }
 
     @PluginMethod
@@ -205,7 +217,10 @@ class PhotobookPlugin : Plugin() {
         runCatching { stream?.close() }
     }
 
-    override fun handleOnDestroy() { closeExport() }
+    override fun handleOnDestroy() {
+        catalogExecutor.shutdown()
+        closeExport()
+    }
 
     private fun sessionKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

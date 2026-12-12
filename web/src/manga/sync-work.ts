@@ -1,3 +1,4 @@
+import { androidNative } from '../android/platform'
 import { ApiError, gwCall } from '../api'
 import { BRAVE_IMAGE_ENDPOINT } from '../photo-browsing/image-search-service'
 import { bookSources, editBook, getBook, type Book, type Chapter, type Progress, type Source } from './library'
@@ -260,7 +261,7 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
       const scans:ChapterScan[]=[]
       // 近期確認沒有來源目錄時，單獨同步章節可以直接回覆，不再打原站或搜尋 API。
       const probe=latest.chapterProbe
-      const blocked=only==='chapters'&&!forceSource&&!file&&!configured.length&&probe?.url===url&&probe.retryAfter>Date.now()
+      const blocked=!androidNative&&only==='chapters'&&!forceSource&&!file&&!configured.length&&probe?.url===url&&probe.retryAfter>Date.now()
       let sourceNote=''
       let canCacheIndex=true
       if(blocked) {
@@ -273,7 +274,7 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
         let sourceFailures=0
         for(const source of requested) {
           const reply=await requestCatalog(source,file)
-          const method=file?'使用者選取的 HTML':'瀏覽器直接讀取原站'
+          const method=reply.method
           if(!journal.data.source.methods.includes(method))journal.data.source.methods.push(method)
           if(reply.catalog.adapter)journal.data.source.adapter=reply.catalog.adapter
           const matching=configured.length&&!file
@@ -289,7 +290,7 @@ export function syncMangaWork(book:Book,sources:Source[],notify:(stage:string)=>
           } else journal.data.sourceCapabilities!.push(reply.catalog.adapter==='wp-manga-v1'?'public-api':'public-index',...reply.catalog.capabilities)
           journal.request({stage:'source',engine:method,endpoint:file?'本機 HTML':diagnosticUrl(source.url),startedAt:reply.startedAt,
             endedAt:reply.endedAt,ms:reply.endedAt-reply.startedAt,http:reply.http,calls:Number(reply.attempted),results:reply.http||file?matching.length:null,
-            code:reply.code,message:reply.message,redirect:reply.redirect})
+            code:reply.code,message:reply.message,redirect:reply.redirect,nativeCall:reply.nativeCall})
           await journal.persist()
         }
         if(!requested.length){sourceNote='作品來源已停用';journal.error('source','SOURCE_ADAPTER_UNSUPPORTED',sourceNote)}

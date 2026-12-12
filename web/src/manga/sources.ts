@@ -1,3 +1,4 @@
+import { androidNative, nativePhotobook, photobookRegistered } from '../android/platform'
 import { loadConverter, norm } from '../query'
 import { bookSources, makeBook, putBook, putSource, listBooks, editBook, type Book, type Chapter, type Source } from './library'
 
@@ -214,12 +215,13 @@ const html: MangaSourceAdapter={
 function fallback(note='此來源可保存網址並開啟原站'): Catalog { return {mode:'C',entries:[],capabilities:[],note} }
 const maxSourceBytes=1_250_000
 const limits=new Map<string,{at:number,result:Promise<Catalog>}>()
-export type CatalogRequest={catalog:Catalog;startedAt:number;endedAt:number;http:number|null;attempted:boolean;code?:string;message?:string;redirect:string;error?:unknown}
+export type CatalogRequest={catalog:Catalog;startedAt:number;endedAt:number;http:number|null;attempted:boolean;code?:string;message?:string;redirect:string;error?:unknown;method:string;nativeCall?:string}
 export async function requestCatalog(source:Source,file?:File):Promise<CatalogRequest> {
   const startedAt=Date.now()
-  let http:number|null=null,redirect='unknown',attempted=false
+  let http:number|null=null,redirect='unknown',attempted=false,nativeCall:string|undefined
+  const method=file?'使用者選取的 HTML':androidNative?'Android 原生 HTTPS':'瀏覽器直接讀取原站'
   const finish=(catalog:Catalog,code?:string,error?:unknown):CatalogRequest=>
-    ({catalog,startedAt,endedAt:Date.now(),http,attempted,code,message:catalog.note,redirect,error})
+    ({catalog,startedAt,endedAt:Date.now(),http,attempted,code,message:catalog.note,redirect,error,method,nativeCall})
   const fail=(code:string,note:string,error?:unknown)=>finish(fallback(note),code,error)
   const url=sourceUrl(source.url)
   if(!url||!source.enabled) return fail('SOURCE_NOT_SUPPORTED','來源網址無效或未啟用')
@@ -230,6 +232,43 @@ export async function requestCatalog(source:Source,file?:File):Promise<CatalogRe
     catch(error){return fail('CHAPTER_PARSE_FAILED','無法讀取 HTML 檔案',error)}
   }
   if(!publicLookupUrl(url))return fail('SOURCE_NOT_SUPPORTED','請使用公開來源網址')
+  const parse=(body:string,type:string)=>{
+    const adapter=[feed,html].find(item=>item.accepts(type,body))
+    if(!adapter)return fail('SOURCE_NOT_SUPPORTED','原站回傳的資料格式沒有相容模組')
+    try {
+      const catalog=adapter.read(source,body)
+      return catalog.entries.length?finish(catalog):fail('SOURCE_NOT_SUPPORTED',catalog.note||'來源未提供可辨識的作品資料')
+    } catch(error) {return fail('CHAPTER_PARSE_FAILED','來源作品資料格式有誤',error)}
+  }
+  if(androidNative) {
+    if(!photobookRegistered()){
+      nativeCall='not-registered'
+      return fail('ANDROID_PLUGIN_UNAVAILABLE','Android 漫畫原生模組尚未註冊')
+    }
+    try {
+      const reply=await nativePhotobook.requestMangaCatalog({url})
+      nativeCall='resolved'
+      http=reply.http
+      attempted=reply.attempted
+      redirect=reply.redirect
+      if(typeof reply.body==='string'&&reply.type)return parse(reply.body,reply.type)
+      const code=reply.code||'ANDROID_INVALID_RESPONSE'
+      const reasons:Record<string,string>={
+        SOURCE_URL_INVALID:'Android 公開目錄需要無查詢參數的 HTTPS 網址',
+        SOURCE_ACCESS_NOT_GRANTED:'來源未允許此 App 讀取公開章節目錄，可在原站閱讀並保存位置',
+        REDIRECT_FAILED:'原站要求重新導向，請改用最終作品網址',
+        SOURCE_NOT_SUPPORTED:'來源回傳的資料格式不支援公開章節同步',
+        SOURCE_TOO_LARGE:'來源資料超出大小上限',
+        NETWORK_TIMEOUT:'Android 讀取原站逾時',
+        NETWORK_ERROR:'Android 無法連線到原站',
+        TLS_ERROR:'原站 TLS 憑證或安全連線失敗',
+      }
+      return fail(code,reasons[code]||(http?'原站回應 HTTP '+http:'Android 原生模組未回傳可用資料'))
+    } catch(error) {
+      nativeCall='rejected'
+      return fail('ANDROID_PLUGIN_CALL_FAILED','Android 原生目錄呼叫失敗',error)
+    }
+  }
   let response:Response
   try {
     attempted=true
@@ -263,12 +302,7 @@ export async function requestCatalog(source:Source,file?:File):Promise<CatalogRe
     return error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError')
       ?fail('NETWORK_TIMEOUT','讀取原站內容逾時',error):fail('CORS_OR_NETWORK_ERROR','原站內容讀取中斷',error)
   } finally {await read.cancel().catch(()=>undefined)}
-  const adapter=[feed,html].find(item=>item.accepts(response.headers.get('content-type')||'',body))
-  if(!adapter)return fail('SOURCE_NOT_SUPPORTED','原站回傳的資料格式沒有相容模組')
-  try {
-    const catalog=adapter.read(source,body)
-    return catalog.entries.length?finish(catalog):fail('SOURCE_NOT_SUPPORTED',catalog.note||'來源未提供可辨識的作品資料')
-  } catch(error) {return fail('CHAPTER_PARSE_FAILED','來源作品資料格式有誤',error)}
+  return parse(body,response.headers.get('content-type')||'')
 }
 export async function fetchCatalog(source:Source) {return (await requestCatalog(source)).catalog}
 

@@ -1,24 +1,35 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import { version as capacitorVersion } from '@capacitor/core/package.json'
 import { App } from '@capacitor/app'
 
-export const androidNative=Capacitor.getPlatform()==='android'
+export const androidNative=Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='android'
+export const photobookRegistered=()=>androidNative&&Capacitor.isPluginAvailable('Photobook')
 export type NativePosition={
   workId:string;url:string;original?:string;title:string;chapter?:string;chapterNumber?:string
-  page:null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
+  confirmedChapter?:boolean;page:null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
 }
-type BrowserResult={shelf:boolean;saved:boolean;load:string;restore:string;url?:string}
+type BrowserResult={shelf:boolean;saved:boolean;load:string;restore:string;url?:string;events?:{event:string;at:number;ms:number;url?:string;result?:string}[]}
+type NativeCatalogReply={http:number|null;attempted:boolean;redirect:string;body?:string;type?:string;code?:string}
 type PhotobookNative={
-  openManga(input:{work:string;original:string;url:string;restore:boolean}):Promise<BrowserResult>
-  positions(input:{work:string}):Promise<{latest?:NativePosition;history?:NativePosition[]}>
+  openManga(input:{work:string;original:string;url:string;restore:boolean;workTitle?:string;knownChapter?:string}):Promise<BrowserResult>
+  positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;history?:NativePosition[]}>
+  requestMangaCatalog(input:{url:string}):Promise<NativeCatalogReply>
   immersive(input:{enabled:boolean}):Promise<void>
   mangaControls(input:{volumeKeys:boolean;wake:boolean}):Promise<void>
-  info():Promise<{version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}>
+  info():Promise<{version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean;mangaCatalog?:boolean}>
   shareText(input:{text:string;title:string}):Promise<void>
   session(input:{key:string;action:'get'|'set'|'remove';value?:string}):Promise<{value?:string}>
   beginShare(input:{mime:string}):Promise<{id:string}>
   beginExport(input:{name:string;mime:string}):Promise<{id:string}>
   exportChunk(input:{id:string;data:string;last:boolean}):Promise<void>
   cancelExport(input:{id:string}):Promise<void>
+}
+export function mangaRuntime() {
+  const registered=photobookRegistered()
+  const base={runtime:androidNative?'android':'web',registered,capacitor:capacitorVersion}
+  return registered
+    ? nativePhotobook.info().then(info=>({...base,probe:'resolved',...info}),()=>({...base,probe:'rejected'}))
+    : Promise.resolve({...base,probe:'not-called'})
 }
 export const nativePhotobook=registerPlugin<PhotobookNative>('Photobook')
 export const nativeSessionStorage=androidNative?{

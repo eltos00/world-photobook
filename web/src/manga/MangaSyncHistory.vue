@@ -93,6 +93,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { androidNative, nativePhotobook, saveFile } from '../android/platform'
 import Modal from '../components/Modal.vue'
 import { appVersion } from '../version'
 import { clearMangaDiagnostics } from './library'
@@ -144,11 +145,10 @@ function fileFor(report:SyncReport|SyncReport[]){
   const stamp=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}-${now.toTimeString().slice(0,8).replace(/:/g,'')}`
   return new File([diagnosticJson(report)],`manga-sync-diagnostics-${stamp}.json`,{type:'application/json'})
 }
-function download(report:SyncReport|SyncReport[]){
-  const file=fileFor(report),url=URL.createObjectURL(file)
-  const link=document.createElement('a')
-  link.href=url;link.download=file.name;link.click()
-  setTimeout(()=>URL.revokeObjectURL(url),2000)
+async function download(report:SyncReport|SyncReport[]){
+  const file=fileFor(report)
+  try {await saveFile(file,file.name)}
+  catch {info.value='未儲存診斷檔案'}
 }
 async function copy(report:SyncReport){
   const serialized=diagnosticJson(report)
@@ -165,6 +165,10 @@ async function copy(report:SyncReport){
 async function share(report:SyncReport){
   const file=fileFor(report)
   try {
+    if(androidNative) {
+      await nativePhotobook.shareText({text:await file.text(),title:'漫畫同步診斷'})
+      return
+    }
     if(navigator.canShare?.({files:[file]})&&navigator.share) {
       await navigator.share({files:[file],title:'漫畫同步診斷'})
       return

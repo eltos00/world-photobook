@@ -232,7 +232,7 @@
 </template>
 
 <script setup lang="ts">
-import { androidNative, nativePhotobook, saveFile, type NativePosition } from '../android/platform'
+import { androidNative, mangaRuntime, nativePhotobook, saveFile, type NativePosition } from '../android/platform'
 import { androidMangaHistory, launchManga } from '../android/manga'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -264,7 +264,7 @@ async function refreshNativeReading(id:string){
 }
 async function showNativeDiagnostics(){
   nativeDiagStatus.value=''
-  const info=await nativePhotobook.info().catch(()=>undefined)
+  const info=await mangaRuntime()
   nativeDiagnostics.value=JSON.stringify({schemaVersion:1,environment:info,browser:nativeResult.value},null,2)
   nativeDiag.value=true
 }

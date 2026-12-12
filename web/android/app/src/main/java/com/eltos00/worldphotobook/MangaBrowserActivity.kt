@@ -28,7 +28,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import android.os.SystemClock
 import kotlin.math.abs
 
 class MangaBrowserActivity : AppCompatActivity() {
@@ -47,6 +49,14 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var restoring = false
     private var restoreUrl: String? = null
     private var restoreY = 0
+    private var generation = 0
+    private var navigationAt = 0L
+    private var restoreScrollFloor = 0
+    private lateinit var target: String
+    private var workTitle = ""
+    private var knownChapter = ""
+    private val events = ArrayDeque<JSONObject>()
+    private var positionSignature: List<Any?>? = null
     private var restoreResult = "chapter-only"
     private var requestResult = "loading"
     private var fullscreen = false
@@ -64,10 +74,15 @@ class MangaBrowserActivity : AppCompatActivity() {
         }
         work = requireNotNull(requestedWork)
         original = originalLink
-        val previous = MangaPosition.read(this, work).optJSONObject("latest")
-        if (intent.getBooleanExtra("restore", false) && previous?.optString("url") == url) {
-            restoreUrl = url
-            restoreY = previous.optInt("scrollY").coerceAtLeast(0)
+        target = url
+        workTitle = intent.getStringExtra("workTitle").orEmpty()
+        knownChapter = intent.getStringExtra("knownChapter").orEmpty()
+        if (intent.getBooleanExtra("restore", false)) {
+            val previous = MangaPosition.find(MangaPosition.read(this, work), url)
+            if (previous != null) {
+                restoreUrl = url
+                restoreY = previous.optInt("scrollY").coerceAtLeast(0)
+            }
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyBrightness()
@@ -76,6 +91,7 @@ class MangaBrowserActivity : AppCompatActivity() {
             override fun onScrollChanged(left: Int, top: Int, oldLeft: Int, oldTop: Int) {
                 super.onScrollChanged(left, top, oldLeft, oldTop)
                 if (!restoring && completed) {
+                    restoreScrollFloor = 0
                     handler.removeCallbacks(savePending)
                     handler.postDelayed(savePending, 600)
                 }
@@ -101,6 +117,10 @@ class MangaBrowserActivity : AppCompatActivity() {
                 MangaPosition.publicUrl(request.url.toString()) == null
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 handler.removeCallbacks(savePending)
+                generation++
+                restoreScrollFloor = 0
+                navigationAt = SystemClock.elapsedRealtime()
+                event("navigation-start", url)
                 completed = false
                 failed = false
                 restoring = false
@@ -112,17 +132,12 @@ class MangaBrowserActivity : AppCompatActivity() {
                 lastUrl = url
                 completed = true
                 requestResult = "loaded"
-                if (restoreUrl == url && restoreY > 0) {
-                    restoreUrl = null
+                event("navigation-finish", url, requestResult)
+                val restoreTarget = restoreUrl
+                restoreUrl = null
+                if (restoreTarget != null && MangaPosition.key(restoreTarget) == MangaPosition.key(url) && restoreY > 0) {
                     restoring = true
-                    browser.postDelayed({
-                        if (completed && lastUrl == url) {
-                            browser.scrollTo(0, restoreY)
-                            restoreResult = if (abs(browser.scrollY - restoreY) <= 8) "scroll-restored" else "chapter-only"
-                            restoring = false
-                            save()
-                        }
-                    }, 400)
+                    restoreScroll(url, generation, 0)
                 } else {
                     restoreResult = "chapter-only"
                     save()
@@ -131,6 +146,9 @@ class MangaBrowserActivity : AppCompatActivity() {
             override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
                 if (completed && !reload && MangaPosition.publicUrl(url) != null && url == view.url && url != lastUrl) {
                     lastUrl = url
+                    navigationAt = SystemClock.elapsedRealtime()
+                    restoreScrollFloor = 0
+                    event("history-navigation", url)
                     restoreResult = "chapter-only"
                     save()
                 }
@@ -140,12 +158,14 @@ class MangaBrowserActivity : AppCompatActivity() {
                 failed = true
                 completed = false
                 requestResult = "ssl-cancelled"
+                event("navigation-error", lastUrl, requestResult)
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     failed = true
                     completed = false
-                    requestResult = "network-error"
+                    requestResult = "network-error-${error.errorCode}"
+                    event("navigation-error", request.url.toString(), requestResult)
                 }
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
@@ -153,6 +173,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                     failed = true
                     completed = false
                     requestResult = "http-${response.statusCode}"
+                    event("navigation-error", request.url.toString(), requestResult)
                 }
             }
         }
@@ -175,17 +196,55 @@ class MangaBrowserActivity : AppCompatActivity() {
         browser.loadUrl(url)
     }
 
+    private fun event(name: String, url: String?, result: String? = null) {
+        if (events.size >= 36) events.removeFirst()
+        events.addLast(JSONObject().put("event", name).put("at", System.currentTimeMillis())
+            .put("ms", if (navigationAt == 0L) 0 else SystemClock.elapsedRealtime() - navigationAt)
+            .put("url", MangaPosition.diagnosticUrl(url)).put("result", result))
+    }
+
+    private fun restoreScroll(url: String, revision: Int, attempt: Int) {
+        handler.postDelayed({
+            if (!completed || generation != revision || lastUrl != url) return@postDelayed
+            browser.scrollTo(0, restoreY)
+            if (abs(browser.scrollY - restoreY) <= 8) {
+                restoreResult = "scroll-restored"
+            } else if (attempt < 4) {
+                restoreScroll(url, revision, attempt + 1)
+                return@postDelayed
+            } else {
+                restoreResult = "chapter-only"
+                restoreScrollFloor = restoreY
+            }
+            restoring = false
+            event("position-restore", url, restoreResult)
+            save()
+        }, if (attempt == 0) 100 else 350)
+    }
+
     private fun save(): Boolean {
         if (!completed || restoring) return false
-        val url = MangaPosition.savedUrl(lastUrl) ?: return false
+        val url = MangaPosition.savedUrl(lastUrl)
+        if (url == null || !MangaPosition.sameSite(url, original) && MangaPosition.key(url) != MangaPosition.key(target)) {
+            event("position-write", lastUrl, "unrelated-or-private-url")
+            return false
+        }
         val title = browser.title.orEmpty().trim().take(200)
-        val chapter = Regex("第\\s*([0-9]{1,5}(?:\\.[0-9]+)?)\\s*[話话章卷集]").find(title)
-        return MangaPosition.write(this, work, JSONObject().put("workId", work).put("url", url)
+        val label = MangaPosition.chapterLabel(url, original, target, knownChapter, workTitle, title)
+        val scroll = maxOf(browser.scrollY, restoreScrollFloor)
+        val signature = listOf(url, title, label, scroll, restoreResult)
+        if (positionSignature == signature) return true
+        val stored = MangaPosition.write(this, work, JSONObject().put("workId", work).put("url", url)
             .put("original", MangaPosition.savedUrl(original)).put("title", title)
-            .put("chapter", chapter?.value).put("chapterNumber", chapter?.groupValues?.get(1))
-            .put("page", JSONObject.NULL).put("scrollY", browser.scrollY.coerceAtLeast(0))
-            .put("mode", if (browser.scrollY > 0) "scroll" else "chapter-only")
+            .put("chapter", label).put("chapterNumber", MangaPosition.chapterNumber(label))
+            .put("confirmedChapter", label != null)
+            .put("page", JSONObject.NULL).put("scrollY", scroll)
+            .put("mode", if (scroll > 0) "scroll" else "chapter-only")
             .put("restore", restoreResult).put("at", System.currentTimeMillis()))
+        if (stored) positionSignature = signature
+        event("chapter-identification", url, if (label == null) "visited-page" else "confirmed")
+        event("position-write", url, if (stored) "saved" else "failed")
+        return stored
     }
 
     override fun onConfigurationChanged(config: android.content.res.Configuration) {
@@ -218,7 +277,8 @@ class MangaBrowserActivity : AppCompatActivity() {
         val saved = save()
         setResult(RESULT_OK, Intent().putExtra("shelf", shelf).putExtra("saved", saved)
             .putExtra("load", requestResult).putExtra("restore", restoreResult)
-            .putExtra("url", MangaPosition.diagnosticUrl(lastUrl)))
+            .putExtra("url", MangaPosition.diagnosticUrl(lastUrl))
+            .putExtra("events", JSONArray(events.toList()).toString()))
         finish()
     }
 

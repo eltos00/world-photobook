@@ -31,6 +31,49 @@ object MangaPosition {
         return valid
     }
 
+    fun catalogUrl(value: String?): String? {
+        val safe = savedUrl(value) ?: return null
+        val uri = URI(safe)
+        // 公開目錄請求僅接受標準網址。查詢與片段可能含使用者憑證。
+        return safe.takeIf { uri.rawQuery == null && uri.rawFragment == null }
+    }
+
+    fun key(value: String?): String? {
+        val uri = savedUrl(value)?.let(::URI) ?: return null
+        val query = uri.rawQuery.orEmpty().split('&').filter {
+            it.isNotEmpty() && !it.startsWith("utm_", true) && !it.startsWith("fbclid=", true)
+        }.joinToString("&")
+        return "https://${uri.host.lowercase().trimEnd('.')}${uri.rawPath.trimEnd('/')}" +
+            (if (query.isEmpty()) "" else "?$query") +
+            (if (uri.rawFragment.isNullOrEmpty()) "" else "#${uri.rawFragment}")
+    }
+
+    fun sameSite(first: String?, second: String?): Boolean {
+        fun host(value: String?) = publicUrl(value)?.let(::URI)?.host?.lowercase()
+            ?.trimEnd('.')?.removePrefix("www.")?.removePrefix("m.")
+        return host(first)?.let { it == host(second) } == true
+    }
+
+    fun find(stored: JSONObject, url: String): JSONObject? {
+        val history = stored.optJSONArray("history") ?: return null
+        return (0 until history.length()).asSequence().mapNotNull { history.optJSONObject(it) }
+            .firstOrNull { key(it.optString("url")) == key(url) }
+    }
+
+    private val chapterPattern = Regex("(?:第\\s*)?([0-9]{1,5}(?:\\.[0-9]+)?)\\s*[話话章卷集回]")
+    private fun normalized(value: String) = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+    fun chapterNumber(label: String?): String? = label?.let { chapterPattern.find(normalized(it))?.groupValues?.get(1) }
+
+    fun chapterLabel(url: String, original: String, target: String, known: String, workTitle: String, title: String): String? {
+        val current = key(url)
+        if (current != null && current == key(target) && known.isNotBlank()) return known
+        if (!sameSite(url, original) || current?.substringBefore('#') == key(original)?.substringBefore('#')) return null
+        val normalizedTitle = normalized(title).lowercase()
+        val normalizedWork = normalized(workTitle).trim().lowercase()
+        return if (normalizedWork.isNotEmpty() && normalizedTitle.contains(normalizedWork))
+            chapterPattern.find(normalizedTitle)?.value else null
+    }
+
     fun diagnosticUrl(value: String?): String? {
         val uri = publicUrl(value)?.let(::URI) ?: return null
         val path = uri.path.orEmpty().split('/').joinToString("/") {
@@ -51,15 +94,19 @@ object MangaPosition {
 
     fun write(context: Context, work: String, position: JSONObject): Boolean = runCatching {
         val storage = file(context, work)
-        val previous = read(context, work).optJSONArray("history") ?: JSONArray()
+        val stored = read(context, work)
+        val previous = stored.optJSONArray("history") ?: JSONArray()
         val history = JSONArray().put(position)
-        for (index in 0 until minOf(previous.length(), 39)) {
+        for (index in 0 until previous.length()) {
+            if (history.length() >= 40) break
             val item = previous.optJSONObject(index) ?: continue
-            if (item.optString("url") != position.optString("url")) history.put(item)
+            if (key(item.optString("url")) != key(position.optString("url"))) history.put(item)
         }
         val output = storage.startWrite()
         try {
-            output.write(JSONObject().put("latest", position).put("history", history).toString().toByteArray(Charsets.UTF_8))
+            val latestChapter = if (position.optBoolean("confirmedChapter")) position
+                else stored.optJSONObject("latestChapter")
+            output.write(JSONObject().put("latest", position).put("latestChapter", latestChapter).put("history", history).toString().toByteArray(Charsets.UTF_8))
             storage.finishWrite(output)
         } catch (failure: Exception) {
             storage.failWrite(output)
