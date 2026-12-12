@@ -1,1 +1,1 @@
-self.addEventListener('message',event=>{if(event.data?.type==='WP_RELEASE_INFO')event.ports[0]?.postMessage({"version":"8.0.56","buildCommit":"e1e635bc271de55b54fe55887ee88e6709a6786a","builtAt":"2026-12-12T09:56:17.599Z"})})
+self.addEventListener('message',event=>{if(event.data?.type==='WP_RELEASE_INFO')event.ports[0]?.postMessage({"version":"8.0.57","buildCommit":"d676c6dbbf3e15f886be131a7e7b7cc7acd05cc7","builtAt":"2026-12-12T12:11:46.207Z"})})
