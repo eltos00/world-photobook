@@ -3,6 +3,7 @@
     <div class="row">
       <router-link to="/manga" class="gold">← 漫畫書架</router-link>
       <span class="spacer" />
+      <button class="icon-btn" aria-label="作品同步紀錄" title="作品同步紀錄" @click="historyOpen=true"><Icon name="history" /></button>
       <button v-if="canSync" class="icon-btn" aria-label="同步作品資料" title="同步作品資料" :disabled="checking" @click="check()"><Icon name="refresh" /></button>
     </div>
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
@@ -21,7 +22,7 @@
           <p v-if="book.progress">上次閱讀 {{ current?.title }}<template v-if="book.progress.total"> · 第 {{ book.progress.page+1 }} 頁 · {{ book.progress.percent }}%</template><template v-else> · 原站頁數未知</template></p>
           <div class="row">
             <button v-if="current || book.chapters.length" class="btn primary" @click="continueReading">{{ book.progress ? '繼續閱讀' : '開始閱讀' }}</button>
-            <a v-if="book.url" :href="book.url" class="btn" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
+            <a v-if="originalLink" :href="originalLink" class="btn" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
             <button class="btn" @click="toggleShelf">{{ book.shelf?'移出書架':'加入書架' }}</button>
           </div>
         </div>
@@ -42,6 +43,8 @@
           <h2 id="chapters-heading" class="serif">章節目錄</h2>
           <span class="spacer" />
           <button v-if="canSync" class="btn small" :disabled="checking" @click="check()">同步章節</button>
+          <a v-if="originalLink" class="btn small" :href="originalLink" target="_blank" rel="noopener noreferrer">查看原站章節 ↗</a>
+          <button v-if="originalLink" class="btn small" @click="openExternalEditor">手動加入章節</button>
         </div>
         <div v-if="book.chapters.length" class="row tools">
           <button v-for="item in kinds" :key="item.value" class="chip" :class="{active:kind===item.value}" :aria-pressed="kind===item.value" @click="kind=item.value">{{ item.label }}</button>
@@ -70,7 +73,7 @@
           <button class="btn small" :disabled="!selected.length" @click="mark(selected,true)">標記已讀</button>
           <button class="btn small" :disabled="!selected.length" @click="mark(selected,false)">標記未讀</button>
         </div>
-        <p v-if="!book.chapters.length" class="muted">尚未取得章節，可開啟原站閱讀。</p>
+        <p v-if="!book.chapters.length" class="muted">尚未取得章節。可查看原站章節或手動加入章節連結。</p>
         <p v-else-if="!filtered.length" class="muted">沒有符合篩選條件的章節。</p>
         <p v-else class="muted"><small>已收錄 {{ book.chapters.length }} 章 · 顯示 {{ start+1 }}–{{ start+visible.length }}／{{ filtered.length }} 章</small></p>
         <div ref="grid" class="chapter-grid">
@@ -113,8 +116,19 @@
       <label>分類（用逗號分隔）<input v-model.trim="manual.genres" class="input" maxlength="200"></label>
       <label>簡介<textarea v-model.trim="manual.description" class="input" maxlength="4000" rows="4" /></label>
       <button class="btn primary" :disabled="!manual.title" @click="saveManual">儲存基本資料</button>
+      <label>原站作品或章節目錄網址<input v-model.trim="manual.url" class="input" type="url" maxlength="2048" placeholder="可包含 #chapter"></label>
       <label>從已儲存的作品網頁同步（HTML）<input type="file" accept=".html,.htm,text/html" :disabled="checking" @change="syncFile"></label>
       <p v-if="checking||notice" class="muted" role="status">{{ notice }}</p>
+    </Modal>
+    <MangaSyncHistory :open="historyOpen" :work-id="id" :busy="checking" @close="historyOpen=false" @retry="check()" />
+    <Modal :open="externalOpen" title="手動加入章節" @close="externalOpen=false">
+      <form class="external-form" @submit.prevent="saveExternal">
+        <label>章節名稱<input v-model.trim="externalDraft.title" class="input" maxlength="150" required></label>
+        <label>原站章節網址<input v-model.trim="externalDraft.url" class="input" type="url" maxlength="2048" required></label>
+        <label>分類<select v-model="externalDraft.kind" class="select"><option value="serial">連載</option><option value="extra">番外</option></select></label>
+        <p v-if="externalError" role="alert">{{ externalError }}</p>
+        <button class="btn primary" :disabled="externalSaving">儲存章節</button>
+      </form>
     </Modal>
     <Modal :open="optionsOpen" title="漫畫閱讀設定" @close="optionsOpen=false">
       <ReaderOptions v-model="settings" />
@@ -128,16 +142,20 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import MangaSyncHistory from './MangaSyncHistory.vue'
+import { addExternalChapter } from './sync-work'
 import ReaderOptions from './ReaderOptions.vue'
 import { acceptedPhotoFiles, previewDevicePhoto } from '../photo-browsing/device-albums'
-import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, readProgress, type Book, type Chapter, type Source } from './library'
-import { chapterNumber, chapterSourceEnabled, MangaSourceService } from './sources'
+import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, openExternalChapter, type Book, type Chapter, type Source } from './library'
+import { chapterNumber, chapterSourceEnabled, MangaSourceService, sourceUrl, workUrl } from './sources'
 const props=defineProps<{id:string}>()
 const router=useRouter(), book=shallowRef<Book>(),source=shallowRef<Source>(),sources=shallowRef<Source[]>([]),cover=ref('')
 const notice=ref(''),checking=ref(false), addOpen=ref(false),optionsOpen=ref(false),busy=ref(false),title=ref(''),importStatus=ref('')
 const files=shallowRef<File[]>([]),settings=ref({...readerDefaults}),selecting=ref(false),selected=ref<string[]>([])
-const coverFailed=ref(false),manualOpen=ref(false)
-const manual=ref({title:'',author:'',genres:'',description:''})
+const coverFailed=ref(false),manualOpen=ref(false),historyOpen=ref(false),externalOpen=ref(false),externalSaving=ref(false),externalError=ref('')
+const externalDraft=ref<{title:string;url:string;kind:'serial'|'extra'}>({title:'',url:'',kind:'serial'})
+const originalLink=computed(()=>sourceUrl(book.value?.originalUrl||book.value?.url))
+const manual=ref({title:'',author:'',genres:'',description:'',url:''})
 const canSync=computed(()=>!!book.value&&(!!book.value.url||bookSources(book.value).length>0))
 const current=computed(()=>book.value?.chapters.find(chapter=>chapter.id===book.value?.progress?.chapterId))
 const readIds=computed(()=>new Set(book.value?.read))
@@ -221,7 +239,7 @@ function continueReading(){
     if(url){void external(chapter);window.open(url,'_blank','noopener,noreferrer')}
   }
 }
-function external(chapter:Chapter){if(book.value)void readProgress(book.value,{...chapter,remotes:undefined,local:undefined},-1,0,book.value.reader)}
+function external(chapter:Chapter){if(book.value)void openExternalChapter(book.value,chapter)}
 async function toggleShelf(){if(book.value)await editBook(props.id,current=>({...current,shelf:!current.shelf}))}
 function setOrder(event:Event){const chapterOrder=(event.target as HTMLSelectElement).value as 'asc'|'desc';void editBook(props.id,current=>({...current,chapterOrder}))}
 async function mark(ids:string[],read:boolean){
@@ -259,12 +277,15 @@ async function customCover(event:Event){
 function openManual(){
   const work=book.value
   if(!work)return
-  manual.value={title:work.title,author:work.author||'',genres:work.genres?.join('、')||'',description:work.description||''}
+  manual.value={title:work.title,author:work.author||'',genres:work.genres?.join('、')||'',description:work.description||'',url:originalLink.value}
   manualOpen.value=true
 }
 async function saveManual(){
-  const {genres,...fields}=manual.value
-  await editBook(props.id,current=>({...current,...fields,genres:genres.split(/[,，、]/).map(part=>part.trim()).filter(Boolean)}))
+  const {genres,url,...fields}=manual.value
+  const originalUrl=sourceUrl(url)
+  if(url&&!originalUrl){notice.value='請輸入有效的公開原站網址';return}
+  await editBook(props.id,current=>({...current,...fields,originalUrl:originalUrl||current.originalUrl,
+    url:originalUrl?workUrl(originalUrl):current.url,genres:genres.split(/[,，、]/).map(part=>part.trim()).filter(Boolean)}))
   manualOpen.value=false
   notice.value='已儲存作品資料'
 }
@@ -274,11 +295,31 @@ function syncFile(event:Event){
   input.value=''
   if(file)void check(file)
 }
+function openExternalEditor(){
+  externalDraft.value={title:'',url:'',kind:'serial'};externalError.value='';externalOpen.value=true
+}
+async function saveExternal(){
+  if(!book.value||!externalDraft.value.title||externalSaving.value)return
+  externalSaving.value=true
+  try {
+    const draft=externalDraft.value
+    await addExternalChapter(book.value,draft.title,draft.url,draft.kind)
+    externalOpen.value=false;notice.value='已保存章節連結'
+  } catch(error){externalError.value=error instanceof Error?error.message:'無法保存章節連結'}
+  finally {externalSaving.value=false}
+}
 async function check(file?:File){
-  if(!book.value)return
+  if(!book.value||checking.value)return
   checking.value=true
   try{
-    const result=await MangaSourceService.syncWork(book.value,sources.value,stage=>{notice.value=stage},file)
+    const id=book.value.id
+    const result=await MangaSourceService.syncWork(book.value,sources.value,stage=>{notice.value=stage},file,async saved=>{
+      if(props.id!==id)return false
+      await load()
+      await nextTick()
+      return book.value?.id===id&&book.value?.checked===saved.checked&&book.value?.chapters.length===saved.chapters.length
+        &&book.value?.coverUrl===saved.coverUrl&&!!grid.value?.isConnected
+    })
     notice.value=result.note||`同步完成 · 來源提供 ${result.received} 章 · 新增 ${result.count} 章`
     if(!result.note&&file)manualOpen.value=false
   }
@@ -292,7 +333,7 @@ async function saveOptions(){const reader={...settings.value};await editBook(pro
 .profile{display:grid;grid-template-columns:minmax(96px,155px) 1fr;align-items:start;gap:16px;margin:16px 0}.cover{aspect-ratio:2/3;background:var(--bg2);border-radius:12px;overflow:hidden;display:grid;place-items:center;color:var(--gold)}.cover img{width:100%;height:100%;object-fit:contain}
 .profile .page-title{margin:0;overflow-wrap:anywhere}.profile p{margin:6px 0}.description{white-space:pre-wrap;line-height:1.55}.spacer{flex:1}.order{width:auto}.tools{margin:12px 0}.tools h2{margin:0}.picker{position:relative}.picker input{position:absolute;inset:0;opacity:0;width:100%}
 
-.catalog{border-top:1px solid var(--line);margin-top:20px;padding-top:8px}
+.external-form{display:grid;gap:10px}.catalog{border-top:1px solid var(--line);margin-top:20px;padding-top:8px}
 .chapter-filters{display:grid;gap:10px}.ranges summary{cursor:pointer;color:var(--gold)}.range-inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .chapter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;scroll-margin-top:12px}
 .chapter{min-width:0;min-height:64px;display:grid;align-content:center;text-align:center;overflow-wrap:anywhere;padding:3px;background:var(--bg2);border:1px solid var(--line);border-radius:9px}

@@ -1,7 +1,7 @@
 {
   "name": "world-photobook",
   "private": true,
-  "version": "8.0.54",
+  "version": "8.0.55",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -8,7 +9,14 @@ import { version } from './package.json'
 
 const pdfPackage = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
 
+const buildCommit = (() => {
+  try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }
+  catch { return null }
+})()
+const release = {version, buildCommit, builtAt:new Date().toISOString()}
+
 export default defineConfig({
+  define: { __WP_BUILD__: JSON.stringify(release) },
   worker: { format: 'es' },
   base: './',
   plugins: [
@@ -16,7 +24,10 @@ export default defineConfig({
     {
       name: 'publish-version',
       generateBundle() {
-        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) })
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify(release) })
+        this.emitFile({ type: 'asset', fileName: 'sw-release.js', source:
+          `self.addEventListener('message',event=>{if(event.data?.type==='WP_RELEASE_INFO')event.ports[0]?.postMessage(${JSON.stringify(release)})})` })
+
       },
     },
     {
@@ -68,6 +79,7 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: 'index.html',
+        importScripts: ['./sw-release.js'],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'data/persons/*.json'],
         // 本機 AI 的大型執行檔不預先快取（只有使用 AI 時才下載）
         globIgnores: ['**/ai.worker*.js', '**/sr.worker*.js', '**/vision.worker*.js', '**/caption.worker*.js', '**/body-outline.worker*.js', '**/*.wasm', '**/ort*.mjs', 'mp/**', 'models/**'],

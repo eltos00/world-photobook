@@ -12,7 +12,7 @@ export type ShelfSettings = { layout: '2'|'3'|'4'|'list'; sort: 'manual'|'title'
 export type Progress = { chapterId:string; workId:string; sourceId?:string; page:number; total:number|null; offset:number; mode:Mode; at:number; percent:number|null }
 export type Chapter = { id:string; title:string; sourceId?:string; sourceKey?:string; url?:string; date?:string; number?:number; kind?:'serial'|'extra'; added?:boolean; remotes?:string[]; local?: {width:number;height:number}[] }
 export type Book = {
-  id:string; title:string; url?:string; sourceId?:string; externalId?:string; cover?:Blob; coverUrl?:string; coverCredit?:string; coverLicense?:string
+  id:string; title:string; url?:string; originalUrl?:string; sourceId?:string; externalId?:string; cover?:Blob; coverUrl?:string; coverCredit?:string; coverLicense?:string
   sourceTitle?:string; latestTitle?:string; sourceUpdated?:string; sourceChapterCount?:number; syncNote?:string; author?:string; description?:string; genres?:string[]; publication?:string; chapters:Chapter[]; shelf:boolean; favorite:boolean
   state:'new'|'reading'|'finished'|'paused'; hidden:boolean; category:string; order:number; updated:number; created:number
   sourceRefs?:{sourceId:string; externalId:string}[]; checked?:number; added?:number; chapterOrder?:'asc'|'desc'; read:string[]; bookmarks:Record<string,number>
@@ -27,9 +27,11 @@ export const mangaFileAccept = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,
 let connection: Promise<IDBDatabase> | undefined
 function open() {
   return connection ??= new Promise((resolve,reject)=>{
-    const req=indexedDB.open('wp-manga-library',1)
+    const req=indexedDB.open('wp-manga-library',2)
     req.onupgradeneeded=()=>{
-      for(const name of ['books','sources','pages','cache']) req.result.createObjectStore(name)
+      for(const name of ['books','sources','pages','cache','sync-diagnostics']) {
+        if(!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name)
+      }
     }
     req.onsuccess=()=>{ req.result.onversionchange=()=>{req.result.close();connection=undefined};resolve(req.result) }
     req.onerror=()=>{connection=undefined;reject(req.error)}
@@ -49,7 +51,7 @@ async function transact(names:string[], run:(tx:IDBTransaction)=>void) {
     tx.onabort=()=>reject(tx.error || new Error('無法儲存漫畫資料'))
     try {run(tx)} catch(error){tx.abort();reject(error)}
   })
-  if (names.some(name=>name!=='cache')) changes.value++
+  if (names.some(name=>name!=='cache'&&name!=='sync-diagnostics')) changes.value++
 }
 async function get<T>(name:string,key:IDBValidKey):Promise<T|undefined> {
   return result((await open()).transaction(name).objectStore(name).get(key))
@@ -64,6 +66,39 @@ export const getBook=(id:string)=>get<Book>('books',id)
 export const putBook=(book:Book)=>transact(['books'],tx=>{tx.objectStore('books').put(book,book.id)})
 export const putSource=(source:Source)=>transact(['sources'],tx=>{tx.objectStore('sources').put(source,source.id)})
 export const removeSource=(id:string)=>transact(['sources'],tx=>{tx.objectStore('sources').delete(id)})
+type DiagnosticKey={sessionId:string;workId:string;startedAt:number}
+const diagnosticStore='sync-diagnostics'
+export const listMangaDiagnostics=<T extends DiagnosticKey>()=>list<T>(diagnosticStore)
+export function saveMangaDiagnostic(report:DiagnosticKey,trim=false) {
+  return transact([diagnosticStore],tx=>{
+    const store=tx.objectStore(diagnosticStore)
+    store.put(report,report.sessionId)
+    if(!trim)return
+    const entries=store.getAll()
+    entries.onsuccess=()=>{
+      const counts=new Map<string,number>()
+      const ordered=(entries.result as DiagnosticKey[]).sort((a,b)=>b.startedAt-a.startedAt)
+      for(const [index,entry] of ordered.entries()) {
+        const count=(counts.get(entry.workId)||0)+1
+        counts.set(entry.workId,count)
+        if(index>=300||count>30) store.delete(entry.sessionId)
+      }
+    }
+  })
+}
+export function clearMangaDiagnostics(workId?:string) {
+  return transact([diagnosticStore],tx=>{
+    const store=tx.objectStore(diagnosticStore)
+    if(!workId){store.clear();return}
+    const request=store.openCursor()
+    request.onsuccess=()=>{
+      const cursor=request.result
+      if(!cursor)return
+      if(cursor.value.workId===workId)cursor.delete()
+      cursor.continue()
+    }
+  })
+}
 export async function editBook(id:string, edit:(book:Book)=>Book) {
   await transact(['books'],tx=>{
     const store=tx.objectStore('books'), req=store.get(id)
@@ -133,6 +168,14 @@ export function readProgress(book:Book,chapter:Chapter,page:number,offset:number
     at:Date.now(),percent:total ? Math.round((page+1)/total*100) : null}
   return editBook(book.id,current=>({...current,state:current.state==='new'?'reading':current.state,reader:settings,progress,
     positions:{...current.positions,[chapter.id]:progress}}))
+}
+export function openExternalChapter(book:Book,chapter:Chapter) {
+  return editBook(book.id,current=>{
+    const progress:Progress={workId:book.id,sourceId:chapter.sourceId||book.sourceId,chapterId:chapter.id,page:-1,total:null,
+      offset:0,mode:current.reader.mode,at:Date.now(),percent:null}
+    return {...current,state:current.state==='new'?'reading':current.state,progress,
+      positions:current.positions[chapter.id]?.total?current.positions:{...current.positions,[chapter.id]:progress}}
+  })
 }
 export function shelfSettings():ShelfSettings {
   const defaults:ShelfSettings={layout:'3',sort:'recent',autoCheck:false,cacheMB:256}

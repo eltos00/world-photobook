@@ -5,6 +5,7 @@
       <span class="spacer" />
       <button class="icon-btn" aria-label="漫畫搜尋" title="漫畫搜尋" @click="searchOpen=true"><Icon name="search" /></button>
       <button class="icon-btn" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates()"><Icon name="refresh" /></button>
+      <button class="icon-btn" aria-label="全部漫畫同步紀錄" title="全部漫畫同步紀錄" @click="historyOpen=true"><Icon name="history" /></button>
       <button class="icon-btn" aria-label="漫畫設定" title="漫畫設定" @click="settingsOpen=true"><Icon name="settings" /></button>
     </header>
     <nav class="chips sections" aria-label="漫畫分頁">
@@ -122,6 +123,7 @@
       <button class="btn" @click="deleteSource(true)">保留作品與紀錄</button>
       <button class="btn danger" @click="deleteSource(false)">一併移除作品與紀錄</button>
     </Modal>
+    <MangaSyncHistory :open="historyOpen" :busy="checking" :book-ids="books.map(book=>book.id)" @close="historyOpen=false" @retry="retrySync" />
     <MangaUrlImport :open="bookmarkOpen" :initial-url="newUrl" @close="bookmarkOpen=false" @saved="openImported" />
     <Modal :open="importOpen" title="匯入本機漫畫" @close="resetImport">
       <label>作品名稱<input v-model.trim="newTitle" class="input" maxlength="150" :disabled="busy"></label>
@@ -161,6 +163,7 @@ import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import MangaUrlImport from './MangaUrlImport.vue'
+import MangaSyncHistory from './MangaSyncHistory.vue'
 import { bookSources, changes, clearMangaCache, deleteBook, editBook, importChapter, listBooks, listSources, makeBook, mangaFileAccept, mergeBooks, putBook, putSource,
   removeSource, setShelfSettings, shelfSettings, trimMangaCache, type Book, type Source } from './library'
 import { MangaSourceService, sourceUrl } from './sources'
@@ -169,7 +172,7 @@ const tab=ref<(typeof tabs)[number]>('我的書架'), notice=ref(''), filter=ref
 const books=shallowRef<Book[]>([]),sources=shallowRef<Source[]>([]),prefs=ref(shelfSettings())
 const coverUrls=shallowRef<Record<string,string>>({})
 const settingsOpen=ref(false),sourceOpen=ref(false),searchOpen=ref(false),importOpen=ref(false),bookmarkOpen=ref(false)
-const checking=ref(false), lastCheck=ref(0), searching=ref(false), searched=ref(false), query=ref(''),sourceFilter=ref('')
+const historyOpen=ref(false),checking=ref(false), lastCheck=ref(0), searching=ref(false), searched=ref(false), query=ref(''),sourceFilter=ref('')
 const matches=shallowRef<{book:Book;source:Source}[]>([])
 const sourceDraft=ref<Source>(blankSource()),formError=ref(''),removeTarget=shallowRef<Source>()
 const newTitle=ref(''),newChapter=ref('第 1 章'),newUrl=ref(''),files=shallowRef<File[]>([]),busy=ref(false),importStatus=ref('')
@@ -214,11 +217,21 @@ watch(()=>prefs.value.cacheMB,value=>{void trimMangaCache(value).catch(()=>{noti
 onMounted(async()=>{await load();if(prefs.value.autoCheck&&Date.now()-lastCheck.value>=15*60_000) await checkUpdates(true)})
 onBeforeUnmount(()=>{revision++;clearCovers();cancelHold()})
 
+async function retrySync(id:string){
+  const book=books.value.find(item=>item.id===id)
+  if(!book||checking.value)return
+  checking.value=true
+  try {
+    const result=await MangaSourceService.syncWork(book,sources.value,status=>{notice.value=status})
+    notice.value=result.note||`同步完成 · 新增 ${result.count} 章`
+  } catch {notice.value='同步失敗，請查看診斷紀錄'}
+  finally {checking.value=false}
+}
 async function checkUpdates(automatic=false){
   checking.value=true;notice.value='正在檢查更新…'
   try {
-    const {count,synced,failed}=await MangaSourceService.updates(sources.value,undefined,status=>{notice.value=status},!automatic)
-    notice.value=`同步完成 ${synced} 部 · 新增 ${count} 章${failed?` · ${failed} 部無法讀取，可在作品頁查看原因`:''}`
+    const {count,synced,partial,failed}=await MangaSourceService.updates(sources.value,undefined,status=>{notice.value=status},!automatic)
+    notice.value=`同步完成 ${synced} 部 · 新增 ${count} 章${partial?` · ${partial} 部部分成功`:''}${failed?` · ${failed} 部無法讀取，可在作品頁查看原因`:''}`
   }
   catch {notice.value='無法完成更新檢查'}
   finally {checking.value=false}
