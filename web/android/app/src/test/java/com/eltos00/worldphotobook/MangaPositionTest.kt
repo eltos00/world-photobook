@@ -20,4 +20,14 @@ class MangaPositionTest {
         assertEquals("https://example.org/manga/example", MangaPosition.diagnosticUrl(url))
         assertEquals("https://example.org/[隱藏]/[隱藏]", MangaPosition.diagnosticUrl("https://example.org/token/abcdefghijklmnopqrstuvwxyz"))
     }
+    @Test fun chapterIdentityHonorsWorkAndDeduplicatesTrackingLinks() {
+        val work = "https://m.manhuagui.com/comic/4841/#chapter"
+        val url = "https://m.manhuagui.com/comic/4841/900.html"
+        assertEquals(MangaPosition.key(url), MangaPosition.key("$url?utm_source=test"))
+        assertEquals("第12話", MangaPosition.chapterLabel(url, work, work, "", "王者天下", "王者天下 第１２話"))
+        assertNull(MangaPosition.chapterLabel(url, work, work, "", "王者天下", "另一部作品 第12話"))
+        assertNull(MangaPosition.chapterLabel(work, work, work, "", "王者天下", "王者天下 第12話"))
+        assertNull(MangaPosition.catalogUrl("$url?session=ignored"))
+        assertEquals("12", MangaPosition.chapterNumber("第12話"))
+    }
 }

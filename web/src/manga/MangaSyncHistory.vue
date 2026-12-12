@@ -49,6 +49,10 @@
           <dt>快取版本</dt><dd>{{ selected.environment.cacheVersions.join('、')||'未偵測到' }}</dd>
           <dt>等待啟用的更新</dt><dd>{{ selected.environment.waitingUpdate===null?'未知':selected.environment.waitingUpdate?'有':'無' }}</dd>
           <dt>瀏覽器／作業系統</dt><dd>{{ selected.environment.browser }} · {{ selected.environment.platform }}</dd>
+          <template v-if="selected.environment.native?.runtime==='android'">
+            <dt>原生模組</dt><dd>{{ selected.environment.native.registered?'已註冊':'未註冊' }} · {{ selected.environment.native.probe }}</dd>
+            <dt>Capacitor</dt><dd>{{ selected.environment.native.capacitor }}</dd>
+          </template>
           <dt>原始網址</dt><dd>{{ selected.source.originalUrl||'未提供' }}</dd>
           <dt>查詢網址</dt><dd>{{ selected.source.canonicalUrl||'未產生' }}</dd>
           <dt>相容模組</dt><dd>{{ selected.source.adapter||'未識別' }}</dd>
@@ -60,6 +64,7 @@
             <span>HTTP {{ request.http??'未知' }}<template v-if="request.gatewayHttp"> · 閘道 HTTP {{ request.gatewayHttp }}</template>
               · 回傳 {{ request.results??'未知' }}<template v-if="request.redirect"> · 重新導向 {{ redirects[request.redirect]||request.redirect }}</template></span>
             <span v-if="request.gatewayCount!==undefined">閘道轉換後 {{ request.gatewayCount??'未知' }} · 已解析 {{ request.parsedCount }} · 採用 {{ request.adoptedCount }}</span>
+            <span v-if="request.nativeCall">Android 橋接 · {{ request.nativeCall }}</span>
             <span v-if="request.code">{{ request.code }} · {{ request.message }}</span>
           </li>
         </ul>

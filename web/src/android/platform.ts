@@ -8,11 +8,11 @@ export type NativePosition={
   workId:string;url:string;original?:string;title:string;chapter?:string;chapterNumber?:string
   confirmedChapter?:boolean;page:null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
 }
-type BrowserResult={shelf:boolean;saved:boolean;load:string;restore:string;url?:string;events?:{event:string;at:number;ms:number;url?:string;result?:string}[]}
+export type BrowserResult={shelf:boolean;saved:boolean;load:string;restore:string;url?:string;diagnosticSaved?:boolean;events?:{event:string;at:number;ms:number;url?:string;result?:string}[]}
 type NativeCatalogReply={http:number|null;attempted:boolean;redirect:string;body?:string;type?:string;code?:string}
 type PhotobookNative={
   openManga(input:{work:string;original:string;url:string;restore:boolean;workTitle?:string;knownChapter?:string}):Promise<BrowserResult>
-  positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;history?:NativePosition[]}>
+  positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;diagnostic?:BrowserResult;history?:NativePosition[]}>
   requestMangaCatalog(input:{url:string}):Promise<NativeCatalogReply>
   immersive(input:{enabled:boolean}):Promise<void>
   mangaControls(input:{volumeKeys:boolean;wake:boolean}):Promise<void>

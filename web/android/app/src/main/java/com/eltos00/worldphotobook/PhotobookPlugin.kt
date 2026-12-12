@@ -61,20 +61,18 @@ class PhotobookPlugin : Plugin() {
 
     @ActivityCallback
     private fun readerResult(call: PluginCall?, result: ActivityResult) {
-        val values = result.data
-        call?.resolve(JSObject().put("shelf", values?.getBooleanExtra("shelf", false) ?: false)
-            .put("saved", values?.getBooleanExtra("saved", false) ?: false)
-            .put("load", values?.getStringExtra("load") ?: "closed")
-            .put("restore", values?.getStringExtra("restore") ?: "unknown")
-            .put("url", values?.getStringExtra("url"))
-            .put("events", org.json.JSONArray(values?.getStringExtra("events") ?: "[]")))
+        val report = result.data?.getStringExtra("diagnostic")?.let(::JSObject)
+        call?.resolve(report ?: JSObject().put("shelf", false).put("saved", false)
+            .put("load", "closed").put("restore", "unknown"))
     }
 
     @PluginMethod
     fun positions(call: PluginCall) {
         val work = call.getString("work")
         if (!MangaPosition.validWork(work)) { call.reject("作品 ID 無效"); return }
-        call.resolve(JSObject(MangaPosition.read(context, requireNotNull(work)).toString()))
+        val id = requireNotNull(work)
+        val result = MangaPosition.read(context, id).put("diagnostic", MangaPosition.readDiagnostic(context, id))
+        call.resolve(JSObject(result.toString()))
     }
 
     @PluginMethod

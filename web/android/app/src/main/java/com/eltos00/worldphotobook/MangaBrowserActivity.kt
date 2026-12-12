@@ -255,7 +255,7 @@ class MangaBrowserActivity : AppCompatActivity() {
     override fun onPause() {
         if (::browser.isInitialized) {
             handler.removeCallbacks(savePending)
-            save()
+            if (!leaving) MangaPosition.writeDiagnostic(this, work, diagnostic(false, save()))
             browser.onPause()
         }
         super.onPause()
@@ -273,12 +273,18 @@ class MangaBrowserActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun diagnostic(shelf: Boolean, saved: Boolean) = JSONObject().put("shelf", shelf)
+        .put("saved", saved).put("load", requestResult).put("restore", restoreResult)
+        .put("url", MangaPosition.diagnosticUrl(lastUrl)).put("events", JSONArray(events.toList()))
+
+    private var leaving = false
+
     private fun leave(shelf: Boolean) {
-        val saved = save()
-        setResult(RESULT_OK, Intent().putExtra("shelf", shelf).putExtra("saved", saved)
-            .putExtra("load", requestResult).putExtra("restore", restoreResult)
-            .putExtra("url", MangaPosition.diagnosticUrl(lastUrl))
-            .putExtra("events", JSONArray(events.toList()).toString()))
+        val report = diagnostic(shelf, save())
+        val stored = MangaPosition.writeDiagnostic(this, work, report)
+        leaving = true
+        report.put("diagnosticSaved", stored)
+        setResult(RESULT_OK, Intent().putExtra("diagnostic", report.toString()))
         finish()
     }
 

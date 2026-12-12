@@ -260,7 +260,11 @@ let nativeOpening=false
 async function refreshNativeReading(id:string){
   if(!androidNative)return
   const current=await androidMangaHistory(id).catch(()=>undefined)
-  if(current&&id===props.id){nativeLatest.value=current.latest;nativeHistory.value=current.history}
+  if(current&&id===props.id){
+    nativeLatest.value=current.latest
+    nativeHistory.value=current.history
+    nativeResult.value??=current.diagnostic
+  }
 }
 async function showNativeDiagnostics(){
   nativeDiagStatus.value=''
