@@ -19,9 +19,17 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
 import java.security.KeyStore
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import org.json.JSONObject
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -34,6 +42,8 @@ class PhotobookPlugin : Plugin() {
     private var export: Pair<String, OutputStream>? = null
     private var exportedBytes = 0L
     private var sharedFile: Pair<File,String>? = null
+    // 公開目錄抓取固定在背景執行緒，避免阻塞 UI 與 Capacitor 橋接執行緒。
+    private val catalogExecutor = Executors.newFixedThreadPool(2)
 
     override fun shouldOverrideLoad(url: android.net.Uri): Boolean? {
         if (url.scheme == "https" && url.host == "localhost" && url.port == -1 && url.userInfo == null) return false
@@ -60,11 +70,122 @@ class PhotobookPlugin : Plugin() {
     @ActivityCallback
     private fun readerResult(call: PluginCall?, result: ActivityResult) {
         val values = result.data
+        // 透傳原站閱讀器的診斷欄位（同名），缺值時以 null／預設值明確回報。
         call?.resolve(JSObject().put("shelf", values?.getBooleanExtra("shelf", false) ?: false)
             .put("saved", values?.getBooleanExtra("saved", false) ?: false)
             .put("load", values?.getStringExtra("load") ?: "closed")
             .put("restore", values?.getStringExtra("restore") ?: "unknown")
-            .put("url", values?.getStringExtra("url")))
+            .put("url", values?.getStringExtra("url") ?: JSONObject.NULL)
+            .put("navigationCount", values?.getIntExtra("navigationCount", 0) ?: 0)
+            .put("chapter", values?.getStringExtra("chapter") ?: JSONObject.NULL)
+            .put("chapterNumber", values?.getStringExtra("chapterNumber") ?: JSONObject.NULL)
+            .put("identified", values?.getBooleanExtra("identified", false) ?: false)
+            .put("saveResult", values?.getStringExtra("saveResult") ?: "unknown")
+            .put("restoreResult", values?.getStringExtra("restoreResult")
+                ?: values?.getStringExtra("restore") ?: "unknown")
+            .put("httpStatus", values?.getIntExtra("httpStatus", -1) ?: -1)
+            .put("title", values?.getStringExtra("title") ?: JSONObject.NULL))
+    }
+
+    /**
+     * 原生抓取公開目錄（解決 APK 內跨網域限制）。
+     *
+     * 安全邊界：僅公開 HTTPS、拒絕敏感查詢參數、不送 Cookie／憑證、不偽造 Referer、
+     * 不跟隨任何重新導向（3xx 直接回報）、401/403/429 不重試、不繞過登入或付費牆。
+     * HTTP 任何狀態都 resolve；僅 invalid-url／timeout／network／too-large 才 reject，
+     * 且錯誤訊息不包含完整網址或 query。
+     */
+    @PluginMethod
+    fun fetchPublicCatalog(call: PluginCall) {
+        val url = PublicCatalog.validatedCatalogUrl(call.getString("url"))
+        if (url == null) {
+            call.reject("網址無效，或不屬於可公開讀取的 HTTPS 目錄", "invalid-url")
+            return
+        }
+        try {
+            catalogExecutor.execute { fetchCatalog(call, url) }
+        } catch (failure: RejectedExecutionException) {
+            call.reject("原生目錄抓取目前無法執行，請稍後再試", "network")
+        }
+    }
+
+    private fun fetchCatalog(call: PluginCall, url: String) {
+        val startedAt = System.nanoTime()
+        fun elapsedMs() = (System.nanoTime() - startedAt) / 1_000_000
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL(url).openConnection() as HttpURLConnection
+            connection.apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                // 手動處理重新導向：一律不跟隨，尤其不跨來源。
+                instanceFollowRedirects = false
+                useCaches = false
+                doInput = true
+                setRequestProperty("User-Agent", "WorldPhotobook/${BuildConfig.VERSION_NAME} (Android)")
+                setRequestProperty("Accept", "text/html, application/json")
+            }
+            val status = connection.responseCode
+            if (status <= 0) throw IOException("invalid response")
+            val contentType = connection.contentType ?: ""
+            val result = JSObject()
+                .put("status", status)
+                .put("contentType", contentType)
+                .put("finalUrl", PublicCatalog.desensitizedUrl(url))
+                .put("transport", "android-native")
+            when {
+                status in 300..399 -> {
+                    // 不跟隨導向；只回報去敏後的目標（origin + path）。
+                    val redirectUrl = PublicCatalog.desensitizedUrl(
+                        connection.getHeaderField("Location"), url,
+                    )
+                    result.put("body", "").put("bytes", 0)
+                        .put("redirect", "blocked").put("ms", elapsedMs())
+                    if (redirectUrl.isNotEmpty()) result.put("redirectUrl", redirectUrl)
+                    call.resolve(result)
+                }
+                status !in 200..299 || !PublicCatalog.isCatalogContentType(contentType) -> {
+                    // 401/403/429/5xx 與非 HTML/JSON 一律直接回報狀態，不重試、不帶 body。
+                    result.put("body", "").put("bytes", 0)
+                        .put("redirect", "none").put("ms", elapsedMs())
+                    call.resolve(result)
+                }
+                else -> {
+                    if (connection.contentLengthLong > PublicCatalog.MAX_BYTES) {
+                        call.reject("目錄回應過大，已停止讀取", "too-large")
+                        return
+                    }
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    connection.inputStream.use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            if (output.size() > PublicCatalog.MAX_BYTES) {
+                                call.reject("目錄回應過大，已停止讀取", "too-large")
+                                return
+                            }
+                        }
+                    }
+                    val bytes = output.toByteArray()
+                    result.put("body", String(bytes, PublicCatalog.charsetFor(contentType)))
+                        .put("bytes", bytes.size)
+                        .put("redirect", "none").put("ms", elapsedMs())
+                    call.resolve(result)
+                }
+            }
+        } catch (failure: SocketTimeoutException) {
+            call.reject("連線逾時，請確認網路後再試", "timeout")
+        } catch (failure: IOException) {
+            // 不把例外訊息（含網址）外洩給 JS，只回報分類。
+            call.reject("網路連線失敗，請確認網路後再試", "network")
+        } catch (failure: Exception) {
+            call.reject("網路連線失敗，請確認網路後再試", "network")
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     @PluginMethod
@@ -205,7 +326,10 @@ class PhotobookPlugin : Plugin() {
         runCatching { stream?.close() }
     }
 
-    override fun handleOnDestroy() { closeExport() }
+    override fun handleOnDestroy() {
+        catalogExecutor.shutdownNow()
+        closeExport()
+    }
 
     private fun sessionKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

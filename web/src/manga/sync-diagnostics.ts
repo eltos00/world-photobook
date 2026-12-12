@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { pwaState } from '../pwa'
+import { capacitorCoreVersion, nativeInfo, runtimeEnvironment, type BrowserResult, type RuntimeEnvironment } from '../android/platform'
 import { listMangaDiagnostics, saveMangaDiagnostic } from './library'
 
 declare const __WP_BUILD__: {version:string;buildCommit:string|null;builtAt:string}
@@ -18,10 +19,23 @@ type FinalStatus='running'|'success'|'partial'|'failed'|'interrupted'|'cancelled
 type Details=Record<string,string|number|boolean|null|Record<string,number>>
 type Stage={id:StageKey;status:StageStatus;startedAt?:number;endedAt?:number;ms?:number;details?:Details}
 type Fault={stage:StageKey;code:string;message:string;name?:string;stack?:string;module?:string;function?:string}
-export type SyncRequest={stage:StageKey;engine:string;endpoint:string;query?:string;startedAt:number;endedAt:number;ms:number;http:number|null;calls:number|null;results:number|null;code?:string;message?:string;redirect?:string;fallback?:boolean;gatewayHttp?:number|null;gatewayCount?:number|null;parsedCount?:number;adoptedCount?:number;eligibleCount?:number;resultFields?:string[];envelopeFields?:string[];filtered?:Record<string,number>}
+export type SyncNativeCall={ok:boolean;status?:number;ms?:number;bytes?:number;redirect?:string;errorCode?:string}
+export type SyncRequest={stage:StageKey;engine:string;endpoint:string;query?:string;startedAt:number;endedAt:number;ms:number;http:number|null;calls:number|null;results:number|null;code?:string;message?:string;redirect?:string;fallback?:boolean;gatewayHttp?:number|null;gatewayCount?:number|null;parsedCount?:number;adoptedCount?:number;eligibleCount?:number;resultFields?:string[];envelopeFields?:string[];filtered?:Record<string,number>;
+  transport?:string;pluginAvailable?:boolean;nativeCall?:SyncNativeCall}
+// 原生原站閱讀結果（章節識別／保存）。同步流程本身不開啟原站閱讀，
+// 僅在呼叫端取得 openManga 結果時以 recordNativeReading 記錄；未記錄時欄位不存在。
+export type NativeReadingDiagnostic={identified?:boolean;chapter?:string;chapterNumber?:string|number;
+  saveResult?:string;restoreResult?:string;navigationCount?:number;httpStatus?:number;title?:string;url?:string;
+  shelf?:boolean;saved?:boolean;load?:string;restore?:string}
+export type NativeEnvironment={version:string|null;versionCode:number|null;commit:string|null;
+  android:string|null;webView:string|null;debug:boolean|null}
 export type SyncReport={
-  schemaVersion:1|2;tasks?:SyncTaskResult[];webResults?:SearchTrace[];coverResults?:SearchTrace[];sourceCapabilities?:string[];appVersion:string;buildCommit:string|null;builtAt:string
-  environment:{browser:string;platform:string;workerVersion:string|null;workerCommit:string|null;workerScript:string|null;cacheVersions:string[];waitingUpdate:boolean|null;latestVersion:string|null}
+  schemaVersion:1|2|3;tasks?:SyncTaskResult[];webResults?:SearchTrace[];coverResults?:SearchTrace[];sourceCapabilities?:string[];appVersion:string;buildCommit:string|null;builtAt:string
+  // runtime/native/capacitor 欄位為 schema 3 新增；舊紀錄（1/2）可能不存在。
+  // capacitorCoreVersion 為 build 時打包的 @capacitor/core 套件版本，非原生端即時回報。
+  environment:{browser:string;platform:string;workerVersion:string|null;workerCommit:string|null;workerScript:string|null;cacheVersions:string[];waitingUpdate:boolean|null;latestVersion:string|null;
+    runtime?:RuntimeEnvironment;capacitorCoreVersion?:string;capacitorVersionSource?:'bundled-package';native?:NativeEnvironment|null}
+  nativeReading?:NativeReadingDiagnostic
   source:{originalUrl:string;canonicalUrl:string;title:string;domain:string;adapter:string;methods:string[]}
   sessionId:string;workId:string;startedAt:number;updatedAt:number;endedAt?:number;ms?:number
   stages:Stage[];requests:SyncRequest[];statistics:Record<string,number|boolean|string|null>;errors:Fault[];finalStatus:FinalStatus
@@ -50,7 +64,8 @@ function clean(value:string) {
     .replace(/\bBearer\s+[^\s,]+/gi,'[隱藏憑證]')
     .replace(/\b(?:[A-Za-z0-9_+-]{21,}\.[A-Za-z0-9_+-]{15,}(?:\.[A-Za-z0-9_+-]{15,})?|[A-Za-z0-9_+/-]{24,})\b/g,'[隱藏值]').slice(0,1600)
 }
-const freeText=new Set(['title','summary','message','stack','query','reason','browser','platform'])
+const freeText=new Set(['title','summary','message','stack','query','reason','browser','platform',
+  'endpoint','engine','chapter','saveResult','restoreResult','load','restore','transport','errorCode'])
 function scrub<T>(value:T,key=''):T {
   if(typeof value==='string')return (freeText.has(key)?clean(value):value) as T
   if(Array.isArray(value))return value.map(item=>scrub(item,key)) as T
@@ -58,6 +73,23 @@ function scrub<T>(value:T,key=''):T {
   return value
 }
 export const diagnosticJson=(value:SyncReport|SyncReport[])=>JSON.stringify(scrub(value),null,2)
+
+// 原生版本字串僅保留安全字元與長度，避免異常值夾帶憑證或查詢參數進入診斷。
+const safeVersion=(value:unknown)=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._+\- ]{0,79}$/.test(value.trim())?value.trim():null
+async function nativeEnvironment():Promise<NativeEnvironment|null> {
+  const info=await nativeInfo()
+  if(!info)return null
+  return {version:safeVersion(info.version),versionCode:Number.isSafeInteger(info.versionCode)?info.versionCode:null,
+    commit:safeVersion(info.commit),android:safeVersion(info.android),webView:safeVersion(info.webView),
+    debug:typeof info.debug==='boolean'?info.debug:null}
+}
+// 將 openManga 結果去敏後供診斷記錄：網址去 query/片段（保留 #chapter），文字欄位過 scrub。
+export function scrubNativeReading(result:BrowserResult):NativeReadingDiagnostic {
+  return scrub({identified:result.identified,chapter:result.chapter,chapterNumber:result.chapterNumber,
+    saveResult:result.saveResult,restoreResult:result.restoreResult,navigationCount:result.navigationCount,
+    httpStatus:result.httpStatus,title:result.title,url:result.url?diagnosticUrl(result.url):undefined,
+    shelf:result.shelf,saved:result.saved,load:result.load,restore:result.restore})
+}
 
 async function workerInfo() {
   const service=navigator.serviceWorker, worker=service?.controller
@@ -72,7 +104,9 @@ async function workerInfo() {
   return {browser:navigator.userAgent,platform:navigator.platform,workerVersion:build?.version||null,workerCommit:build?.buildCommit||null,
     workerScript:worker?.scriptURL?diagnosticUrl(worker.scriptURL):null,
     cacheVersions:(names||[]).filter(name=>name.startsWith('workbox-')||name.startsWith('wp-')),
-    waitingUpdate:worker||registration?!!registration?.waiting||pwaState.needRefresh:null,latestVersion:pwaState.latestVersion||null}
+    waitingUpdate:worker||registration?!!registration?.waiting||pwaState.needRefresh:null,latestVersion:pwaState.latestVersion||null,
+    runtime:runtimeEnvironment(),capacitorCoreVersion,capacitorVersionSource:'bundled-package' as const,
+    native:await nativeEnvironment()}
 }
 
 export async function withSyncReport<T>(book:{id:string;title:string;url?:string;originalUrl?:string},run:(report:SyncJournal)=>Promise<T>) {
@@ -85,6 +119,10 @@ export async function withSyncReport<T>(book:{id:string;title:string;url?:string
       if(journal.data.environment.workerVersion&&journal.data.environment.workerVersion!==journal.data.appVersion) {
         journal.error('validate','CACHE_VERSION_MISMATCH','頁面及控制中的 Service Worker 版本不同')
       }
+      const runtime=journal.data.environment.runtime
+      if(runtime?.kind==='android'&&runtime.pluginAvailable&&!journal.data.environment.native) {
+        journal.error('validate','NATIVE_INFO_UNAVAILABLE','Android 原生外掛可用，但無法取得 APK 版本資訊')
+      }
       return await run(journal)
     } finally {active.delete(journal.data.sessionId)}
   }
@@ -96,9 +134,10 @@ export class SyncJournal {
   private initial=true
   constructor(book:{id:string;title:string;url?:string;originalUrl?:string}) {
     const startedAt=Date.now()
-    this.data={schemaVersion:2,tasks:[],webResults:[],coverResults:[],sourceCapabilities:[],appVersion:__WP_BUILD__.version,buildCommit:__WP_BUILD__.buildCommit,builtAt:__WP_BUILD__.builtAt,
+    this.data={schemaVersion:3,tasks:[],webResults:[],coverResults:[],sourceCapabilities:[],appVersion:__WP_BUILD__.version,buildCommit:__WP_BUILD__.buildCommit,builtAt:__WP_BUILD__.builtAt,
       sessionId:crypto.randomUUID(),workId:book.id,startedAt,updatedAt:startedAt,
-      environment:{browser:navigator.userAgent,platform:navigator.platform,workerVersion:null,workerCommit:null,workerScript:null,cacheVersions:[],waitingUpdate:null,latestVersion:null},
+      environment:{browser:navigator.userAgent,platform:navigator.platform,workerVersion:null,workerCommit:null,workerScript:null,cacheVersions:[],waitingUpdate:null,latestVersion:null,
+        runtime:runtimeEnvironment(),capacitorCoreVersion,capacitorVersionSource:'bundled-package',native:null},
       source:{title:clean(book.title),originalUrl:book.originalUrl||book.url?diagnosticUrl(book.originalUrl||book.url||''):'',canonicalUrl:'',domain:'',adapter:'',methods:[]},
       stages:Object.keys(syncStages).map(id=>({id:id as StageKey,status:'pending'})),requests:[],statistics:{},errors:[],finalStatus:'running'}
   }
@@ -134,6 +173,11 @@ export class SyncJournal {
     this.data.errors.push(scrub({module:location?.module||'manga/sync-work',function:location?.function||stage,stage,code,message:js?.message?`${message} · ${js.message}`:message,name:js?.name,stack:js?.stack}))
   }
   request(entry:SyncRequest) {this.data.requests.push(scrub(entry))}
+  // 記錄原生原站閱讀的章節識別／保存結果（同步流程外取得時由呼叫端寫入）。
+  async recordNativeReading(result:BrowserResult) {
+    this.data.nativeReading=scrubNativeReading(result)
+    await this.persist()
+  }
   async finish(status:FinalStatus,reason:string) {
     this.data.finalStatus=status
     this.data.endedAt=Date.now()

@@ -9,6 +9,8 @@ import androidx.test.uiautomator.Until
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +21,17 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class AndroidSmokeTest {
+    @Test fun photobookPluginRegisteredWithNativeCatalogFetch() {
+        // Plugin 以 Photobook 名稱註冊（MainActivity.registerPlugin），且原生目錄方法可用。
+        val annotation = PhotobookPlugin::class.java.getAnnotation(CapacitorPlugin::class.java)
+        assertEquals("Photobook", annotation?.name)
+        val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
+        assertTrue("fetchPublicCatalog 已宣告", fetch != null)
+        assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
+        assertEquals(90001, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.0.1"))
+    }
+
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val reader = context.packageManager.getActivityInfo(ComponentName(context, MangaBrowserActivity::class.java), 0)
@@ -52,7 +65,12 @@ class AndroidSmokeTest {
     @Test fun remoteReaderShowsNativeToolbarAndReturns() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrument)
+        // 先清除工具列偏好，避免先前執行殘留的收合／隱藏按鈕狀態污染本測試；
+        // :reader 程序尚未啟動時清除，主程序寫入的檔案會被閱讀器讀到。
+        instrument.targetContext.getSharedPreferences("manga-controls", android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            device.waitForIdle(5_000)
             scenario.onActivity { activity ->
                 val url = "https://m.manhuagui.com/comic/4841/#chapter"
                 activity.startActivity(Intent(activity, MangaBrowserActivity::class.java)
@@ -60,11 +78,20 @@ class AndroidSmokeTest {
                     .putExtra("original", url)
                     .putExtra("url", url))
             }
-            val toolbar = device.wait(Until.findObject(By.desc("返回漫畫書架")), 12_000)
+            // :reader 是獨立程序，冷啟動（含 WebView 初始化）在 CI 模擬器上可能較慢，
+            // 先等工具列把手出現作為 Activity 就緒訊號，再檢查工具列按鈕。
+            val handle = device.wait(
+                Until.findObject(By.desc(java.util.regex.Pattern.compile("拖曳工具列|展開工具列"))),
+                30_000
+            )
+            assertTrue("原站 Activity 顯示隔離的原生工具列", handle != null)
+            // 若工具列處於收合狀態，先展開再驗證按鈕，避免狀態殘留造成假失敗。
+            device.findObject(By.desc("展開工具列"))?.click()
+            val toolbar = device.wait(Until.findObject(By.desc("返回漫畫書架")), 15_000)
             assertTrue("原站 Activity 顯示隔離的原生工具列", toolbar != null)
             assertTrue(device.hasObject(By.desc("記錄閱讀位置")))
             toolbar!!.click()
-            assertTrue(device.wait(Until.gone(By.desc("返回漫畫書架")), 8_000))
+            assertTrue(device.wait(Until.gone(By.desc("返回漫畫書架")), 12_000))
         }
     }
 
