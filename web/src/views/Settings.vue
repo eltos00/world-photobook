@@ -32,6 +32,13 @@
     <section v-if="androidNative" class="panel">
       <h2 class="serif">Android 版本</h2>
       <p>目前版本 V{{ appVersion }}</p>
+      <button class="btn small" :disabled="checkingAndroid" @click="androidUpdate">檢查 Android 更新</button>
+      <p v-if="androidMessage" role="status">{{ androidMessage }}</p>
+      <div v-if="androidRelease?.newer">
+        <p style="white-space:pre-wrap">{{ androidRelease.notes }}</p>
+        <a v-if="androidRelease.apk" class="btn primary small" :href="androidRelease.apk" target="_blank" rel="noopener noreferrer">下載 APK ↗</a>
+        <a class="btn small" :href="androidRelease.page" target="_blank" rel="noopener noreferrer">正式版與校驗資訊 ↗</a>
+      </div>
       <a class="btn small" href="https://github.com/eltos00/world-photobook/releases" target="_blank" rel="noopener noreferrer">查看正式版本與更新內容 ↗</a>
     </section>
     <section class="panel">
@@ -195,6 +202,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { checkAndroidUpdate } from '../android/updates'
 import { androidNative } from '../android/platform'
 import { applyUpdate, checkForUpdate, pwaState } from '../pwa'
 import { appVersion } from '../version'
@@ -207,6 +215,19 @@ import { sb } from '../sb'
 import { useApp } from '../stores/app'
 import { personaEnabled, setPersonaEnabled } from '../persona'
 import ModelCenter from '../components/ModelCenter.vue'
+const checkingAndroid=ref(false),androidMessage=ref('')
+const androidRelease=ref<Awaited<ReturnType<typeof checkAndroidUpdate>>>()
+async function androidUpdate(){
+  checkingAndroid.value=true
+  try {
+    androidRelease.value=await checkAndroidUpdate(appVersion)
+    androidMessage.value=androidRelease.value?
+      androidRelease.value.newer?`已發布 Android V${androidRelease.value.version}`:'目前已是最新正式版本':
+      '目前尚無 Android 正式簽章版本'
+  } catch(error){androidMessage.value=error instanceof Error?error.message:'無法檢查更新'}
+  finally{checkingAndroid.value=false}
+}
+
 const app = useApp()
 const personaOn = ref(personaEnabled())
 function setPersona(on: boolean) { setPersonaEnabled(on); personaOn.value = on; app.toast(on ? '已啟用（重新打開照片後生效）' : '已停用') }

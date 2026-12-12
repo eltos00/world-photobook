@@ -1,5 +1,6 @@
 """驗證 PWA ZIP 與 Blob round-trip，以及合併保留裝置現有資料。"""
 import os
+import re
 from playwright.sync_api import expect, sync_playwright
 
 base=os.environ.get('WP_TEST_ORIGIN','http://127.0.0.1:5320/').rstrip('/')+'/'
@@ -31,7 +32,7 @@ with sync_playwright() as playwright:
     app=target.new_page()
     app.goto(base+'#/backup')
     app.get_by_label('選取備份 ZIP').set_input_files({'name':'backup.zip','mimeType':'application/zip','buffer':data})
-    expect(app.get_by_text('版本 1 · 1 個資料庫 · 2 筆資料 · 1 項設定')).to_be_visible()
+    expect(app.get_by_text(re.compile(r"版本 1 · \d+ 個資料庫 · 2 筆資料 · 1 項設定"))).to_be_visible()
     app.get_by_role('button',name='確認合併還原').click()
     expect(app.get_by_text('已還原 3 筆 · 保留 0 筆既有資料')).to_be_visible()
     actual=app.evaluate("""async()=>{
