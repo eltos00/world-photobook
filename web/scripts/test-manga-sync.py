@@ -46,7 +46,17 @@ def wait_report(page, pattern=r'^(成功|部分成功|失敗|中斷) · V'):
     dialog = open_history(page)
     expect(dialog.get_by_role('heading', name=re.compile(pattern))).to_be_visible(timeout=26000)
     report = export(page, dialog)
-    assert report['schemaVersion'] == 2
+    assert report['schemaVersion'] == 3
+    environment = report['environment']
+    assert environment['runtime']['kind'] in ('web', 'pwa')
+    assert environment['runtime']['pluginAvailable'] is False
+    assert environment['native'] is None
+    assert re.match(r'^\d+\.\d+\.\d+', environment['capacitorCoreVersion'])
+    assert environment['capacitorVersionSource'] == 'bundled-package'
+    for request in report['requests']:
+        if request['stage'] == 'source':
+            assert request['transport'] in ('file', 'android-native', 'pwa-fetch', 'none')
+            assert request['pluginAvailable'] is False
     return dialog, report
 
 
@@ -151,6 +161,12 @@ with sync_playwright() as playwright:
     assert report['source']['originalUrl'].endswith('/fault#chapter') and report['source']['canonicalUrl'].endswith('/fault')
     assert all(phrase not in json.dumps(report) for phrase in ['super-private-fixture','fixture-secret-DO-NOT-EXPORT'])
     assert report['requests'][0]['http'] is None
+    assert report['requests'][0]['transport'] == 'pwa-fetch'
+    assert report['requests'][0]['engine'] == 'PWA 瀏覽器讀取'
+    assert 'PWA 瀏覽器讀取' in report['source']['methods']
+    assert report['statistics']['transport'] == 'pwa-fetch'
+    assert report['statistics']['runtimeKind'] in ('web', 'pwa')
+    assert report['statistics']['pluginAvailable'] is False
     assert {'CORS_OR_NETWORK_ERROR','API_PERMISSION_DENIED','API_QUOTA_EXCEEDED'} <= {x['code'] for x in report['errors']}
     assert not report['statistics']['savedChapters'] and report['statistics']['apiCalls']==2
     assert report['stages'][0]['startedAt'] <= report['stages'][0]['endedAt']

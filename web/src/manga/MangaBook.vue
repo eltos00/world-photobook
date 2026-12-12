@@ -50,8 +50,8 @@
         <small v-if="book.checked" class="muted">檢查時間 {{ new Date(book.checked).toLocaleString() }}</small>
       </div>
       <details v-if="nativeHistory.length" class="catalog">
-        <summary class="gold">原站瀏覽紀錄（{{ nativeHistory.length }}）</summary>
-        <p class="muted">最近位置 {{ nativeLatest?.title||'原站頁面' }} · {{ nativeLatest?.mode==='scroll'?'可嘗試恢復捲動位置':'可回到頁面網址' }}</p>
+        <summary class="gold">本機閱讀紀錄（{{ nativeHistory.length }}）</summary>
+        <p class="muted">本機保存的原站瀏覽位置，不受來源章節目錄同步成敗影響。最近位置 {{ nativeLatest?.title||'原站頁面' }} · {{ nativeLatest?.mode==='scroll'?'可嘗試恢復捲動位置':'可回到頁面網址' }}</p>
         <div v-for="entry in nativeHistory" :key="entry.url" class="row bookmark-row">
           <a :href="entry.url" class="gold" @click="nativeLink($event,entry.url,true)">{{ entry.chapter||entry.title||'原站頁面' }} ↗</a>
           <small class="muted">{{ new Date(entry.at).toLocaleString() }}</small>
@@ -71,7 +71,7 @@
       </details>
       <section class="catalog" aria-labelledby="chapters-heading">
         <div class="row tools">
-          <h2 id="chapters-heading" class="serif">章節目錄</h2>
+          <h2 id="chapters-heading" class="serif">來源章節目錄</h2>
           <span class="spacer" />
           <button v-if="canSync" class="btn small" :disabled="checking" @click="check(undefined,'chapters')">同步章節</button>
           <button v-if="canSync&&recentChapterProbe" class="btn small" :disabled="checking" @click="check(undefined,'chapters',true)">重新檢查原站</button>
@@ -79,6 +79,7 @@
           <button class="btn small" @click="openExternalEditor">手動加入章節</button>
           <button class="btn small" @click="batchOpen=true;batchText='';batchStatus=''">批次貼上章節</button>
         </div>
+        <p v-if="originalSiteReading" class="origin-only" role="status"><strong class="gold">原站閱讀模式</strong>：此來源目前未提供可合法同步的章節目錄，請於原站閱讀；本機閱讀紀錄與繼續閱讀仍可使用，已收錄章節不受影響，亦可手動加入章節連結。</p>
         <div v-if="book.chapters.length" class="row tools">
           <button v-for="item in kinds" :key="item.value" class="chip" :class="{active:kind===item.value}" :aria-pressed="kind===item.value" @click="kind=item.value">{{ item.label }}</button>
           <span class="spacer" />
@@ -106,7 +107,7 @@
           <button class="btn small" :disabled="!selected.length" @click="mark(selected,true)">標記已讀</button>
           <button class="btn small" :disabled="!selected.length" @click="mark(selected,false)">標記未讀</button>
         </div>
-        <p v-if="!book.chapters.length" class="muted">尚未取得章節。可查看原站章節或手動加入章節連結。</p>
+        <p v-if="!book.chapters.length&&!originalSiteReading" class="muted">尚未取得章節。可查看原站章節或手動加入章節連結。</p>
         <p v-else-if="!filtered.length" class="muted">沒有符合篩選條件的章節。</p>
         <p v-else class="muted"><small>已收錄 {{ book.chapters.length }} 章 · 顯示 {{ start+1 }}–{{ start+visible.length }}／{{ filtered.length }} 章</small></p>
         <div ref="grid" class="chapter-grid">
@@ -164,6 +165,15 @@
       </form>
     </Modal>
     <Modal :open="nativeDiag" title="Android 瀏覽診斷" @close="nativeDiag=false">
+      <dl class="diag-grid">
+        <div><dt>導覽次數</dt><dd>{{ nativeDiagFields.navigationCount }}</dd></div>
+        <div><dt>章節名稱</dt><dd>{{ nativeDiagFields.chapter }}</dd></div>
+        <div><dt>章節編號</dt><dd>{{ nativeDiagFields.chapterNumber }}</dd></div>
+        <div><dt>章節識別</dt><dd>{{ nativeDiagFields.identified }}</dd></div>
+        <div><dt>保存結果</dt><dd>{{ nativeDiagFields.saveResult }}</dd></div>
+        <div><dt>恢復結果</dt><dd>{{ nativeDiagFields.restoreResult }}</dd></div>
+        <div><dt>HTTP 狀態</dt><dd>{{ nativeDiagFields.httpStatus }}</dd></div>
+      </dl>
       <textarea class="input" readonly rows="9" :value="nativeDiagnostics"></textarea>
       <p v-if="nativeDiagStatus" role="status">{{ nativeDiagStatus }}</p>
       <div class="row">
@@ -244,7 +254,7 @@ import type { SyncTask } from './sync-diagnostics'
 import ReaderOptions from './ReaderOptions.vue'
 import { acceptedPhotoFiles, previewDevicePhoto } from '../photo-browsing/device-albums'
 import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, openExternalChapter, type Book, type Chapter, type Progress, type Source } from './library'
-import { chapterNumber, chapterSourceEnabled, MangaSourceService, sourceUrl, workUrl } from './sources'
+import { adapterHint, chapterNumber, chapterSourceEnabled, MangaSourceService, sourceUrl, workUrl } from './sources'
 const props=defineProps<{id:string}>()
 const router=useRouter(), book=shallowRef<Book>(),source=shallowRef<Source>(),sources=shallowRef<Source[]>([]),cover=ref('')
 const notice=ref(''),checking=ref(false), addOpen=ref(false),optionsOpen=ref(false),busy=ref(false),title=ref(''),importStatus=ref('')
@@ -316,6 +326,30 @@ const externalBookmarks=computed(()=>{
   })
 })
 const recentChapterProbe=computed(()=>!!book.value?.chapterProbe&&book.value.chapterProbe.url===workUrl(book.value.url||originalLink.value)&&book.value.chapterProbe.retryAfter>Date.now())
+// 原站閱讀模式：來源 mode C、無公開章節 adapter（如 manhuagui），或最近章節同步未取得公開索引（chapterProbe，成功同步後清除）。
+const originalSiteReading=computed(()=>{
+  const work=book.value
+  if(!work||!originalLink.value)return false
+  if(source.value?.mode==='C')return true
+  const linked=bookSources(work).flatMap(ref=>sources.value.filter(item=>item.id===ref.sourceId))
+  if(linked.length&&linked.every(item=>item.mode==='C'))return true
+  if(adapterHint(originalLink.value).includes('無公開章節相容模組'))return true
+  if(work.chapterProbe)return true
+  return !linked.length&&!work.sourceId&&!!work.checked&&!work.chapters.length
+})
+const diagText=(value:string|number|boolean|undefined)=>value===undefined||value===''?'—':typeof value==='boolean'?(value?'成功':'未成功'):String(value)
+const nativeDiagFields=computed(()=>{
+  const extra=nativeResult.value
+  return {
+    navigationCount:diagText(extra?.navigationCount),
+    chapter:extra?.chapter||extra?.title||'—',
+    chapterNumber:diagText(extra?.chapterNumber),
+    identified:extra?.identified===undefined?'—':extra.identified?'已識別':'未識別',
+    saveResult:diagText(extra?.saveResult),
+    restoreResult:diagText(extra?.restoreResult),
+    httpStatus:diagText(extra?.httpStatus),
+  }
+})
 const current=computed(()=>book.value?.chapters.find(chapter=>chapter.id===book.value?.progress?.chapterId))
 const readIds=computed(()=>new Set(book.value?.read))
 const order=computed(()=>book.value?.chapterOrder||(book.value?.url?'desc':'asc'))
@@ -566,5 +600,8 @@ async function saveOptions(){const reader={...settings.value};await editBook(pro
 .chapter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;scroll-margin-top:12px}
 .chapter{min-width:0;min-height:64px;display:grid;align-content:center;text-align:center;overflow-wrap:anywhere;padding:3px;background:var(--bg2);border:1px solid var(--line);border-radius:9px}
 .chapter.current,.chip.active{border-color:var(--gold);color:var(--gold)}.chapter.read:not(.current){color:var(--muted)}.chapter a{display:grid;place-content:center;min-height:38px;color:inherit;padding:4px}.chapter label{padding:8px 0}.chapter small,.chapter-mark{font-size:11px}
-.chapter-mark{border:0;background:none;color:var(--muted);padding:3px;cursor:pointer}.expand{width:100%;margin-top:12px}.chapter-pages{justify-content:space-between;margin:12px 0}
+.chapter-mark{border:0;background:none;color:var(--muted);padding:3px;cursor:pointer}
+.origin-only{border:1px solid #d4af37;border-radius:9px;padding:10px 12px;line-height:1.55;background:var(--bg2)}
+.diag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0 0 12px}
+.diag-grid dt{color:#e9c46a;font-size:.85rem}.diag-grid dd{margin:2px 0 0;overflow-wrap:anywhere}.expand{width:100%;margin-top:12px}.chapter-pages{justify-content:space-between;margin:12px 0}
 </style>

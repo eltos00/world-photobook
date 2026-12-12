@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -42,11 +43,17 @@ class MangaBrowserActivity : AppCompatActivity() {
     private lateinit var work: String
     private lateinit var original: String
     private var lastUrl: String? = null
+    private var currentTitle: String? = null
+    private var navigationCount = 0
+    // 主框架最後 HTTP 狀態；WebView 只在 HTTP 錯誤時提供確切狀態碼，成功載入維持未知 -1。
+    private var httpStatus = -1
+    private var saveResult = "not-saved"
     private var completed = false
     private var failed = false
     private var restoring = false
     private var restoreUrl: String? = null
     private var restoreY = 0
+    private var restoreGeneration = 0
     private var restoreResult = "chapter-only"
     private var requestResult = "loading"
     private var fullscreen = false
@@ -96,43 +103,65 @@ class MangaBrowserActivity : AppCompatActivity() {
             safeBrowsingEnabled = true
         }
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false)
+        // 使用者主動觸碰時取消捲動恢復，不與使用者操作搶捲動位置。
+        browser.setOnTouchListener { _, event ->
+            if (restoring && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                cancelRestore("scroll-cancelled-by-user")
+                handler.removeCallbacks(savePending)
+                handler.postDelayed(savePending, 600)
+            }
+            false
+        }
+        // 只接收標題通知，不向第三方頁面暴露任何 JS bridge／API key／本機資料。
+        browser.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                val cleaned = title?.trim()?.take(200)?.takeIf { it.isNotEmpty() } ?: return
+                if (cleaned == currentTitle) return
+                currentTitle = cleaned
+                if (completed && !restoring) {
+                    handler.removeCallbacks(savePending)
+                    handler.postDelayed(savePending, 600)
+                }
+            }
+        }
         browser.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 MangaPosition.publicUrl(request.url.toString()) == null
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 handler.removeCallbacks(savePending)
+                cancelRestore("scroll-interrupted")
                 completed = false
                 failed = false
-                restoring = false
+                httpStatus = -1
+                currentTitle = null
+                navigationCount++
                 lastUrl = url
                 requestResult = "loading"
             }
             override fun onPageFinished(view: WebView, url: String) {
-                if (failed || url != view.url || MangaPosition.publicUrl(url) == null) return
-                lastUrl = url
+                // SPA 可能在載入期間已改網址，以 WebView 目前網址為準。
+                val effectiveUrl = view.url ?: url
+                if (failed || MangaPosition.publicUrl(effectiveUrl) == null) return
+                lastUrl = effectiveUrl
                 completed = true
                 requestResult = "loaded"
-                if (restoreUrl == url && restoreY > 0) {
+                currentTitle = currentTitle ?: view.title?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+                if (restoreUrl == effectiveUrl && restoreY > 0) {
                     restoreUrl = null
-                    restoring = true
-                    browser.postDelayed({
-                        if (completed && lastUrl == url) {
-                            browser.scrollTo(0, restoreY)
-                            restoreResult = if (abs(browser.scrollY - restoreY) <= 8) "scroll-restored" else "chapter-only"
-                            restoring = false
-                            save()
-                        }
-                    }, 400)
+                    scheduleRestore(effectiveUrl, restoreY)
                 } else {
-                    restoreResult = "chapter-only"
                     save()
                 }
             }
             override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
-                if (completed && !reload && MangaPosition.publicUrl(url) != null && url == view.url && url != lastUrl) {
-                    lastUrl = url
-                    restoreResult = "chapter-only"
-                    save()
+                // SPA pushState／hash 導覽不會觸發 onPageStarted，在此記錄並保存。
+                if (reload || MangaPosition.publicUrl(url) == null || url != view.url || url == lastUrl) return
+                navigationCount++
+                lastUrl = url
+                if (completed && !restoring) {
+                    // 延遲保存，讓 SPA 隨後更新的標題能一併記錄，避免沿用上一章標題。
+                    handler.removeCallbacks(savePending)
+                    handler.postDelayed(savePending, 600)
                 }
             }
             override fun onReceivedSslError(view: WebView, request: SslErrorHandler, error: SslError) {
@@ -152,6 +181,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 if (request.isForMainFrame) {
                     failed = true
                     completed = false
+                    httpStatus = response.statusCode
                     requestResult = "http-${response.statusCode}"
                 }
             }
@@ -175,17 +205,85 @@ class MangaBrowserActivity : AppCompatActivity() {
         browser.loadUrl(url)
     }
 
+    private fun pageTitle(): String =
+        (currentTitle ?: browser.title.orEmpty()).trim().take(200)
+
+    private fun currentIdentity(): PublicCatalog.ChapterIdentity =
+        PublicCatalog.identifyChapter(pageTitle(), lastUrl)
+
+    private fun cancelRestore(result: String) {
+        if (!restoring) return
+        restoreGeneration++
+        restoring = false
+        restoreResult = result
+    }
+
+    /**
+     * 捲動恢復多次嘗試：圖片陸續載入會撐高頁面，單次 scrollTo 常被夾住，
+     * 因此在 onPageFinished 後延遲重試數次，直到接近目標或用完次數。
+     */
+    private fun scheduleRestore(url: String, targetY: Int) {
+        restoring = true
+        restoreResult = "scroll-restoring"
+        val generation = ++restoreGeneration
+        val delays = listOf(400L, 1_200L, 2_500L, 5_000L)
+        delays.forEachIndexed { index, delay ->
+            handler.postDelayed({
+                if (generation == restoreGeneration && restoring) {
+                    if (!completed || lastUrl != url) {
+                        cancelRestore("scroll-interrupted")
+                    } else {
+                        browser.scrollTo(0, targetY)
+                        when {
+                            abs(browser.scrollY - targetY) <= 8 -> {
+                                restoring = false
+                                restoreResult = "scroll-restored"
+                                save()
+                            }
+                            index == delays.lastIndex -> {
+                                restoring = false
+                                restoreResult = if (browser.scrollY > 0) "scroll-partial" else "chapter-only"
+                                save()
+                            }
+                            // 其餘情況等下一次重試（圖片載入後頁面高度可能已足夠）。
+                        }
+                    }
+                }
+            }, delay)
+        }
+    }
+
+    /** 使用者主動離開／保存時先結束捲動恢復，確保目前位置能寫入。 */
+    private fun saveNow(): Boolean {
+        cancelRestore("scroll-interrupted")
+        return save()
+    }
+
     private fun save(): Boolean {
-        if (!completed || restoring) return false
-        val url = MangaPosition.savedUrl(lastUrl) ?: return false
-        val title = browser.title.orEmpty().trim().take(200)
-        val chapter = Regex("第\\s*([0-9]{1,5}(?:\\.[0-9]+)?)\\s*[話话章卷集]").find(title)
-        return MangaPosition.write(this, work, JSONObject().put("workId", work).put("url", url)
+        if (!completed || restoring) {
+            saveResult = if (restoring) "restoring" else "not-loaded"
+            return false
+        }
+        val url = MangaPosition.savedUrl(lastUrl)
+        if (url == null) {
+            // 含敏感參數等不可保存的網址不寫入本機記錄。
+            saveResult = "url-not-savable"
+            return false
+        }
+        val title = pageTitle()
+        // 無法識別章節時仍保存 URL／標題，並以 identified=false 標記未識別。
+        val identity = PublicCatalog.identifyChapter(title, url)
+        val written = MangaPosition.write(this, work, JSONObject().put("workId", work).put("url", url)
             .put("original", MangaPosition.savedUrl(original)).put("title", title)
-            .put("chapter", chapter?.value).put("chapterNumber", chapter?.groupValues?.get(1))
+            .put("chapter", identity.chapter)
+            .put("chapterNumber", identity.chapterNumber)
+            .put("identified", identity.identified)
+            .put("navigationCount", navigationCount).put("httpStatus", httpStatus)
             .put("page", JSONObject.NULL).put("scrollY", browser.scrollY.coerceAtLeast(0))
             .put("mode", if (browser.scrollY > 0) "scroll" else "chapter-only")
             .put("restore", restoreResult).put("at", System.currentTimeMillis()))
+        saveResult = if (written) "saved" else "write-failed"
+        return written
     }
 
     override fun onConfigurationChanged(config: android.content.res.Configuration) {
@@ -196,7 +294,7 @@ class MangaBrowserActivity : AppCompatActivity() {
     override fun onPause() {
         if (::browser.isInitialized) {
             handler.removeCallbacks(savePending)
-            save()
+            saveNow()
             browser.onPause()
         }
         super.onPause()
@@ -215,16 +313,26 @@ class MangaBrowserActivity : AppCompatActivity() {
     }
 
     private fun leave(shelf: Boolean) {
-        val saved = save()
+        val saved = saveNow()
+        val identity = currentIdentity()
+        val title = pageTitle().takeIf { it.isNotEmpty() }
         setResult(RESULT_OK, Intent().putExtra("shelf", shelf).putExtra("saved", saved)
             .putExtra("load", requestResult).putExtra("restore", restoreResult)
-            .putExtra("url", MangaPosition.diagnosticUrl(lastUrl)))
+            .putExtra("url", MangaPosition.diagnosticUrl(lastUrl))
+            .putExtra("navigationCount", navigationCount)
+            .putExtra("chapter", identity.chapter)
+            .putExtra("chapterNumber", identity.chapterNumber)
+            .putExtra("identified", identity.identified)
+            .putExtra("saveResult", saveResult)
+            .putExtra("restoreResult", restoreResult)
+            .putExtra("httpStatus", httpStatus)
+            .putExtra("title", title))
         finish()
     }
 
     private fun previousPage() {
         if (browser.canGoBack()) {
-            save()
+            saveNow()
             browser.goBack()
         } else leave(false)
     }
@@ -312,10 +420,10 @@ class MangaBrowserActivity : AppCompatActivity() {
     private fun runTool(index: Int) {
         when (index) {
             0 -> leave(true)
-            1 -> Toast.makeText(this, if (save()) "已保存原站位置" else "目前頁面尚無可保存的位置", Toast.LENGTH_SHORT).show()
-            2 -> { save(); browser.loadUrl(original) }
+            1 -> Toast.makeText(this, if (saveNow()) "已保存原站位置" else "目前頁面尚無可保存的位置", Toast.LENGTH_SHORT).show()
+            2 -> { saveNow(); browser.loadUrl(original) }
             3 -> previousPage()
-            4 -> { save(); browser.reload() }
+            4 -> { saveNow(); browser.reload() }
             5 -> {
                 fullscreen = !fullscreen
                 WindowCompat.getInsetsController(window, root).apply {

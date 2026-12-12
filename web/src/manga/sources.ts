@@ -1,4 +1,5 @@
 import { loadConverter, norm } from '../query'
+import { fetchNativeCatalog, runtimeEnvironment } from '../android/platform'
 import { bookSources, makeBook, putBook, putSource, listBooks, editBook, type Book, type Chapter, type Source } from './library'
 
 export function sourceUrl(input: unknown, base?: string) {
@@ -214,22 +215,67 @@ const html: MangaSourceAdapter={
 function fallback(note='此來源可保存網址並開啟原站'): Catalog { return {mode:'C',entries:[],capabilities:[],note} }
 const maxSourceBytes=1_250_000
 const limits=new Map<string,{at:number,result:Promise<Catalog>}>()
-export type CatalogRequest={catalog:Catalog;startedAt:number;endedAt:number;http:number|null;attempted:boolean;code?:string;message?:string;redirect:string;error?:unknown}
+export type CatalogTransport='file'|'android-native'|'pwa-fetch'|'none'
+export type NativeCall={ok:boolean;status?:number;ms?:number;bytes?:number;redirect?:string;errorCode?:string}
+export type CatalogRequest={catalog:Catalog;startedAt:number;endedAt:number;http:number|null;attempted:boolean;code?:string;message?:string;redirect:string;error?:unknown;
+  transport:CatalogTransport;pluginAvailable?:boolean;nativeCall?:NativeCall}
 export async function requestCatalog(source:Source,file?:File):Promise<CatalogRequest> {
   const startedAt=Date.now()
+  const runtime=runtimeEnvironment()
   let http:number|null=null,redirect='unknown',attempted=false
+  let transport:CatalogTransport='none',nativeCall:NativeCall|undefined
   const finish=(catalog:Catalog,code?:string,error?:unknown):CatalogRequest=>
-    ({catalog,startedAt,endedAt:Date.now(),http,attempted,code,message:catalog.note,redirect,error})
+    ({catalog,startedAt,endedAt:Date.now(),http,attempted,code,message:catalog.note,redirect,error,
+      transport,pluginAvailable:runtime.pluginAvailable,nativeCall})
   const fail=(code:string,note:string,error?:unknown)=>finish(fallback(note),code,error)
   const url=sourceUrl(source.url)
   if(!url||!source.enabled) return fail('SOURCE_NOT_SUPPORTED','來源網址無效或未啟用')
+  // 傳輸選擇優先序：使用者 HTML 檔案 > Android 原生公開目錄讀取 > PWA／瀏覽器 fetch。
   if(file) {
+    transport='file'
     redirect='not_applicable'
     if(file.size>maxSourceBytes)return fail('SOURCE_TOO_LARGE','HTML 檔案超出 1.25 MB 上限')
     try {return finish(html.read(source,await file.text()))}
     catch(error){return fail('CHAPTER_PARSE_FAILED','無法讀取 HTML 檔案',error)}
   }
   if(!publicLookupUrl(url))return fail('SOURCE_NOT_SUPPORTED','請使用公開來源網址')
+  if(runtime.kind==='android') {
+    transport='android-native'
+    if(!runtime.pluginAvailable) {
+      // Android 環境不得默默退回瀏覽器 fetch；明確回報並改以原站閱讀模式開啟。
+      redirect='not_applicable'
+      nativeCall={ok:false,errorCode:'plugin-unavailable'}
+      return fail('NATIVE_PLUGIN_UNAVAILABLE','Android 原生外掛（Photobook）不可用，未改用瀏覽器讀取原站；將以原站閱讀模式開啟，請更新或重新安裝 App 後再同步目錄')
+    }
+    attempted=true
+    let result:Awaited<ReturnType<typeof fetchNativeCatalog>>
+    try {result=await fetchNativeCatalog(url)}
+    catch(error) {
+      const nativeCode=record(error)&&typeof error.code==='string'?error.code:'unknown'
+      nativeCall={ok:false,errorCode:nativeCode}
+      if(nativeCode==='timeout')return fail('NETWORK_TIMEOUT','Android 原生讀取原站逾時',error)
+      if(nativeCode==='too-large')return fail('SOURCE_TOO_LARGE','可讀取的來源資料超出大小上限',error)
+      if(nativeCode==='invalid-url')return fail('SOURCE_NOT_SUPPORTED','原站網址不支援 Android 原生讀取，將以原站閱讀模式開啟',error)
+      if(nativeCode==='network')return fail('NATIVE_NETWORK_ERROR','Android 原生讀取原站失敗，網路連線中斷',error)
+      return fail('NATIVE_CATALOG_FAILED','Android 原生讀取原站失敗，將以原站閱讀模式開啟',error)
+    }
+    http=result.status
+    redirect=result.redirect
+    nativeCall={ok:true,status:result.status,ms:result.ms,bytes:result.bytes,redirect:result.redirect}
+    if(result.redirect==='blocked'||result.status>=300&&result.status<400)
+      return fail('REDIRECT_FAILED','原站要求重新導向，請改用最終作品網址')
+    if(result.status<200||result.status>=300)
+      return fail(`HTTP_${result.status}`,`原站回應 HTTP ${result.status}`)
+    if(result.bytes>maxSourceBytes)return fail('SOURCE_TOO_LARGE','可讀取的來源資料超出大小上限')
+    // 原生契約不提供 x-robots-tag；html adapter 仍檢查 meta robots 的 nosnippet/noarchive。
+    const adapter=[feed,html].find(item=>item.accepts(result.contentType||'',result.body||''))
+    if(!adapter||result.body===undefined)return fail('SOURCE_NOT_SUPPORTED','原站回傳的資料格式沒有相容模組')
+    try {
+      const catalog=adapter.read(source,result.body)
+      return catalog.entries.length?finish(catalog):fail('SOURCE_NOT_SUPPORTED',catalog.note||'來源未提供可辨識的作品資料')
+    } catch(error) {return fail('CHAPTER_PARSE_FAILED','來源作品資料格式有誤',error)}
+  }
+  transport='pwa-fetch'
   let response:Response
   try {
     attempted=true

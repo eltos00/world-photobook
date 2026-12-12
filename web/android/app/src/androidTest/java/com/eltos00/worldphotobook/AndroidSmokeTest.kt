@@ -9,6 +9,8 @@ import androidx.test.uiautomator.Until
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +21,17 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class AndroidSmokeTest {
+    @Test fun photobookPluginRegisteredWithNativeCatalogFetch() {
+        // Plugin 以 Photobook 名稱註冊（MainActivity.registerPlugin），且原生目錄方法可用。
+        val annotation = PhotobookPlugin::class.java.getAnnotation(CapacitorPlugin::class.java)
+        assertEquals("Photobook", annotation?.name)
+        val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
+        assertTrue("fetchPublicCatalog 已宣告", fetch != null)
+        assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
+        assertEquals(90001, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.0.1"))
+    }
+
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val reader = context.packageManager.getActivityInfo(ComponentName(context, MangaBrowserActivity::class.java), 0)
