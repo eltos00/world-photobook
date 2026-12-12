@@ -4,7 +4,7 @@
       <h1 class="page-title">漫畫</h1>
       <span class="spacer" />
       <button class="icon-btn" aria-label="漫畫搜尋" title="漫畫搜尋" @click="searchOpen=true"><Icon name="search" /></button>
-      <button class="icon-btn" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates"><Icon name="refresh" /></button>
+      <button class="icon-btn" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates()"><Icon name="refresh" /></button>
       <button class="icon-btn" aria-label="漫畫設定" title="漫畫設定" @click="settingsOpen=true"><Icon name="settings" /></button>
     </header>
     <nav class="chips sections" aria-label="漫畫分頁">
@@ -15,7 +15,7 @@
     <template v-if="tab==='我的書架'">
       <div class="row controls">
         <button class="btn primary small" @click="importOpen=true">匯入本機漫畫</button>
-        <button class="btn small" @click="bookmarkOpen=true">儲存作品網址</button>
+        <button class="btn small" @click="newUrl='';bookmarkOpen=true">從網址加入漫畫</button>
         <select v-model="filter" aria-label="書架篩選" class="select">
           <option value="">全部作品</option><option value="favorite">我的最愛</option><option value="reading">閱讀中</option><option value="new">尚未閱讀</option>
           <option value="finished">已讀完</option><option value="paused">暫停閱讀</option><option value="hidden">隱藏作品</option>
@@ -122,19 +122,14 @@
       <button class="btn" @click="deleteSource(true)">保留作品與紀錄</button>
       <button class="btn danger" @click="deleteSource(false)">一併移除作品與紀錄</button>
     </Modal>
-    <Modal :open="importOpen || bookmarkOpen" :title="bookmarkOpen?'儲存漫畫作品網址':'匯入本機漫畫'" @close="resetImport">
+    <MangaUrlImport :open="bookmarkOpen" :initial-url="newUrl" @close="bookmarkOpen=false" @saved="openImported" />
+    <Modal :open="importOpen" title="匯入本機漫畫" @close="resetImport">
       <label>作品名稱<input v-model.trim="newTitle" class="input" maxlength="150" :disabled="busy"></label>
-      <template v-if="bookmarkOpen">
-        <label>作品／章節網址<input v-model.trim="newUrl" class="input" type="url"></label>
-        <label>來源<select v-model="newSource" class="select"><option value="">手動網址</option><option v-for="s in sources" :key="s.id" :value="s.id">{{ s.name }}</option></select></label>
-      </template>
-      <template v-else>
-        <label>章節名稱<input v-model.trim="newChapter" class="input" maxlength="150" :disabled="busy"></label>
-        <label>漫畫檔案<input type="file" multiple :accept="mangaFileAccept" :disabled="busy" @change="choose"></label>
-        <small class="muted">CBZ、ZIP、PDF、JPEG、PNG 或 WebP</small>
-      </template>
+      <label>章節名稱<input v-model.trim="newChapter" class="input" maxlength="150" :disabled="busy"></label>
+      <label>漫畫檔案<input type="file" multiple :accept="mangaFileAccept" :disabled="busy" @change="choose"></label>
+      <small class="muted">CBZ、ZIP、PDF、JPEG、PNG 或 WebP</small>
       <p v-if="importStatus" role="status">{{ importStatus }}</p>
-      <button class="btn primary" :disabled="busy || !newTitle || (!bookmarkOpen && !files.length)" @click="saveImport">{{ bookmarkOpen?'加入書架':'建立漫畫' }}</button>
+      <button class="btn primary" :disabled="busy || !newTitle || !files.length" @click="saveImport">建立漫畫</button>
     </Modal>
     <Modal :open="!!managed" title="書架管理" no-selection :close-on-backdrop="false" @close="managed=undefined">
       <template v-if="managed">
@@ -165,6 +160,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import MangaUrlImport from './MangaUrlImport.vue'
 import { bookSources, changes, clearMangaCache, deleteBook, editBook, importChapter, listBooks, listSources, makeBook, mangaFileAccept, mergeBooks, putBook, putSource,
   removeSource, setShelfSettings, shelfSettings, trimMangaCache, type Book, type Source } from './library'
 import { MangaSourceService, sourceUrl } from './sources'
@@ -176,7 +172,7 @@ const settingsOpen=ref(false),sourceOpen=ref(false),searchOpen=ref(false),import
 const checking=ref(false), lastCheck=ref(0), searching=ref(false), searched=ref(false), query=ref(''),sourceFilter=ref('')
 const matches=shallowRef<{book:Book;source:Source}[]>([])
 const sourceDraft=ref<Source>(blankSource()),formError=ref(''),removeTarget=shallowRef<Source>()
-const newTitle=ref(''),newChapter=ref('第 1 章'),newUrl=ref(''),newSource=ref(''),files=shallowRef<File[]>([]),busy=ref(false),importStatus=ref('')
+const newTitle=ref(''),newChapter=ref('第 1 章'),newUrl=ref(''),files=shallowRef<File[]>([]),busy=ref(false),importStatus=ref('')
 const managed=shallowRef<Book>(),mergeId=ref(''),selecting=ref(false),picked=ref<string[]>([])
 function blankSource():Source{return {id:crypto.randomUUID(),name:'',icon:'',url:'',mode:'C',enabled:true,order:Date.now()}}
 function bookTo(book:Book){return {name:'manga-book',params:{id:book.id}}}
@@ -215,12 +211,15 @@ async function load(){
 watch(changes,load)
 watch(prefs, value=>setShelfSettings(value),{deep:true})
 watch(()=>prefs.value.cacheMB,value=>{void trimMangaCache(value).catch(()=>{notice.value='無法調整漫畫快取'})})
-onMounted(async()=>{await load();if(prefs.value.autoCheck&&Date.now()-lastCheck.value>=15*60_000) await checkUpdates()})
+onMounted(async()=>{await load();if(prefs.value.autoCheck&&Date.now()-lastCheck.value>=15*60_000) await checkUpdates(true)})
 onBeforeUnmount(()=>{revision++;clearCovers();cancelHold()})
 
-async function checkUpdates(){
+async function checkUpdates(automatic=false){
   checking.value=true;notice.value='正在檢查更新…'
-  try {const count=await MangaSourceService.updates(sources.value);notice.value=`檢查完成 · 新增 ${count} 章`}
+  try {
+    const {count,synced,failed}=await MangaSourceService.updates(sources.value,undefined,status=>{notice.value=status},!automatic)
+    notice.value=`同步完成 ${synced} 部 · 新增 ${count} 章${failed?` · ${failed} 部無法讀取，可在作品頁查看原因`:''}`
+  }
   catch {notice.value='無法完成更新檢查'}
   finally {checking.value=false}
 }
@@ -272,7 +271,8 @@ async function addResult(work:Book){
   else await putBook({...work,shelf:true})
   searchOpen.value=false;tab.value='我的書架';notice.value='已加入書架'
 }
-function bookmarkFrom(s:Source){newTitle.value='';newUrl.value=s.url;newSource.value=s.id;bookmarkOpen.value=true}
+function openImported(id:string){bookmarkOpen.value=false;tab.value='我的書架';void router.push({name:'manga-book',params:{id}})}
+function bookmarkFrom(s:Source){newTitle.value='';newUrl.value=s.url;bookmarkOpen.value=true}
 function choose(event:Event){
   const input=event.target as HTMLInputElement
   files.value=[...(input.files||[])]
@@ -280,16 +280,11 @@ function choose(event:Event){
 }
 function resetImport(){
   if(busy.value)return
-  importOpen.value=bookmarkOpen.value=false;newTitle.value=newUrl.value=newSource.value=importStatus.value='';newChapter.value='第 1 章';files.value=[]
+  importOpen.value=false;newTitle.value=importStatus.value='';newChapter.value='第 1 章';files.value=[]
 }
 async function saveImport(){
   if(!newTitle.value)return
   const work=makeBook(newTitle.value)
-  if(bookmarkOpen.value){
-    const url=sourceUrl(newUrl.value)
-    if(!url){importStatus.value='請輸入有效的網址';return}
-    await putBook({...work,url,sourceId:newSource.value||undefined});resetImport();tab.value='我的書架';return
-  }
   busy.value=true
   try {
     const skipped=await importChapter(work,newChapter.value||'第 1 章',files.value,(done,detail)=>{importStatus.value=`${done}／${files.value.length} ${detail||''}`})
@@ -337,7 +332,7 @@ async function eraseWork(){if(managed.value&&confirm('刪除這部漫畫及其�
 <style scoped>
 .head{gap:6px}.head h1{margin-block:0}.spacer{flex:1}.sections,.controls{margin:14px 0}.controls .select{width:auto;max-width:100%}.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .layout-2{grid-template-columns:repeat(2,minmax(0,1fr))}.layout-4{grid-template-columns:repeat(4,minmax(0,1fr))}.layout-list{grid-template-columns:1fr}.layout-list .book{display:grid;grid-template-columns:72px 1fr;gap:12px;align-items:center}.layout-list .menu-icon{top:auto;bottom:0}
-.book{position:relative;min-width:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.book-cover{position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;border-radius:10px;background:var(--bg2);border:1px solid var(--line);color:var(--gold);display:grid;place-items:center;padding:0}.book-cover img{width:100%;height:100%;object-fit:cover;pointer-events:none}
+.book{position:relative;min-width:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.book-cover{position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;border-radius:10px;background:var(--bg2);border:1px solid var(--line);color:var(--gold);display:grid;place-items:center;padding:0}.book-cover img{width:100%;height:100%;object-fit:contain;pointer-events:none}
 .selected .book-cover{border-color:var(--gold)}.checkbox,.update{position:absolute;top:6px;background:#16120de5;color:#edcb86;padding:2px 5px;font-size:11px;border-radius:5px}.checkbox{right:6px}.update{left:6px}
 .caption{display:grid;gap:4px;padding:5px 0}.title{border:0;background:none;color:var(--text);text-align:left;padding:0;overflow-wrap:anywhere;font-weight:650}.caption small{font-size:11px;color:var(--muted)}.caption progress{width:100%;height:4px;accent-color:var(--gold)}.menu-icon{position:absolute;top:4px;right:4px;border:0;border-radius:8px;background:#111c;color:#e9cb90;padding:2px 7px}
 .entry{margin:10px 0;overflow-wrap:anywhere;justify-content:space-between}.entry p{margin:4px 0}.source-icon{width:24px;height:24px;object-fit:contain}.source-actions{margin-top:10px}.result-cover{width:40px;aspect-ratio:2/3;object-fit:cover}.address{font-size:12px}

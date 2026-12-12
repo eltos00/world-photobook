@@ -60,6 +60,7 @@ import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import ReaderOptions from './ReaderOptions.vue'
 import { chapterImage, editBook, getBook, listSources, readProgress, readerDefaults, remotePage, type Book, type Chapter, type ReaderSettings } from './library'
+import { chapterSourceEnabled } from './sources'
 import { trimWhite } from './trim-white'
 
 const props=defineProps<{ id:string; chapterId:string }>()
@@ -127,7 +128,7 @@ async function load(){
     const selected=item.chapters.find(x=>x.id===wanted)
     if(!selected){error.value='找不到此章節';return}
     const sourceId=selected.sourceId||item.sourceId
-    if (sourceId && !(await listSources()).some(s=>s.id===sourceId&&s.enabled)) {
+    if (sourceId&&!selected.local?.length&&!chapterSourceEnabled(sourceId,await listSources())) {
       if(token!==revision) return
       chapter.value={...selected,remotes:undefined}
     } else chapter.value=selected

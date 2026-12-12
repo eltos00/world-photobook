@@ -1,17 +1,23 @@
 <template>
   <div class="page">
-    <router-link to="/manga" class="gold">← 漫畫書架</router-link>
+    <div class="row">
+      <router-link to="/manga" class="gold">← 漫畫書架</router-link>
+      <span class="spacer" />
+      <button v-if="canSync" class="icon-btn" aria-label="同步作品資料" title="同步作品資料" :disabled="checking" @click="check()"><Icon name="refresh" /></button>
+    </div>
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
     <section v-if="book">
       <header class="profile">
-        <div class="cover"><img v-if="cover||book.coverUrl" :src="cover||book.coverUrl" :alt="book.title+' 封面'" referrerpolicy="no-referrer"><Icon v-else name="book" :size="42" /></div>
+        <div class="cover"><img v-if="cover||book.coverUrl&&!coverFailed" :src="cover||book.coverUrl" :alt="book.title+' 封面'" referrerpolicy="no-referrer" @error="coverFailed=true"><Icon v-else name="book" :size="42" /></div>
         <div>
           <h1 class="page-title">{{ book.title }}</h1>
           <p v-if="book.author">{{ book.author }}</p>
           <p v-if="book.genres?.length" class="muted">{{ book.genres.join('、') }}</p>
           <p v-if="book.publication" class="muted">{{ book.publication }}</p>
           <p v-if="source" class="muted">來源 {{ source.name }}</p>
-          <p v-if="book.chapters.length">最新章節 {{ book.chapters[book.chapters.length-1]?.title }} · 已讀 {{ book.read.length }} 章</p>
+          <p v-if="latest">最新章節 {{ latest.title }} · 已讀 {{ book.read.length }} 章</p>
+          <p v-else-if="book.latestTitle">最新章節 {{ book.latestTitle }}</p>
+          <p v-if="book.sourceUpdated" class="muted">來源更新 {{ book.sourceUpdated }}</p>
           <p v-if="book.progress">上次閱讀 {{ current?.title }}<template v-if="book.progress.total"> · 第 {{ book.progress.page+1 }} 頁 · {{ book.progress.percent }}%</template><template v-else> · 原站頁數未知</template></p>
           <div class="row">
             <button v-if="current || book.chapters.length" class="btn primary" @click="continueReading">{{ book.progress ? '繼續閱讀' : '開始閱讀' }}</button>
@@ -21,37 +27,78 @@
         </div>
       </header>
       <p v-if="book.description" class="description">{{ book.description }}</p>
+      <p v-if="book.coverCredit&&!cover&&!coverFailed" class="muted"><small>{{ book.coverCredit }} · <a :href="book.coverLicense" target="_blank" rel="noopener noreferrer">封面授權 ↗</a></small></p>
+      <p v-if="book.syncNote&&!cover" class="muted">{{ book.syncNote }}</p>
+      <p v-if="coverFailed&&!cover" class="muted">來源封面無法載入，可自訂封面。</p>
       <div class="row tools">
         <button class="btn small" @click="optionsOpen=true">閱讀設定</button>
         <button class="btn small" @click="addOpen=true">匯入本機章節</button>
         <label class="btn small picker">自訂封面<input type="file" :accept="acceptedPhotoFiles" aria-label="自訂漫畫封面" @change="customCover"></label>
-        <button v-if="sources.some(s=>s.enabled&&bookSources(book!).some(r=>r.sourceId===s.id))" class="btn small" :disabled="checking" @click="check">檢查更新</button>
+        <button v-if="book.url" class="btn small" @click="openManual">補充作品資料</button>
         <small v-if="book.checked" class="muted">檢查時間 {{ new Date(book.checked).toLocaleString() }}</small>
       </div>
-      <div class="row tools">
-        <h2 class="serif">章節目錄</h2>
-        <span class="spacer" />
-        <select class="select order" aria-label="章節排序" :value="book.chapterOrder||'asc'" @change="setOrder">
-          <option value="asc">舊至新</option><option value="desc">新至舊</option>
-        </select>
-        <button class="btn small" @click="selecting=!selecting;selected=[]">{{ selecting?'取消批次':'批次標記' }}</button>
-      </div>
-      <div v-if="selecting" class="row tools">
-        <button class="btn small" @click="selected=chapters.map(c=>c.id)">全選章節</button>
-        <button class="btn small" :disabled="!selected.length" @click="mark(selected,true)">標記已讀</button>
-        <button class="btn small" :disabled="!selected.length" @click="mark(selected,false)">標記未讀</button>
-      </div>
-      <p v-if="!chapters.length" class="muted">尚未收錄章節。</p>
-      <article v-for="chapter in chapters" :key="chapter.id" class="panel chapter">
-        <label v-if="selecting"><input type="checkbox" :value="chapter.id" v-model="selected"> {{ chapter.title }}</label>
-        <template v-else>
-          <router-link v-if="canRead(chapter)" :to="readerTo(chapter)" class="gold">{{ chapter.title }}</router-link>
-          <a v-else-if="chapter.url||book.url" class="gold" :href="chapter.url||book.url" target="_blank" rel="noopener noreferrer" @click="external(chapter)">{{ chapter.title }} ↗</a>
-          <span v-else>{{ chapter.title }}</span>
-          <button class="chip" @click="mark([chapter.id],!book.read.includes(chapter.id))">{{ book.read.includes(chapter.id)?'標記未讀':'標記已讀' }}</button>
-        </template>
-        <small class="muted">{{ chapter.local?.length||chapter.remotes?.length ? (chapter.local?.length||chapter.remotes?.length)+' 頁' : '原站閱讀 · 頁數未知' }}<template v-if="chapter.date"> · {{ chapter.date.slice(0,10) }}</template><template v-if="book.bookmarks[chapter.id]!==undefined"> · 書籤 {{ book.bookmarks[chapter.id]+1 }}</template></small>
-      </article>
+      <section class="catalog" aria-labelledby="chapters-heading">
+        <div class="row tools">
+          <h2 id="chapters-heading" class="serif">章節目錄</h2>
+          <span class="spacer" />
+          <button v-if="canSync" class="btn small" :disabled="checking" @click="check()">同步章節</button>
+        </div>
+        <div v-if="book.chapters.length" class="row tools">
+          <button v-for="item in kinds" :key="item.value" class="chip" :class="{active:kind===item.value}" :aria-pressed="kind===item.value" @click="kind=item.value">{{ item.label }}</button>
+          <span class="spacer" />
+          <select class="select order" aria-label="章節排序" :value="order" @change="setOrder">
+            <option value="asc">舊至新</option><option value="desc">新至舊</option>
+          </select>
+        </div>
+        <div v-if="book.chapters.length" class="chapter-filters">
+          <label>搜尋話數或章名<input v-model.trim="query" class="input" type="search" placeholder="例如 897"></label>
+          <details class="ranges">
+            <summary>話數區間</summary>
+            <div class="range-inputs">
+              <label>起始話數<input v-model="from" class="input" type="number" inputmode="decimal" min="0" step="any"></label>
+              <label>結束話數<input v-model="to" class="input" type="number" inputmode="decimal" min="0" step="any"></label>
+            </div>
+          </details>
+          <div class="row">
+            <label><input v-model="unread" type="checkbox"> 僅顯示未讀</label>
+            <button v-if="current" class="btn small" @click="locate">最近閱讀</button>
+            <button class="btn small" @click="selecting=!selecting;selected=[]">{{ selecting?'取消批次':'批次標記' }}</button>
+          </div>
+        </div>
+        <div v-if="selecting" class="row tools">
+          <button class="btn small" @click="selected=filtered.map(c=>c.id)">全選篩選結果</button>
+          <button class="btn small" :disabled="!selected.length" @click="mark(selected,true)">標記已讀</button>
+          <button class="btn small" :disabled="!selected.length" @click="mark(selected,false)">標記未讀</button>
+        </div>
+        <p v-if="!book.chapters.length" class="muted">尚未取得章節，可開啟原站閱讀。</p>
+        <p v-else-if="!filtered.length" class="muted">沒有符合篩選條件的章節。</p>
+        <p v-else class="muted"><small>已收錄 {{ book.chapters.length }} 章 · 顯示 {{ start+1 }}–{{ start+visible.length }}／{{ filtered.length }} 章</small></p>
+        <div ref="grid" class="chapter-grid">
+          <article v-for="chapter in visible" :key="chapter.id" class="chapter" :class="{read:readIds.has(chapter.id),current:chapter.id===current?.id}" :data-chapter="chapter.id">
+            <label v-if="selecting"><input type="checkbox" :value="chapter.id" v-model="selected"> {{ chapter.title }}</label>
+            <template v-else>
+              <router-link v-if="canRead(chapter)" :to="readerTo(chapter)">{{ chapter.title }}</router-link>
+              <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="external(chapter)">{{ chapter.title }} ↗</a>
+              <span v-else>{{ chapter.title }}</span>
+              <small v-if="chapter.added&&!readIds.has(chapter.id)" class="gold">新章</small>
+              <small v-if="chapter.local?.length||canRead(chapter)" class="muted">{{ chapter.local?.length||chapter.remotes?.length }} 頁</small>
+              <small v-if="book.bookmarks[chapter.id]!==undefined" class="muted">書籤 {{ book.bookmarks[chapter.id]+1 }}</small>
+              <small v-if="chapter.date" class="muted">{{ chapter.date.slice(0,10) }}</small>
+              <button class="chapter-mark" :aria-label="chapter.title+' '+(readIds.has(chapter.id)?'標記未讀':'標記已讀')" @click="mark([chapter.id],!readIds.has(chapter.id))">{{ readIds.has(chapter.id)?'已讀':'標記已讀' }}</button>
+            </template>
+          </article>
+        </div>
+        <button v-if="!expanded&&filtered.length>18" class="btn expand" @click="expanded=true">展開全部章節 ﹀</button>
+        <div v-else-if="expanded&&pageCount>1" class="row chapter-pages">
+          <button class="btn small" :disabled="segment===0" @click="changePage(segment-1)">上一段</button>
+          <label>章節分段
+            <select :value="segment" class="select" @change="changePage(Number(($event.target as HTMLSelectElement).value))">
+              <option v-for="index in pageCount" :key="index" :value="index-1">{{ (index-1)*60+1 }}–{{ Math.min(index*60,filtered.length) }}</option>
+            </select>
+          </label>
+          <button class="btn small" :disabled="segment===pageCount-1" @click="changePage(segment+1)">下一段</button>
+        </div>
+      </section>
     </section>
     <Modal :open="addOpen" title="匯入本機章節" @close="closeImport">
       <label>章節名稱<input v-model.trim="title" class="input" maxlength="120"></label>
@@ -59,6 +106,15 @@
       <label>漫畫資料夾<input type="file" webkitdirectory multiple :disabled="busy" @change="pick"></label>
       <p v-if="importStatus" role="status">{{ importStatus }}</p>
       <button class="btn primary" :disabled="!files.length||!title||busy" @click="save">匯入章節</button>
+    </Modal>
+    <Modal :open="manualOpen" title="補充作品資料" @close="manualOpen=false">
+      <label>作品名稱<input v-model.trim="manual.title" class="input" maxlength="150"></label>
+      <label>作者<input v-model.trim="manual.author" class="input" maxlength="150"></label>
+      <label>分類（用逗號分隔）<input v-model.trim="manual.genres" class="input" maxlength="200"></label>
+      <label>簡介<textarea v-model.trim="manual.description" class="input" maxlength="4000" rows="4" /></label>
+      <button class="btn primary" :disabled="!manual.title" @click="saveManual">儲存基本資料</button>
+      <label>從已儲存的作品網頁同步（HTML）<input type="file" accept=".html,.htm,text/html" :disabled="checking" @change="syncFile"></label>
+      <p v-if="checking||notice" class="muted" role="status">{{ notice }}</p>
     </Modal>
     <Modal :open="optionsOpen" title="漫畫閱讀設定" @close="optionsOpen=false">
       <ReaderOptions v-model="settings" />
@@ -68,20 +124,77 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import ReaderOptions from './ReaderOptions.vue'
 import { acceptedPhotoFiles, previewDevicePhoto } from '../photo-browsing/device-albums'
 import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, readProgress, type Book, type Chapter, type Source } from './library'
-import { MangaSourceService } from './sources'
+import { chapterNumber, chapterSourceEnabled, MangaSourceService } from './sources'
 const props=defineProps<{id:string}>()
 const router=useRouter(), book=shallowRef<Book>(),source=shallowRef<Source>(),sources=shallowRef<Source[]>([]),cover=ref('')
 const notice=ref(''),checking=ref(false), addOpen=ref(false),optionsOpen=ref(false),busy=ref(false),title=ref(''),importStatus=ref('')
 const files=shallowRef<File[]>([]),settings=ref({...readerDefaults}),selecting=ref(false),selected=ref<string[]>([])
-const chapters=computed(()=>book.value?.chapterOrder==='desc'?[...book.value.chapters].reverse():book.value?.chapters||[])
+const coverFailed=ref(false),manualOpen=ref(false)
+const manual=ref({title:'',author:'',genres:'',description:''})
+const canSync=computed(()=>!!book.value&&(!!book.value.url||bookSources(book.value).length>0))
 const current=computed(()=>book.value?.chapters.find(chapter=>chapter.id===book.value?.progress?.chapterId))
+const readIds=computed(()=>new Set(book.value?.read))
+const order=computed(()=>book.value?.chapterOrder||(book.value?.url?'desc':'asc'))
+const kinds=[{value:'all',label:'全部'},{value:'serial',label:'連載'},{value:'extra',label:'番外'}] as const
+const kind=ref<typeof kinds[number]['value']>('all')
+const query=ref(''),from=ref<number|''>(''),to=ref<number|''>(''),unread=ref(false)
+const expanded=ref(false),segment=ref(0),grid=ref<HTMLElement>()
+const chapters=computed(()=>{
+  const entries=book.value?.chapters||[]
+  if(!book.value?.url)return order.value==='desc'?[...entries].reverse():entries
+  return [...entries].sort((a,b)=>{
+    if((a.kind==='extra')!==(b.kind==='extra')) return a.kind==='extra'?1:-1
+    const aNumber=a.number??chapterNumber(a.title),bNumber=b.number??chapterNumber(b.title)
+    const diff=aNumber!==undefined&&bNumber!==undefined?aNumber-bNumber:
+      (a.date||'').localeCompare(b.date||'')||a.title.localeCompare(b.title,undefined,{numeric:true})
+    return order.value==='desc'?-diff:diff
+  })
+})
+const latest=computed(()=>{
+  const work=book.value
+  const explicit=work?.chapters.find(chapter=>chapter.title===work.latestTitle)
+  if(explicit||!work?.chapters.length||work.latestTitle) return explicit
+  return work.url?work.chapters.reduce((top,chapter)=>{
+    if(top.kind!=='extra'&&chapter.kind==='extra') return top
+    if(top.kind==='extra'&&chapter.kind!=='extra') return chapter
+    const number=chapter.number??chapterNumber(chapter.title)
+    return number!==undefined&&number>=(top.number??chapterNumber(top.title)??-1)?chapter:top
+  }):work.chapters[work.chapters.length-1]
+})
+const filtered=computed(()=>chapters.value.filter(chapter=>{
+  if(kind.value!=='all'&&(chapter.kind||'serial')!==kind.value)return false
+  if(unread.value&&readIds.value.has(chapter.id))return false
+  const number=chapter.number??chapterNumber(chapter.title)
+  if(from.value!==''&&(number===undefined||number<from.value))return false
+  if(to.value!==''&&(number===undefined||number>to.value))return false
+  const term=query.value.normalize('NFKC')
+  return !term||(/^\d+(?:\.\d+)?$/.test(term)?number===Number(term):chapter.title.normalize('NFKC').toLowerCase().includes(term.toLowerCase()))
+}))
+const pageCount=computed(()=>Math.ceil(filtered.value.length/60))
+const start=computed(()=>expanded.value?segment.value*60:0)
+const visible=computed(()=>filtered.value.slice(start.value,start.value+(expanded.value?60:18)))
+watch([kind,query,from,to,unread,order],()=>{segment.value=0})
+watch(pageCount,count=>{segment.value=Math.min(segment.value,Math.max(0,count-1))})
+watch(()=>props.id,()=>{kind.value='all';query.value=from.value=to.value='';unread.value=false;expanded.value=false;segment.value=0;selected.value=[];selecting.value=false})
+watch(()=>book.value?.coverUrl,()=>{coverFailed.value=false})
+function changePage(page:number){segment.value=page;grid.value?.scrollIntoView({block:'start'})}
+async function locate(){
+  kind.value='all';query.value=from.value=to.value='';unread.value=false
+  await nextTick()
+  const index=filtered.value.findIndex(chapter=>chapter.id===current.value?.id)
+  if(index<0)return
+  if(index>=18||expanded.value){expanded.value=true;segment.value=Math.floor(index/60)}
+  await nextTick()
+  const tile=Array.from(grid.value?.children||[]).find(element=>element.getAttribute('data-chapter')===current.value?.id)
+  tile?.scrollIntoView({block:'center'})
+}
 let revision=0
 function release(){if(cover.value)URL.revokeObjectURL(cover.value);cover.value=''}
 async function load(){
@@ -90,23 +203,22 @@ async function load(){
     const [work,available]=await Promise.all([getBook(props.id),listSources()])
     if(n!==revision)return
     if(!work){notice.value='找不到漫畫作品';return}
-    release()
+    if(work.cover!==book.value?.cover){release();if(work.cover)cover.value=URL.createObjectURL(work.cover)}
     book.value=work;sources.value=available;source.value=available.find(s=>s.id===work.sourceId)
-    if(work.cover) cover.value=URL.createObjectURL(work.cover)
     if(!optionsOpen.value) settings.value={...readerDefaults,...work.reader}
   }catch{notice.value='無法讀取漫畫'}
 }
 watch([changes,()=>props.id],load,{immediate:true})
 onBeforeUnmount(()=>{revision++;release()})
-function canRead(chapter:Chapter) {return !!(chapter.local?.length || sources.value.some(s=>s.id===(chapter.sourceId||book.value?.sourceId)&&s.enabled)&&chapter.remotes?.length)}
+function canRead(chapter:Chapter) {return !!(chapter.local?.length || chapterSourceEnabled(chapter.sourceId||book.value?.sourceId,sources.value)&&chapter.remotes?.length)}
 function readerTo(chapter:Chapter){return {name:'manga-reader',params:{id:props.id,chapterId:chapter.id}}}
 function continueReading(){
-  const chapter=current.value||book.value?.chapters[0]
+  const chapter=current.value||(book.value?.url?latest.value:book.value?.chapters[0])||book.value?.chapters[0]
   if(!chapter)return
   if(canRead(chapter))void router.push(readerTo(chapter))
   else {
     const url=chapter.url||book.value?.url
-    if(url){external(chapter);window.open(url,'_blank','noopener,noreferrer')}
+    if(url){void external(chapter);window.open(url,'_blank','noopener,noreferrer')}
   }
 }
 function external(chapter:Chapter){if(book.value)void readProgress(book.value,{...chapter,remotes:undefined,local:undefined},-1,0,book.value.reader)}
@@ -144,17 +256,46 @@ async function customCover(event:Event){
     notice.value='已更新漫畫封面'
   }catch{notice.value='封面檔案無法開啟'}
 }
-async function check(){
+function openManual(){
+  const work=book.value
+  if(!work)return
+  manual.value={title:work.title,author:work.author||'',genres:work.genres?.join('、')||'',description:work.description||''}
+  manualOpen.value=true
+}
+async function saveManual(){
+  const {genres,...fields}=manual.value
+  await editBook(props.id,current=>({...current,...fields,genres:genres.split(/[,，、]/).map(part=>part.trim()).filter(Boolean)}))
+  manualOpen.value=false
+  notice.value='已儲存作品資料'
+}
+function syncFile(event:Event){
+  const input=event.target as HTMLInputElement
+  const file=input.files?.[0]
+  input.value=''
+  if(file)void check(file)
+}
+async function check(file?:File){
   if(!book.value)return
   checking.value=true
-  try{const n=await MangaSourceService.updates(sources.value,props.id);notice.value=`檢查完成 · 新增 ${n} 章`}
-  catch{notice.value='檢查失敗'}
+  try{
+    const result=await MangaSourceService.syncWork(book.value,sources.value,stage=>{notice.value=stage},file)
+    notice.value=result.note||`同步完成 · 來源提供 ${result.received} 章 · 新增 ${result.count} 章`
+    if(!result.note&&file)manualOpen.value=false
+  }
+  catch{notice.value='無法儲存作品同步結果'}
   finally{checking.value=false}
 }
 async function saveOptions(){const reader={...settings.value};await editBook(props.id,current=>({...current,reader}));optionsOpen.value=false}
 </script>
 
 <style scoped>
-.profile{display:grid;grid-template-columns:minmax(96px,155px) 1fr;align-items:start;gap:16px;margin:16px 0}.cover{aspect-ratio:2/3;background:var(--bg2);border-radius:12px;overflow:hidden;display:grid;place-items:center;color:var(--gold)}.cover img{width:100%;height:100%;object-fit:cover}
-.profile .page-title{margin:0;overflow-wrap:anywhere}.profile p{margin:6px 0}.description{white-space:pre-wrap;line-height:1.55}.spacer{flex:1}.order{width:auto}.tools{margin:12px 0}.tools h2{margin:0}.chapter{margin:8px 0;display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}.chapter small{grid-column:1/-1}.picker{position:relative}.picker input{position:absolute;inset:0;opacity:0;width:100%}
+.profile{display:grid;grid-template-columns:minmax(96px,155px) 1fr;align-items:start;gap:16px;margin:16px 0}.cover{aspect-ratio:2/3;background:var(--bg2);border-radius:12px;overflow:hidden;display:grid;place-items:center;color:var(--gold)}.cover img{width:100%;height:100%;object-fit:contain}
+.profile .page-title{margin:0;overflow-wrap:anywhere}.profile p{margin:6px 0}.description{white-space:pre-wrap;line-height:1.55}.spacer{flex:1}.order{width:auto}.tools{margin:12px 0}.tools h2{margin:0}.picker{position:relative}.picker input{position:absolute;inset:0;opacity:0;width:100%}
+
+.catalog{border-top:1px solid var(--line);margin-top:20px;padding-top:8px}
+.chapter-filters{display:grid;gap:10px}.ranges summary{cursor:pointer;color:var(--gold)}.range-inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.chapter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;scroll-margin-top:12px}
+.chapter{min-width:0;min-height:64px;display:grid;align-content:center;text-align:center;overflow-wrap:anywhere;padding:3px;background:var(--bg2);border:1px solid var(--line);border-radius:9px}
+.chapter.current,.chip.active{border-color:var(--gold);color:var(--gold)}.chapter.read:not(.current){color:var(--muted)}.chapter a{display:grid;place-content:center;min-height:38px;color:inherit;padding:4px}.chapter label{padding:8px 0}.chapter small,.chapter-mark{font-size:11px}
+.chapter-mark{border:0;background:none;color:var(--muted);padding:3px;cursor:pointer}.expand{width:100%;margin-top:12px}.chapter-pages{justify-content:space-between;margin:12px 0}
 </style>
