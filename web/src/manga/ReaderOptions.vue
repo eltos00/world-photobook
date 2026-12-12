@@ -12,11 +12,13 @@
     <label><input v-model="value.night" type="checkbox"> 夜間閱讀</label>
     <label><input v-model="value.trim" type="checkbox"> 裁切純白邊緣</label>
     <label><input v-model="value.animate" type="checkbox"> 翻頁動畫</label>
+    <label v-if="androidNative"><input v-model="value.volumeKeys" type="checkbox"> 音量鍵翻頁</label>
     <label><input v-model="value.wake" type="checkbox"> 螢幕常亮</label>
     <label><input v-model="value.autoNext" type="checkbox"> 自動接續下一章</label>
   </div>
 </template>
 <script setup lang="ts">
+import { androidNative } from '../android/platform'
 import type { ReaderSettings } from './library'
 const value=defineModel<ReaderSettings>({required:true})
 </script>

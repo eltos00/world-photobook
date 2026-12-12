@@ -5,7 +5,7 @@ export type Mode = 'rtl' | 'ltr' | 'vertical' | 'double' | 'webtoon'
 export type ReaderSettings = {
   mode: Mode; doubleDirection: 'rtl' | 'ltr'; fit: 'contain' | 'width' | 'height' | 'native'; trim: boolean
   preload: 1 | 3 | 5 | 10; brightness: number; warm: number; light: boolean; night: boolean; gap: number
-  animate: boolean; wake: boolean; hand: 'left' | 'right'; autoNext: boolean
+  animate: boolean; wake: boolean; volumeKeys?: boolean; hand: 'left' | 'right'; autoNext: boolean
 }
 export const readerDefaults: ReaderSettings = { mode:'rtl', doubleDirection:'rtl', fit:'contain', trim:false, preload:3, brightness:100, warm:0, light:false, night:false, gap:8, animate:true, wake:false, hand:'right', autoNext:false }
 export type ShelfSettings = { layout: '2'|'3'|'4'|'list'; sort: 'manual'|'title'|'recent'|'updated'; autoCheck: boolean; cacheMB: 128|256|512|1024|2048 }

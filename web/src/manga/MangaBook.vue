@@ -23,10 +23,10 @@
           <p v-if="book.sourceUpdated" class="muted">來源更新 {{ book.sourceUpdated }}</p>
           <p v-if="book.progress">上次閱讀 {{ current?.title }}<template v-if="book.progress.page>=0"> · 第 {{ book.progress.page+1 }} 頁<template v-if="book.progress.total">／{{ book.progress.total }} 頁 · {{ book.progress.percent }}%</template><template v-else> · 總頁數未知</template></template><template v-else> · 原站頁數未知</template></p>
           <div class="row">
-            <button v-if="current || book.chapters.length" class="btn primary" @click="continueReading">{{ book.progress ? '繼續閱讀' : '開始閱讀' }}</button>
+            <button v-if="nativeLatest||current||book.chapters.length" class="btn primary" @click="continueReading">{{ nativeLatest||book.progress ? '繼續閱讀' : '開始閱讀' }}</button>
             <button v-if="originalLink||book.progress?.externalUrl" class="btn" @click="openProgressEditor">記錄原站閱讀進度</button>
             <button v-if="originalLink" class="btn" @click="shortcutOpen=true;shortcutNotice=''">返回捷徑</button>
-            <a v-if="originalLink" :href="originalLink" class="btn" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
+            <a v-if="originalLink" :href="originalLink" class="btn" target="_blank" rel="noopener noreferrer" @click="nativeLink($event,originalLink)">開啟原站 ↗</a>
             <button class="btn" @click="toggleShelf">{{ book.shelf?'移出書架':'加入書架' }}</button>
           </div>
         </div>
@@ -49,10 +49,21 @@
         <button v-if="book.url" class="btn small" @click="openManual">補充作品資料</button>
         <small v-if="book.checked" class="muted">檢查時間 {{ new Date(book.checked).toLocaleString() }}</small>
       </div>
+      <details v-if="nativeHistory.length" class="catalog">
+        <summary class="gold">原站瀏覽紀錄（{{ nativeHistory.length }}）</summary>
+        <p class="muted">最近位置 {{ nativeLatest?.title||'原站頁面' }} · {{ nativeLatest?.mode==='scroll'?'可嘗試恢復捲動位置':'可回到頁面網址' }}</p>
+        <div v-for="entry in nativeHistory" :key="entry.url" class="row bookmark-row">
+          <a :href="entry.url" class="gold" @click="nativeLink($event,entry.url,true)">{{ entry.chapter||entry.title||'原站頁面' }} ↗</a>
+          <small class="muted">{{ new Date(entry.at).toLocaleString() }}</small>
+        </div>
+      </details>
+      <div v-if="nativeResult" class="row">
+        <button class="btn small" @click="showNativeDiagnostics">Android 瀏覽診斷</button>
+      </div>
       <details v-if="externalBookmarks.length" class="catalog">
         <summary class="gold">原站書籤（{{ externalBookmarks.length }}）</summary>
         <div v-for="entry in externalBookmarks" :key="entry.chapter.id" class="row bookmark-row">
-          <a :href="entry.progress.externalUrl" target="_blank" rel="noopener noreferrer" class="gold" @click="resumeBookmark(entry.chapter,entry.progress)">
+          <a :href="entry.progress.externalUrl" target="_blank" rel="noopener noreferrer" class="gold" @click="androidNative?nativeLink($event,entry.progress.externalUrl||''):resumeBookmark(entry.chapter,entry.progress)">
             {{ entry.chapter.title }}<template v-if="entry.progress.page>=0"> · 第 {{ entry.progress.page+1 }} 頁</template> ↗
           </a>
           <button class="btn small" :aria-label="'移除書籤 '+entry.chapter.title" @click="removeExternalBookmark(entry.chapter.id)">移除書籤</button>
@@ -64,7 +75,7 @@
           <span class="spacer" />
           <button v-if="canSync" class="btn small" :disabled="checking" @click="check(undefined,'chapters')">同步章節</button>
           <button v-if="canSync&&recentChapterProbe" class="btn small" :disabled="checking" @click="check(undefined,'chapters',true)">重新檢查原站</button>
-          <a v-if="originalLink" class="btn small" :href="originalLink" target="_blank" rel="noopener noreferrer">查看原站章節 ↗</a>
+          <a v-if="originalLink" class="btn small" :href="originalLink" target="_blank" rel="noopener noreferrer" @click="nativeLink($event,originalLink)">查看原站章節 ↗</a>
           <button class="btn small" @click="openExternalEditor">手動加入章節</button>
           <button class="btn small" @click="batchOpen=true;batchText='';batchStatus=''">批次貼上章節</button>
         </div>
@@ -103,7 +114,7 @@
             <label v-if="selecting"><input type="checkbox" :value="chapter.id" v-model="selected"> {{ chapter.title }}</label>
             <template v-else>
               <router-link v-if="canRead(chapter)" :to="readerTo(chapter)">{{ chapter.title }}</router-link>
-              <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="external(chapter)">{{ chapter.title }} ↗</a>
+              <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="androidNative?nativeLink($event,chapter.url||''):external(chapter)">{{ chapter.title }} ↗</a>
               <span v-else>{{ chapter.title }}</span>
               <small v-if="chapter.added&&!readIds.has(chapter.id)" class="gold">新章</small>
               <small v-if="chapter.local?.length||canRead(chapter)" class="muted">{{ chapter.local?.length||chapter.remotes?.length }} 頁</small>
@@ -151,6 +162,15 @@
         <p v-if="externalError" role="alert">{{ externalError }}</p>
         <button class="btn primary" :disabled="externalSaving">儲存章節</button>
       </form>
+    </Modal>
+    <Modal :open="nativeDiag" title="Android 瀏覽診斷" @close="nativeDiag=false">
+      <textarea class="input" readonly rows="9" :value="nativeDiagnostics"></textarea>
+      <p v-if="nativeDiagStatus" role="status">{{ nativeDiagStatus }}</p>
+      <div class="row">
+        <button class="btn small" @click="copyNativeDiagnostics">複製診斷</button>
+        <button class="btn small" @click="exportNativeDiagnostics">匯出 JSON</button>
+        <button class="btn small" @click="shareNativeDiagnostics">系統分享</button>
+      </div>
     </Modal>
     <Modal :open="shortcutOpen" title="返回世界寫真館" @close="shortcutOpen=false">
       <p>原站在獨立分頁開啟。關閉原站分頁，即可回到目前作品。</p>
@@ -212,6 +232,8 @@
 </template>
 
 <script setup lang="ts">
+import { androidNative, nativePhotobook, saveFile, type NativePosition } from '../android/platform'
+import { androidMangaHistory, launchManga } from '../android/manga'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
@@ -231,6 +253,48 @@ const coverFailed=ref(false),manualOpen=ref(false),historyOpen=ref(false),extern
 const coverChoices=shallowRef<CoverChoice[]>([]),coverOpen=ref(false),coverChoiceStatus=ref(''),selectingCover=ref(false)
 const batchOpen=ref(false),batchText=ref(''),batchStatus=ref(''),batchKind=ref<'serial'|'extra'>('serial')
 const hostOf=(url:string)=>{const safe=sourceUrl(url);return safe?new URL(safe).hostname:''}
+const nativeLatest=shallowRef<NativePosition>(),nativeHistory=shallowRef<NativePosition[]>([])
+const nativeResult=shallowRef<Awaited<ReturnType<typeof launchManga>>>()
+const nativeDiag=ref(false),nativeDiagnostics=ref(''),nativeDiagStatus=ref('')
+let nativeOpening=false
+async function refreshNativeReading(id:string){
+  if(!androidNative)return
+  const current=await androidMangaHistory(id).catch(()=>undefined)
+  if(current&&id===props.id){nativeLatest.value=current.latest;nativeHistory.value=current.history}
+}
+async function showNativeDiagnostics(){
+  nativeDiagStatus.value=''
+  const info=await nativePhotobook.info().catch(()=>undefined)
+  nativeDiagnostics.value=JSON.stringify({schemaVersion:1,environment:info,browser:nativeResult.value},null,2)
+  nativeDiag.value=true
+}
+async function copyNativeDiagnostics(){
+  try {await navigator.clipboard.writeText(nativeDiagnostics.value);nativeDiagStatus.value='已複製診斷'}
+  catch {nativeDiagStatus.value='請長按診斷文字並複製'}
+}
+async function exportNativeDiagnostics(){
+  try {await saveFile(new Blob([nativeDiagnostics.value],{type:'application/json'}),'manga-android-diagnostics.json');nativeDiagStatus.value='已儲存診斷'}
+  catch {nativeDiagStatus.value='未儲存診斷檔案'}
+}
+async function shareNativeDiagnostics(){
+  await nativePhotobook.shareText({text:nativeDiagnostics.value,title:'漫畫瀏覽診斷'}).catch(()=>{nativeDiagStatus.value='無法啟動系統分享'})
+}
+async function openNative(url:string,restore=false){
+  if(!book.value||nativeOpening)return
+  const id=book.value.id
+  nativeOpening=true
+  try {
+    nativeResult.value=await launchManga(book.value,url,restore)
+    await refreshNativeReading(id)
+    if(nativeResult.value?.shelf)await router.push('/manga')
+  } catch(error) {notice.value=error instanceof Error?error.message:'無法開啟原站閱讀器'}
+  finally {nativeOpening=false}
+}
+function nativeLink(event:MouseEvent,url:string,restore=false){
+  if(!androidNative)return
+  event.preventDefault()
+  void openNative(url,restore)
+}
 const shortcutOpen=ref(false),shortcutNotice=ref(''),shortcutField=ref<HTMLInputElement>()
 const returnUrl=computed(()=>{
   const url=new URL(window.location.href)
@@ -322,17 +386,19 @@ async function load(){
   }catch{notice.value='無法讀取漫畫'}
 }
 watch([changes,()=>props.id],load,{immediate:true})
+watch(()=>props.id,id=>{nativeLatest.value=undefined;nativeHistory.value=[];nativeResult.value=undefined;void refreshNativeReading(id)},{immediate:true})
 onBeforeUnmount(()=>{revision++;release()})
 function canRead(chapter:Chapter) {return !!(chapter.local?.length || chapterSourceEnabled(chapter.sourceId||book.value?.sourceId,sources.value)&&chapter.remotes?.length)}
 function readerTo(chapter:Chapter){return {name:'manga-reader',params:{id:props.id,chapterId:chapter.id}}}
 function continueReading(){
+  if(androidNative&&nativeLatest.value){void openNative(nativeLatest.value.url,true);return}
   const chapter=current.value||(book.value?.url?latest.value:book.value?.chapters[0])||book.value?.chapters[0]
   if(!chapter)return
   const recorded=book.value?.progress?.externalUrl
   if(!recorded&&canRead(chapter))void router.push(readerTo(chapter))
   else {
     const url=sourceUrl(recorded||chapter.url||book.value?.url)
-    if(url){external(chapter);window.open(url,'_blank','noopener,noreferrer')}
+    if(url){if(androidNative)void openNative(url,true);else {external(chapter);window.open(url,'_blank','noopener,noreferrer')}}
   }
 }
 function external(chapter:Chapter){if(book.value)void openExternalChapter(book.value,chapter)}

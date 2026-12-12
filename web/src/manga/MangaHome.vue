@@ -54,7 +54,8 @@
       <p v-if="!history.length" class="muted">尚無閱讀紀錄。</p>
       <article v-for="work in history" :key="work.id" class="panel row entry">
         <div><strong>{{ work.title }}</strong><p class="muted">{{ currentChapter(work)?.title }} · {{ work.progress&&work.progress.page>=0 ? '第 '+(work.progress.page+1)+' 頁' : '原站頁數未知' }}</p></div>
-        <a v-if="sourceUrl(work.progress?.externalUrl)" class="btn small" :href="sourceUrl(work.progress?.externalUrl)" target="_blank" rel="noopener noreferrer">繼續原站閱讀 ↗</a>
+        <button v-if="androidNative&&(work.url||work.progress?.externalUrl)" class="btn small" @click="nativeContinue(work)">繼續原站閱讀</button>
+        <a v-else-if="sourceUrl(work.progress?.externalUrl)" class="btn small" :href="sourceUrl(work.progress?.externalUrl)" target="_blank" rel="noopener noreferrer">繼續原站閱讀 ↗</a>
         <router-link v-else class="btn small" :to="continueTo(work)">繼續閱讀</router-link>
       </article>
     </section>
@@ -167,10 +168,13 @@ import MangaUrlImport from './MangaUrlImport.vue'
 import MangaSyncHistory from './MangaSyncHistory.vue'
 import { bookSources, changes, clearMangaCache, deleteBook, editBook, importChapter, listBooks, listSources, makeBook, mangaFileAccept, mergeBooks, putBook, putSource,
   removeSource, setShelfSettings, shelfSettings, trimMangaCache, type Book, type Source } from './library'
+import { androidNative } from '../android/platform'
+import { androidMangaHistory, launchManga } from '../android/manga'
 import { MangaSourceService, sourceUrl } from './sources'
 const router=useRouter(), tabs=['我的書架','繼續閱讀','漫畫來源','最近更新'] as const
 const tab=ref<(typeof tabs)[number]>('我的書架'), notice=ref(''), filter=ref(''), category=ref('')
 const books=shallowRef<Book[]>([]),sources=shallowRef<Source[]>([]),prefs=ref(shelfSettings())
+const nativeReadIds=shallowRef(new Set<string>())
 const coverUrls=shallowRef<Record<string,string>>({})
 const settingsOpen=ref(false),sourceOpen=ref(false),searchOpen=ref(false),importOpen=ref(false),bookmarkOpen=ref(false)
 const historyOpen=ref(false),checking=ref(false), lastCheck=ref(0), searching=ref(false), searched=ref(false), query=ref(''),sourceFilter=ref('')
@@ -180,13 +184,20 @@ const newTitle=ref(''),newChapter=ref('第 1 章'),newUrl=ref(''),files=shallowR
 const managed=shallowRef<Book>(),mergeId=ref(''),selecting=ref(false),picked=ref<string[]>([])
 function blankSource():Source{return {id:crypto.randomUUID(),name:'',icon:'',url:'',mode:'C',enabled:true,order:Date.now()}}
 function bookTo(book:Book){return {name:'manga-book',params:{id:book.id}}}
+async function nativeContinue(book:Book){
+  try {
+    const {latest}=await androidMangaHistory(book.id)
+    await launchManga(book,latest?.url||book.progress?.externalUrl,true)
+    await load()
+  }catch(error){notice.value=error instanceof Error?error.message:'無法開啟原站閱讀器'}
+}
 function currentChapter(book:Book){return book.chapters.find(chapter=>chapter.id===book.progress?.chapterId)}
 function continueTo(book:Book){
   const chapter=currentChapter(book)
   return chapter&&(chapter.local||chapter.remotes)?{name:'manga-reader',params:{id:book.id,chapterId:chapter.id}}:bookTo(book)
 }
 const categories=computed(()=>[...new Set(books.value.filter(x=>x.shelf&&x.category).map(x=>x.category))])
-const history=computed(()=>books.value.filter(x=>x.progress&&!x.hidden).sort((a,b)=>b.progress!.at-a.progress!.at))
+const history=computed(()=>books.value.filter(x=>(x.progress||androidNative&&nativeReadIds.value.has(x.id))&&!x.hidden).sort((a,b)=>(b.progress?.at||0)-(a.progress?.at||0)))
 const updates=computed(()=>books.value.filter(x=>x.shelf&&x.added&&!x.hidden).sort((a,b)=>b.updated-a.updated))
 const visible=computed(()=>books.value.filter(x=>x.shelf && x.hidden===(filter.value==='hidden')&&(!category.value||category.value===x.category)&&
   (filter.value==='favorite'?x.favorite:filter.value==='hidden'||!filter.value||x.state===filter.value)).sort((a,b)=>{
@@ -208,6 +219,11 @@ async function load(){
     for(const work of works) if(work.cover) retained[work.id]=URL.createObjectURL(work.cover)
     clearCovers()
     books.value=works;coverUrls.value=retained;sources.value=catalog.sort((a,b)=>a.order-b.order)
+    if(androidNative){
+      const candidates=books.value.filter(item=>item.url&&!item.hidden)
+      const rows=await Promise.all(candidates.map(async item=>[item.id,await androidMangaHistory(item.id).catch(()=>undefined)] as const))
+      if(token===revision)nativeReadIds.value=new Set(rows.filter(([,entry])=>entry?.latest).map(([id])=>id))
+    }
     lastCheck.value=Math.max(0,...works.map(x=>x.checked||0))
     if(managed.value) managed.value=works.find(x=>x.id===managed.value?.id)
   }catch{notice.value='無法讀取漫畫書架'}

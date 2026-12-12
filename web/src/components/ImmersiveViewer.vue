@@ -94,6 +94,7 @@
 
 <script setup lang="ts">
 // 沉浸式檢視器：可切換工具列、1–10 倍縮放、慣性漂移與跟手翻頁。
+import { androidNative, shareNativePhoto } from '../android/platform'
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import Icon from './Icon.vue'
 import PersonaPanel from './PersonaPanel.vue'
@@ -341,6 +342,12 @@ async function toPhoneEditor() {
   if (sharing.value) return
   sharing.value = true
   const p = cur.value
+  if (androidNative && p.download_allowed!==true && p.download_allowed!==1 && !String(p.image_url||'').startsWith('blob:')) {
+    sharing.value=false
+    srMsg.value='這張照片的來源尚未確認匯出授權。'
+    srPct.value=-1
+    return
+  }
   const cands = [aiOn.value && aiRes[idx.value]?.url, upg[idx.value]?.url, baseSrc.value, p.thumb_url].filter(Boolean) as string[]
   let blob: Blob | null = null
   for (const u of [...new Set(cands)]) {
@@ -354,6 +361,12 @@ async function toPhoneEditor() {
   const ext = /png/.test(blob.type) ? 'png' : /webp/.test(blob.type) ? 'webp' : 'jpg'
   const name = `world-photobook-${Date.now()}.${ext}`
   const file = new File([blob], name, { type: blob.type || 'image/jpeg' })
+  if(androidNative){
+    try{await shareNativePhoto(file);srMsg.value='已開啟 Android 分享選單。'}
+    catch{srMsg.value='Android 無法分享這個圖片檔案。'}
+    srPct.value=-1
+    return
+  }
   const nav = navigator as any
   if (nav.canShare?.({ files: [file] })) {
     try {

@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { androidNative } from './android/platform'
 import { appVersion } from './version'
 
 export const pwaState = reactive({
@@ -10,7 +11,7 @@ export const pwaState = reactive({
   message: '',
 })
 
-const workers = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
+const workers = !androidNative && typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
 const initialController = workers?.controller
 const registration = !import.meta.env.DEV && workers
   ? workers.register('./sw.js', { updateViaCache: 'none' }).catch(() => undefined)

@@ -28,6 +28,7 @@ export const router = createRouter({
     { path: '/history', name: 'history', component: () => import('./views/History.vue') },
     { path: '/sources', name: 'sources', component: () => import('./views/Sources.vue') },
     { path: '/review', name: 'review', component: () => import('./views/Review.vue') },
+    { path: '/backup', name: 'backup', component: () => import('./views/Backup.vue') },
     { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
     { path: '/install', name: 'install', component: () => import('./views/Install.vue') },
     { path: '/ai', redirect: { name:'settings', hash:'#model-center' } },

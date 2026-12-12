@@ -4,6 +4,7 @@
     <h1 class="page-title">設定</h1>
     <router-link to="/people/manage" class="btn small">人物資料庫管理</router-link>
     <div class="quick row">
+      <router-link to="/backup" class="btn small"><Icon name="database" :size="15" />備份與移轉</router-link>
       <router-link to="/sources" class="btn small"><Icon name="database" :size="15" />來源管理</router-link>
       <router-link to="/people" class="btn small"><Icon name="user" :size="15" />人物資料庫</router-link>
       <router-link to="/check" class="btn small"><Icon name="shield" :size="15" />照片待審核</router-link>
@@ -15,7 +16,7 @@
       <router-link to="/install" class="btn small"><Icon name="download" :size="15" />安裝</router-link><router-link to="/ai" class="btn small"><Icon name="sparkle" :size="15" />本機 AI 助手</router-link>
     </div>
 
-    <section class="panel" aria-labelledby="site-update-title">
+    <section v-if="!androidNative" class="panel" aria-labelledby="site-update-title">
       <h2 id="site-update-title" class="serif">版本與更新</h2>
       <div class="row">
         <span>目前版本 <b>V{{ appVersion }}</b></span>
@@ -28,6 +29,18 @@
       <p class="muted small" role="status">{{ pwaState.message || (pwaState.needRefresh ? '有新版可用。' : '可隨時手動檢查是否有新版。') }}</p>
     </section>
 
+    <section v-if="androidNative" class="panel">
+      <h2 class="serif">Android 版本</h2>
+      <p>目前版本 V{{ appVersion }}</p>
+      <button class="btn small" :disabled="checkingAndroid" @click="androidUpdate">檢查 Android 更新</button>
+      <p v-if="androidMessage" role="status">{{ androidMessage }}</p>
+      <div v-if="androidRelease?.newer">
+        <p style="white-space:pre-wrap">{{ androidRelease.notes }}</p>
+        <a v-if="androidRelease.apk" class="btn primary small" :href="androidRelease.apk" target="_blank" rel="noopener noreferrer">下載 APK ↗</a>
+        <a class="btn small" :href="androidRelease.page" target="_blank" rel="noopener noreferrer">正式版與校驗資訊 ↗</a>
+      </div>
+      <a class="btn small" href="https://github.com/eltos00/world-photobook/releases" target="_blank" rel="noopener noreferrer">查看正式版本與更新內容 ↗</a>
+    </section>
     <section class="panel">
       <h2 class="serif">外觀</h2>
       <div class="row">
@@ -189,6 +202,8 @@
   </div>
 </template>
 <script setup lang="ts">
+import { checkAndroidUpdate } from '../android/updates'
+import { androidNative } from '../android/platform'
 import { applyUpdate, checkForUpdate, pwaState } from '../pwa'
 import { appVersion } from '../version'
 import { photoFits, photoSettings, photoToggles } from '../photo-browsing/preferences'
@@ -200,6 +215,19 @@ import { sb } from '../sb'
 import { useApp } from '../stores/app'
 import { personaEnabled, setPersonaEnabled } from '../persona'
 import ModelCenter from '../components/ModelCenter.vue'
+const checkingAndroid=ref(false),androidMessage=ref('')
+const androidRelease=ref<Awaited<ReturnType<typeof checkAndroidUpdate>>>()
+async function androidUpdate(){
+  checkingAndroid.value=true
+  try {
+    androidRelease.value=await checkAndroidUpdate(appVersion)
+    androidMessage.value=androidRelease.value?
+      androidRelease.value.newer?`已發布 Android V${androidRelease.value.version}`:'目前已是最新正式版本':
+      '目前尚無 Android 正式簽章版本'
+  } catch(error){androidMessage.value=error instanceof Error?error.message:'無法檢查更新'}
+  finally{checkingAndroid.value=false}
+}
+
 const app = useApp()
 const personaOn = ref(personaEnabled())
 function setPersona(on: boolean) { setPersonaEnabled(on); personaOn.value = on; app.toast(on ? '已啟用（重新打開照片後生效）' : '已停用') }

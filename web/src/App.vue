@@ -8,6 +8,7 @@
       <router-link to="/device-albums" class="btn small">本機相簿</router-link>
       <router-link to="/manga" class="btn small">漫畫</router-link>
       <router-link to="/favorites" class="btn small">收藏</router-link>
+      <router-link v-if="androidNative" to="/backup" class="btn small">備份</router-link>
       <router-link :to="{path:'/',query:{login:'1'}}" class="btn small">登入</router-link>
     </header>
     <main v-if="authState.isOwner || localAccess" ref="main" class="main" @click="gallery.wake" @touchstart.passive="gallery.begin" @touchmove.passive="gallery.move" @wheel.passive="gallery.wheel">
@@ -17,7 +18,7 @@
         </keep-alive>
       </router-view>
     </main>
-    <nav v-if="!route.meta.immersive && authState.isOwner" class="bottom site-bottom only-mobile" :inert="gallery.hidden.value || activePhotoViewers > 0">
+    <nav v-if="!route.meta.immersive && (authState.isOwner || androidNative)" class="bottom site-bottom only-mobile" :inert="gallery.hidden.value || activePhotoViewers > 0">
       <router-link v-for="t in tabs" :key="t.to" :to="(t.to === '/people' && isOn(t.to) ? t.to : lastPath[t.to]) || t.to" class="tab" :class="{ on: isOn(t.to) }">
         <Icon :name="t.icon" :size="22" :filled="t.icon === 'heart' && isOn(t.to)" />
         <span>{{ t.label }}</span>
@@ -101,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import { androidNative, listenAndroidBack, nativePhotobook } from './android/platform'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import TopNav from './components/TopNav.vue'
@@ -120,9 +122,9 @@ const app = useApp()
 const route = useRoute()
 const offline = ref(!navigator.onLine)
 const router = useRouter()
-const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage', 'favorites', 'device-albums', 'device-album', 'manga', 'manga-book', 'manga-reader'].includes(String(route.name)))
+const localAccess = computed(() => ['people', 'catalog-person', 'catalog-manage', 'favorites', 'device-albums', 'device-album', 'manga', 'manga-book', 'manga-reader', 'backup'].includes(String(route.name)))
 function syncCatalogScope() {
-  catalogOwner.value = (authState.isOwner || offline.value ? allowLocalCatalog(authState.isOwner) : '') || 'guest'
+  catalogOwner.value = (authState.isOwner || offline.value ? allowLocalCatalog(authState.isOwner,androidNative?authState.userId:'') : '') || 'guest'
 }
 watch(() => authState.isOwner,syncCatalogScope,{immediate:true,flush:'sync'})
 function syncNetwork() {
@@ -259,6 +261,18 @@ async function boot() {
   await get('/dictionary').catch(() => {})
   await Promise.all([app.loadMeta(), app.loadSettings()])
 }
+const nativeBack = listenAndroidBack(canGoBack=>{
+  const dialogs=Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]'))
+  const dismiss=dialogs.filter(dialog=>dialog.getClientRects().length).slice(-1)[0]?.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')
+  if(dismiss){dismiss.click();return}
+  if(document.fullscreenElement){void document.exitFullscreen();return}
+  if(activePhotoViewers.value){window.history.back();return}
+  if(canGoBack){router.back();return}
+  if(route.name!=='people')void router.replace('/people')
+})
+if(androidNative)watch(()=>!!route.meta.immersive||activePhotoViewers.value>0,enabled=>{
+  void nativePhotobook.immersive({enabled}).catch(()=>undefined)
+},{immediate:true})
 onMounted(async () => {
   window.addEventListener('online', syncNetwork)
   window.addEventListener('offline', syncNetwork)
@@ -269,11 +283,12 @@ onMounted(async () => {
     if (route.name==='home' && !route.query.login && !authState.email && !recovering.value) await router.replace('/people')
   }
   sb.auth.onAuthStateChange((ev) => {
-    if (ev === 'SIGNED_OUT') { authState.isOwner = false; catalogOwner.value = 'guest'; authState.needLogin = true; authState.email = ''; recovering.value = false }
+    if (ev === 'SIGNED_OUT') { authState.isOwner = false; catalogOwner.value = 'guest'; authState.needLogin = true; authState.email = ''; authState.userId=''; recovering.value = false }
     if (ev === 'PASSWORD_RECOVERY') recovering.value = true
   })
 })
 onBeforeUnmount(() => {
+  void nativeBack?.then(listener=>listener.remove())
   window.removeEventListener('online', syncNetwork)
   window.removeEventListener('offline', syncNetwork)
 })
