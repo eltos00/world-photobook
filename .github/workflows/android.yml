@@ -4,7 +4,7 @@ on:
     paths: ['web/**', '.github/workflows/android.yml']
   push:
     branches: [main]
-    tags: ['android-v*']
+    tags: ['android-v*', 'android-preview-v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -111,3 +111,23 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
           sha256sum "$apk" > "$apk.sha256"
           gh release create "$GITHUB_REF_NAME" "$apk" "$apk.sha256" --verify-tag --generate-notes
+  publish-preview:
+    if: startsWith(github.ref, 'refs/tags/android-preview-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: world-photobook-android-preview
+      - name: Publish tested installation preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv app-debug.apk world-photobook-android-preview.apk
+          sha256sum world-photobook-android-preview.apk > world-photobook-android-preview.apk.sha256
+          gh release create "$GITHUB_REF_NAME" world-photobook-android-preview.apk world-photobook-android-preview.apk.sha256 \
+            --verify-tag --prerelease --title "世界寫真館 Android 安裝預覽" \
+            --notes "Android 9 或以上。測試簽章及獨立預覽套件，已通過 Android 模擬器與原站閱讀器冒煙測試。vivo 實機及正式簽章另外驗收。建置提交：$GITHUB_SHA"
