@@ -13,7 +13,7 @@
       </router-link>
     </div>
     <Modal :open="show" title="從裝置匯入相簿" @close="close">
-      <p class="muted small">支援照片、PDF、ZIP／CBZ。原始照片、PDF 與相簿保存在此裝置的瀏覽器。</p>
+      <p class="muted small">支援照片、PDF、ZIP／CBZ、RAR／CBR。原始照片、PDF 與相簿保存在此裝置的瀏覽器。</p>
       <div class="row">
         <label class="btn"><Icon name="image" :size="16" />選取檔案<input type="file" :accept="acceptedAlbumFiles" multiple :disabled="busy" aria-label="選取檔案" @change="select(false, $event)" /></label>
         <label class="btn"><Icon name="folder" :size="16" />選取資料夾<input type="file" webkitdirectory multiple :disabled="busy" aria-label="選取資料夾" @change="select(true, $event)" /></label>
@@ -65,7 +65,7 @@ function select(folder: boolean, event: Event) {
   files.value = folder ? selected.sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath, undefined, { numeric: true })) : selected
   if (!title.value) {
     const source = folder ? selected[0].webkitRelativePath.split('/')[0] :
-      selected.length === 1 && /\.(pdf|zip|cbz)$/i.test(selected[0].name) ? selected[0].name.replace(/\.[^.]+$/, '') : ''
+      selected.length === 1 && /\.(pdf|zip|cbz|rar|cbr)$/i.test(selected[0].name) ? selected[0].name.replace(/\.[^.]+$/, '') : ''
     title.value = (source || '我的相簿').slice(0, 100)
   }
   created.value = ''
