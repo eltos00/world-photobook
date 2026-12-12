@@ -161,7 +161,7 @@ with sync_playwright() as pw:
     print('雙指縮放與拖曳、沉浸、下一章、章節目錄及瀏覽器返回通過',flush=True)
     page.goto(BASE+'#/manga')
     cover=page.get_by_label('想像島',exact=True)
-    cover.scroll_into_view_if_needed()
+    cover.click(trial=True)
     box=cover.bounding_box()
     point={'x':box['x']+15,'y':box['y']+20,'id':1}
     cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[point]})

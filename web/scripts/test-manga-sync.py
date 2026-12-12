@@ -254,6 +254,7 @@ with sync_playwright() as playwright:
     page.get_by_role('button',name='全部漫畫同步紀錄').click()
     expect(page.get_by_text('沒有符合條件的同步紀錄。')).to_be_visible()
     print('PASS interrupted stage survives reload, clear only-logs, global history',flush=True)
+    page.get_by_role('dialog',name='漫畫同步紀錄').get_by_role('button',name='關閉').click()
     add_work(page,EXAMPLE+'/schema','公開目錄驗收')
     page.get_by_role('button',name='同步章節',exact=True).click()
     dialog, report=wait_report(page,r'^成功 · V')
