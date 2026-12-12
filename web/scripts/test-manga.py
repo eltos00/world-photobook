@@ -1,6 +1,8 @@
 """漫畫閱讀器驗收，自製三章各 20 頁與本機來源回應。"""
 import base64
 import os
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
 from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
 
@@ -152,4 +154,39 @@ with sync_playwright() as pw:
     page.go_back()
     expect(page).to_have_url(work_url)
     expect(page.get_by_role('heading',name='想像島')).to_be_visible()
-    print('雙指縮放與拖曳、沉浸、下一章及瀏覽器返回通過',flush=True)
+    page.get_by_role('link',name='第二章',exact=True).click()
+    page.get_by_role('button',name='章節目錄').click()
+    page.get_by_role('dialog',name='章節目錄').get_by_role('button',name='第三章').click()
+    expect(page.locator('.toolbar.top')).to_contain_text('第三章')
+    print('雙指縮放與拖曳、沉浸、下一章、章節目錄及瀏覽器返回通過',flush=True)
+    page.goto(BASE+'#/manga')
+    cover=page.get_by_label('想像島',exact=True)
+    cover.scroll_into_view_if_needed()
+    box=cover.bounding_box()
+    point={'x':box['x']+15,'y':box['y']+20,'id':1}
+    cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[point]})
+    expect(page.get_by_role('dialog',name='書架管理')).to_be_visible()
+    cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
+    page.get_by_role('button',name='批次選取').click()
+    page.get_by_role('button',name='加到最愛').click()
+    page.get_by_label('書架篩選').select_option('favorite')
+    expect(cover).to_be_visible()
+    page.get_by_role('button',name='漫畫設定').click()
+    page.get_by_label('書架排列').select_option('list')
+    page.get_by_role('button',name='清除漫畫快取').click()
+    page.reload()
+    expect(page.locator('.shelf')).to_have_class('shelf layout-list')
+    expect(page.get_by_label('想像島',exact=True)).to_be_visible()
+    print('長按批次最愛、版面記憶與快取清除保持書架資料',flush=True)
+    buffer=BytesIO()
+    with ZipFile(buffer,'w',ZIP_DEFLATED) as archive:
+        archive.writestr('10.png',images[9])
+        archive.writestr('2.png',images[1])
+        archive.writestr('1.png',images[0])
+    page.get_by_role('button',name='匯入本機漫畫').click()
+    page.get_by_label('作品名稱').fill('單本 CBZ')
+    page.get_by_label('漫畫檔案').set_input_files({'name':'讀本.cbz','mimeType':'application/zip','buffer':buffer.getvalue()})
+    page.get_by_role('button',name='建立漫畫').click()
+    expect(page.get_by_role('heading',name='單本 CBZ')).to_be_visible()
+    expect(page.get_by_text('3 頁',exact=True)).to_be_visible()
+    print('CBZ 直接從漫畫分頁匯入並建立章節',flush=True)

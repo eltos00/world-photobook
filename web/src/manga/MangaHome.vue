@@ -136,7 +136,7 @@
       <p v-if="importStatus" role="status">{{ importStatus }}</p>
       <button class="btn primary" :disabled="busy || !newTitle || (!bookmarkOpen && !files.length)" @click="saveImport">{{ bookmarkOpen?'加入書架':'建立漫畫' }}</button>
     </Modal>
-    <Modal :open="!!managed" title="書架管理" no-selection @close="managed=undefined">
+    <Modal :open="!!managed" title="書架管理" no-selection :close-on-backdrop="false" @close="managed=undefined">
       <template v-if="managed">
         <strong>{{ managed.title }}</strong>
         <label>閱讀狀態<select :value="managed.state" class="select" @change="patch({state:($event.target as HTMLSelectElement).value as Book['state']})">
