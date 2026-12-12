@@ -1,7 +1,7 @@
 {
   "name": "world-photobook",
   "private": true,
-  "version": "8.0.51",
+  "version": "8.0.52",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +19,7 @@
     "@mediapipe/tasks-vision": "^1.2.3",
     "@supabase/supabase-js": "2.49.4",
     "@zip.js/zip.js": "2.25.1",
+    "node-unrar-js": "2.0.2",
     "opencc-js": "^1.0.5",
     "pdfjs-dist": "6.5.438",
     "pinia": "^2.2.0",

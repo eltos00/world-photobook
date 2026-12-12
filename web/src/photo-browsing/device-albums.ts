@@ -7,10 +7,11 @@ export const deviceAlbumsChanged = ref(0)
 export const webAlbumCoversChanged = ref(0)
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp', 'image/heic', 'image/heif']
 export const acceptedPhotoFiles = [...photoTypes, '.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp', '.heic', '.heif'].join(',')
-export const acceptedAlbumFiles = [acceptedPhotoFiles, 'application/pdf', 'application/zip', '.pdf', '.zip', '.cbz'].join(',')
+export const acceptedAlbumFiles = [acceptedPhotoFiles, 'application/pdf', 'application/zip', 'application/vnd.rar', 'application/x-rar-compressed', 'application/x-rar', '.pdf', '.zip', '.cbz', '.rar', '.cbr'].join(',')
 const photoName = /\.(?:jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i
 const pdfName = /\.pdf$/i
 const zipName = /\.(?:zip|cbz)$/i
+const rarName = /\.(?:rar|cbr)$/i
 
 let database: Promise<IDBDatabase> | undefined
 function open() {
@@ -133,6 +134,14 @@ export async function importDeviceAlbum(owner: string, title: string, files: Fil
           await addFile(entry, `${file.name} › ${entry.name}`)
         }
       } catch { skipped.push(`${file.name} · 無法讀取壓縮檔`) }
+    } else if (rarName.test(file.name) || /application\/(?:vnd\.rar|x-rar(?:-compressed)?)$/i.test(file.type)) {
+      try {
+        const { rarFiles } = await import('./device-album-rar')
+        for (const entry of await rarFiles(file, notice => skipped.push(notice))) {
+          progress(processed, `${file.name} › ${entry.name}`)
+          await addFile(entry, `${file.name} › ${entry.name}`)
+        }
+      } catch { skipped.push(`${file.name} · 無法讀取 RAR`) }
     } else await addFile(file, file.name)
     progress(++processed)
   }
