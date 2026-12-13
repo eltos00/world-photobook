@@ -1,3 +1,4 @@
+import { androidNative } from '../android/platform'
 import { loadConverter, norm } from '../query'
 import { fetchNativeCatalog, runtimeEnvironment } from '../android/platform'
 import { bookSources, makeBook, putBook, putSource, listBooks, editBook, type Book, type Chapter, type Source } from './library'
@@ -425,7 +426,7 @@ export class MangaSourceService {
   }
   static async syncWork(book:Book,sources:Source[],stage:(text:string)=>void,file?:File,render?:(current:Book)=>Promise<boolean>,allowSearch=true,task?:import('./sync-diagnostics').SyncTask,forceSource=false) {
     const {syncMangaWork}=await import('./sync-work')
-    return syncMangaWork(book,sources,stage,file,render,allowSearch,task,forceSource)
+    return syncMangaWork(book,sources,stage,file,render,allowSearch&&!androidNative,task,forceSource)
   }
   static async updates(sources:Source[],only?:string,progress?:(status:string)=>void,includeDirect=true) {
     const books=(await listBooks()).filter(book=>book.shelf&&(!only||book.id===only)&&

@@ -51,7 +51,8 @@ object MangaPosition {
 
     fun write(context: Context, work: String, position: JSONObject): Boolean = runCatching {
         val storage = file(context, work)
-        val previous = read(context, work).optJSONArray("history") ?: JSONArray()
+        val stored = read(context, work)
+        val previous = stored.optJSONArray("history") ?: JSONArray()
         val history = JSONArray().put(position)
         for (index in 0 until minOf(previous.length(), 39)) {
             val item = previous.optJSONObject(index) ?: continue
@@ -59,7 +60,9 @@ object MangaPosition {
         }
         val output = storage.startWrite()
         try {
-            output.write(JSONObject().put("latest", position).put("history", history).toString().toByteArray(Charsets.UTF_8))
+            val chapter = if (position.optBoolean("identified") && !position.optBoolean("catalog")) position
+                else stored.optJSONObject("latestChapter")
+            output.write(JSONObject().put("latest", position).put("latestChapter", chapter).put("history", history).toString().toByteArray(Charsets.UTF_8))
             storage.finishWrite(output)
         } catch (failure: Exception) {
             storage.failWrite(output)

@@ -64,12 +64,17 @@ class PhotobookPlugin : Plugin() {
         val intent = Intent(context, MangaBrowserActivity::class.java)
             .putExtra("work", id).putExtra("original", original).putExtra("url", url)
             .putExtra("restore", call.getBoolean("restore", false))
+            .putExtra("autoCover", call.getBoolean("autoCover", false))
+            .putExtra("chapterTitle", call.getString("chapterTitle")?.take(120))
         startActivityForResult(call, intent, "readerResult")
     }
 
     @ActivityCallback
     private fun readerResult(call: PluginCall?, result: ActivityResult) {
         val values = result.data
+        val capture = MangaCapture.consume(context, values?.getStringExtra("captureId"))
+            ?: if (values?.getBooleanExtra("captureHandoffFailed", false) == true)
+                JSONObject().put("state", "handoff-write-failed") else null
         // 透傳原站閱讀器的診斷欄位（同名），缺值時以 null／預設值明確回報。
         call?.resolve(JSObject().put("shelf", values?.getBooleanExtra("shelf", false) ?: false)
             .put("saved", values?.getBooleanExtra("saved", false) ?: false)
@@ -84,7 +89,8 @@ class PhotobookPlugin : Plugin() {
             .put("restoreResult", values?.getStringExtra("restoreResult")
                 ?: values?.getStringExtra("restore") ?: "unknown")
             .put("httpStatus", values?.getIntExtra("httpStatus", -1) ?: -1)
-            .put("title", values?.getStringExtra("title") ?: JSONObject.NULL))
+            .put("title", values?.getStringExtra("title") ?: JSONObject.NULL)
+            .put("capture", capture))
     }
 
     /**

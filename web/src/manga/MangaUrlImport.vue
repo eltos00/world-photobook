@@ -2,7 +2,7 @@
   <Modal :open="open" title="從網址加入漫畫" @close="!busy && emit('close')">
     <form class="work-import" @submit.prevent="inspect()">
       <label>漫畫作品網址<input v-model.trim="url" class="input" type="url" maxlength="2048" :disabled="busy" @input="resetPreview"></label>
-      <button class="btn" :disabled="!url||busy">取得作品預覽</button>
+      <button class="btn" :disabled="!url||busy">{{ androidNative?'開啟原站並匯入':'取得作品預覽' }}</button>
     </form>
     <p v-if="status" role="status">{{ status }}</p>
     <template v-if="result?.url">
@@ -39,11 +39,12 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import { androidNative, readableHttps } from '../android/platform'
 import Modal from '../components/Modal.vue'
 import { MangaSourceService } from './sources'
 
 const props=defineProps<{open:boolean; initialUrl:string}>()
-const emit=defineEmits<{close:[]; saved:[id:string]}>()
+const emit=defineEmits<{close:[]; saved:[id:string,collect?:boolean]}>()
 const url=ref(''),title=ref(''),status=ref(''),busy=ref(false),coverFailed=ref(false)
 const result=shallowRef<Awaited<ReturnType<typeof MangaSourceService.preview>>>()
 const siteName=computed(()=>result.value?.url?new URL(result.value.url).hostname:'')
@@ -52,11 +53,18 @@ watch(()=>props.open,open=>{if(open){url.value=props.initialUrl;resetPreview()}}
 async function inspect(file?:File) {
   busy.value=true;status.value='正在取得作品資料…'
   try {
+    if(androidNative&&!file){
+      const address=readableHttps(url.value)
+      if(!address){status.value='請輸入公開 HTTPS 作品網址。';return}
+      emit('saved',await MangaSourceService.saveWork(address,new URL(address).hostname),true)
+      return
+    }
     const next=await MangaSourceService.preview(url.value,file)
     result.value=next
     status.value=next.note||''
     coverFailed.value=false
-  } finally {busy.value=false}
+  } catch {status.value='無法建立作品或讀取來源。'}
+  finally {busy.value=false}
 }
 function savedPage(event:Event) {
   const input=event.target as HTMLInputElement

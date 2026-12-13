@@ -31,6 +31,7 @@
       <p>耗時 {{ selected.ms===undefined?'執行中':millis(selected.ms) }} · Brave API {{ apiCount(selected) }}</p>
       <p>有效章節 {{ selected.statistics.validChapters??0 }} · 新增 {{ selected.statistics.newChapters??0 }} · 已保存 {{ selected.statistics.savedChapters??'未知' }}</p>
       <p>封面載入 {{ selected.statistics.coverLoaded??0 }} 張 · {{ selected.statistics.coverUpdated?'已更新封面':'封面未變更' }}<template v-if="selected.statistics.metadataUpdated"> · 已更新作品資料</template></p>
+      <p v-if="selected.statistics.nativeWebView">連結 {{ selected.statistics.scannedLinks||0 }} · 候選 {{ selected.statistics.candidateLinks||0 }} · 實際新增 {{ selected.statistics.added||0 }} · 重複 {{ selected.statistics.duplicateChapters||0 }}</p>
       <p v-if="selected.errors.length" class="muted">錯誤階段 {{ [...new Set(selected.errors.map(error=>syncStages[error.stage]))].join('、') }}</p>
       <p v-for="task in selected.tasks" :key="task.task">{{ taskNames[task.task] }} · {{ stageLabels[task.status] }}<template v-if="task.saved"> · 已保存</template></p>
       <details v-if="selected.webResults?.length||selected.coverResults?.length">
@@ -93,6 +94,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { androidNative, nativePhotobook, saveFile } from '../android/platform'
 import Modal from '../components/Modal.vue'
 import { appVersion } from '../version'
 import { clearMangaDiagnostics } from './library'
@@ -144,11 +146,10 @@ function fileFor(report:SyncReport|SyncReport[]){
   const stamp=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}-${now.toTimeString().slice(0,8).replace(/:/g,'')}`
   return new File([diagnosticJson(report)],`manga-sync-diagnostics-${stamp}.json`,{type:'application/json'})
 }
-function download(report:SyncReport|SyncReport[]){
-  const file=fileFor(report),url=URL.createObjectURL(file)
-  const link=document.createElement('a')
-  link.href=url;link.download=file.name;link.click()
-  setTimeout(()=>URL.revokeObjectURL(url),2000)
+async function download(report:SyncReport|SyncReport[]){
+  const file=fileFor(report)
+  try {await saveFile(file,file.name)}
+  catch {info.value='無法匯出診斷檔案'}
 }
 async function copy(report:SyncReport){
   const serialized=diagnosticJson(report)
@@ -165,6 +166,10 @@ async function copy(report:SyncReport){
 async function share(report:SyncReport){
   const file=fileFor(report)
   try {
+    if(androidNative) {
+      await nativePhotobook.shareText({text:await file.text(),title:'漫畫擷取診斷'})
+      return
+    }
     if(navigator.canShare?.({files:[file]})&&navigator.share) {
       await navigator.share({files:[file],title:'漫畫同步診斷'})
       return

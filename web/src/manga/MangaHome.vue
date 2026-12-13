@@ -4,7 +4,7 @@
       <h1 class="page-title">漫畫</h1>
       <span class="spacer" />
       <button class="icon-btn" aria-label="漫畫搜尋" title="漫畫搜尋" @click="searchOpen=true"><Icon name="search" /></button>
-      <button class="icon-btn" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates()"><Icon name="refresh" /></button>
+      <button class="icon-btn" v-if="!androidNative" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates()"><Icon name="refresh" /></button>
       <button class="icon-btn" aria-label="全部漫畫同步紀錄" title="全部漫畫同步紀錄" @click="historyOpen=true"><Icon name="history" /></button>
       <button class="icon-btn" aria-label="漫畫設定" title="漫畫設定" @click="settingsOpen=true"><Icon name="settings" /></button>
     </header>
@@ -301,7 +301,7 @@ async function addResult(work:Book){
   else await putBook({...work,shelf:true})
   searchOpen.value=false;tab.value='我的書架';notice.value='已加入書架'
 }
-function openImported(id:string){bookmarkOpen.value=false;tab.value='我的書架';void router.push({name:'manga-book',params:{id}})}
+function openImported(id:string,collect=false){bookmarkOpen.value=false;tab.value='我的書架';void router.push({name:'manga-book',params:{id},query:collect?{collect:'1'}:undefined})}
 function bookmarkFrom(s:Source){newTitle.value='';newUrl.value=s.url;bookmarkOpen.value=true}
 function choose(event:Event){
   const input=event.target as HTMLInputElement

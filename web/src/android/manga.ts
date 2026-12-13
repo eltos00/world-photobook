@@ -1,4 +1,5 @@
 import { nativePhotobook, readableHttps, runtimeEnvironment, type BrowserResult, type NativePosition } from './platform'
+import { chapterLink } from '../manga/sources'
 import type { Book } from '../manga/library'
 
 export type { BrowserResult }
@@ -9,11 +10,12 @@ export async function launchManga(book:Book,url?:string,restore=false):Promise<B
   const original=readableHttps(book.originalUrl||book.url||url)
   const target=readableHttps(url||original)
   if(!original||!target)throw new Error('請使用公開 HTTPS 漫畫網址。')
-  return nativePhotobook.openManga({work:book.id,original,url:target,restore})
+  return nativePhotobook.openManga({work:book.id,original,url:target,restore,autoCover:!book.cover&&!book.coverUrl,
+    chapterTitle:book.chapters.find(item=>chapterLink(item.url)===chapterLink(target))?.title})
 }
 export async function androidMangaHistory(bookId:string):Promise<{latest?:NativePosition;history:NativePosition[]}> {
   const runtime=runtimeEnvironment()
   if(runtime.kind!=='android'||!runtime.pluginAvailable)return {history:[]}
   const value=await nativePhotobook.positions({work:bookId})
-  return {latest:value.latest,history:value.history||[]}
+  return {latest:value.latestChapter||value.latest,history:value.history||[]}
 }
