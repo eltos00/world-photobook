@@ -56,6 +56,7 @@ class MangaCaptureTest {
 
     private fun record(scenario: ActivityScenario<MainActivity>, role: String) {
         evaluate(scenario, """(() => {
+          window.fixtureReports = null;
           const request = indexedDB.open('wp-manga-library', 2);
           request.onsuccess = () => {
             const db = request.result;
@@ -73,9 +74,11 @@ class MangaCaptureTest {
         }
         val entries = JSONArray(json)
         assertTrue(entries.length() > 0)
-        for (index in 0 until entries.length()) {
-            assertEquals(0, entries.getJSONObject(index).getJSONObject("statistics").getInt("apiCalls"))
-        }
+        val stats = (0 until entries.length()).map { entries.getJSONObject(it).getJSONObject("statistics") }
+        stats.forEach { assertEquals(0, it.getInt("apiCalls")) }
+        val confirmed = stats.filter { it.optInt("validChapters") == 6 }
+        if (role == "initial") assertTrue(confirmed.any { it.getInt("added") == 6 })
+        else assertTrue("需要實際更新後的診斷", confirmed.any { it.getInt("added") == 0 && it.getInt("savedChapters") == 6 })
         // 只輸出固定 CC0 驗收作品的去敏診斷。Gradle 測試完成後會卸載測試 APK。
         val encoded = Base64.encodeToString(entries.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         encoded.chunked(2600).forEachIndexed { index, block ->
