@@ -466,9 +466,9 @@ async function load(){
 }
 watch([changes,()=>props.id],load,{immediate:true})
 watch([book,()=>route.query.collect],async([current,collect])=>{
-  if(!androidNative||collect!=='1'||!current?.originalUrl||current.id!==props.id)return
+  if(!androidNative||collect!=='1'||!(current?.originalUrl||current?.url)||current.id!==props.id)return
   await router.replace({name:'manga-book',params:{id:current.id}})
-  void openNative(current.originalUrl)
+  void openNative((current.originalUrl||current.url)!)
 })
 watch(()=>props.id,id=>{nativeLatest.value=undefined;nativeHistory.value=[];nativeResult.value=undefined;void refreshNativeReading(id)},{immediate:true})
 onBeforeUnmount(()=>{revision++;release()})
@@ -620,6 +620,11 @@ async function applyCover(choice:CoverChoice){
 }
 async function check(file?:File,task?:SyncTask,forceSource=false){
   if(!book.value||checking.value)return
+  if(androidNative&&!file){
+    historyOpen.value=false
+    if(originalLink.value)void openNative(originalLink.value)
+    return
+  }
   checking.value=true
   try{
     const id=book.value.id

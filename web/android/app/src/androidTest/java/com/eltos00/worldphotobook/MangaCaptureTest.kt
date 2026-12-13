@@ -88,7 +88,8 @@ class MangaCaptureTest {
               request.onsuccess = () => {
                 const db = request.result, tx = db.transaction('books','readwrite');
                 tx.objectStore('books').put({id:'$id',title:'eltos00.github.io',url:'$root/catalog.html',
-                  originalUrl:'$root/catalog.html',shelf:true,chapters:[],read:[],bookmarks:{},positions:{},reader:{}},'$id');
+                  originalUrl:'$root/catalog.html',shelf:true,favorite:false,hidden:false,state:'new',category:'',
+                  order:1,created:1,updated:1,chapters:[],read:[],bookmarks:{},positions:{},reader:{}},'$id');
                 tx.oncomplete = () => {db.close(); location.hash='/manga/work/$id';};
               };
             })()""")
@@ -147,8 +148,24 @@ class MangaCaptureTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             waitFor("Vue 已重新啟動") { evaluate(scenario, "!!document.querySelector('.site-bottom')") == "true" }
-            evaluate(scenario, "location.hash='/manga/work/$id'")
-            press(scenario, "繼續閱讀")
+            waitFor("可重新進入漫畫書架") {
+                evaluate(scenario, """(() => {
+                  const tab = document.querySelector('.site-bottom a[href="#/manga"]');
+                  if (!tab) return false;
+                  tab.click(); return true;
+                })()""") == "true"
+            }
+            press(scenario, "擷取驗收作品")
+            waitFor("重開後作品、封面及目錄仍可顯示") {
+                evaluate(scenario, """document.querySelector('.cover img')?.naturalWidth>0
+                  && [...document.querySelectorAll('a')].some(link=>link.textContent.trim()==='第800話 ↗')""") == "true"
+            }
+            try {
+                press(scenario, "繼續閱讀")
+            } catch (error: AssertionError) {
+                val diagnostic = evaluate(scenario, """JSON.stringify({route:location.hash,labels:[...document.querySelectorAll('main button')].map(x=>x.textContent.trim()).slice(0,12)})""")
+                throw AssertionError("找不到繼續閱讀，作品頁診斷 $diagnostic", error)
+            }
             val reader = device.wait(Until.findObject(By.desc("返回漫畫書架")), 35_000)
             assertTrue(reader != null)
             waitFor("上次章節及捲動位置已恢復") {
