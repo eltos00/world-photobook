@@ -4,6 +4,7 @@
       <router-link to="/manga" class="gold">← 漫畫書架</router-link>
       <span class="spacer" />
       <button class="icon-btn" aria-label="作品同步紀錄" :title="androidNative?'擷取及同步紀錄':'作品同步紀錄'" @click="historyOpen=true"><Icon name="history" /></button>
+      <button v-if="androidNative&&originalLink" class="icon-btn" aria-label="開啟原站擷取章節" title="開啟原站擷取章節" @click="openNative(originalLink)"><Icon name="refresh" /></button>
       <button v-if="canSync&&!androidNative" class="icon-btn" aria-label="全部同步" title="全部同步" :disabled="checking" @click="check()"><Icon name="refresh" /></button>
     </div>
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>

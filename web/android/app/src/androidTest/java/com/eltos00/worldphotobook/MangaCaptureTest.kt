@@ -9,6 +9,7 @@ import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,7 +70,12 @@ class MangaCaptureTest {
             json = evaluate(scenario, "window.fixtureReports")
             json.startsWith("[")
         }
-        File(instrumentation.targetContext.filesDir, "manga-capture-$role.json").writeText(json)
+        val entries = JSONArray(json)
+        assertTrue(entries.length() > 0)
+        for (index in 0 until entries.length()) {
+            assertEquals(0, entries.getJSONObject(index).getJSONObject("statistics").getInt("apiCalls"))
+        }
+        File(instrumentation.targetContext.filesDir, "manga-capture-$role.json").writeText(entries.toString(2))
     }
 
     @Test fun importVisibleCatalogAndCoverThenReopenWithoutDuplicates() {
@@ -87,11 +93,16 @@ class MangaCaptureTest {
               };
             })()""")
             fun extract() {
+                val openAt = System.currentTimeMillis()
                 press(scenario, "原站目錄 ↗")
                 val reader = device.wait(Until.findObject(By.desc("匯入作品")), 35_000)
                 assertTrue("原生工具列可操作", reader != null)
                 val heading = device.wait(Until.findObject(By.text("擷取驗收作品")), 20_000)
                 assertTrue("已實際載入授權 HTTPS 目錄", heading != null)
+                waitFor("原站作品已完成載入") {
+                    val saved = MangaPosition.read(instrumentation.targetContext, id).optJSONObject("latest")
+                    saved?.optString("url") == "$root/catalog.html" && saved.optLong("at") >= openAt
+                }
                 reader!!.click()
                 waitFor("擷取結果顯示六個建議章節及待確認連結") {
                     evaluate(scenario, "document.body.textContent.includes('7 個候選') && document.body.textContent.includes('已選 6')") == "true"

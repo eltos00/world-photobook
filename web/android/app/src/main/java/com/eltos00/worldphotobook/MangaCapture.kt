@@ -24,7 +24,7 @@ internal object MangaCapture {
             .put("total", raw.optInt("total").coerceAtLeast(0))
         val excluded = JSONObject()
         for (reason in listOf("outside-visible-catalog", "invalid-or-navigation", "same-page", "other-work",
-            "unrecognized-label", "duplicate", "limit", "cover-permission-unconfirmed")) {
+            "unrecognized-label", "restricted-link", "duplicate", "limit", "cover-permission-unconfirmed")) {
             val count = raw.optJSONObject("excluded")?.optInt(reason) ?: 0
             if (count > 0) excluded.put(reason, count)
         }

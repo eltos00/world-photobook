@@ -16,10 +16,10 @@
   }
   result.page = safe(location.href, true)
   const robots = document.querySelector('meta[name="robots" i]')?.content || ''
-  const restricted = document.querySelector('input[type="password"], [data-paywall], .paywall-overlay, #challenge-form, [data-access="private"]')
+  const restricted = [...document.querySelectorAll('input[type="password"], [data-paywall], .paywall-overlay, #challenge-form, [data-access="private"]')].some(node => !hidden(node))
   const denied = /noarchive|nosnippet|noai|noindex/i.test(robots) ||
     document.querySelector('meta[property="og:restrictions:age"], meta[name="world-photobook-import"][content="deny"]') ||
-    restricted && !hidden(restricted) || document.querySelector('meta[itemprop="isAccessibleForFree"][content="false"]')
+    restricted || document.querySelector('meta[itemprop="isAccessibleForFree"][content="false"]')
   if (!result.page || denied) {
     result.state = 'restricted-page'
     return result
@@ -60,8 +60,12 @@
   const seen = new Set()
   for (const a of document.querySelectorAll('a[href]')) {
     result.total++
-    if (hidden(a) || a.closest('nav, header, footer, aside, [role="navigation"], .advertisement, .recommend, .related, [data-restricted]')) {
+    if (hidden(a) || a.closest('nav, header, footer, aside, [role="navigation"], .advertisement, .recommend, .related')) {
       exclude('outside-visible-catalog')
+      continue
+    }
+    if (a.closest('[data-restricted], [data-locked="true"], [aria-disabled="true"], .chapter-locked, .locked, .vip')) {
+      exclude('restricted-link')
       continue
     }
     const scope = a.closest(catalog)
