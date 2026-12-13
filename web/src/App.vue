@@ -146,7 +146,7 @@ const isOn = (to: string) => (to === '/' ? route.path === '/' : route.path.start
 // 列表頁以路徑區分快取；同頁不同查詢參數由頁面自行監聽，不會重新整頁載入
 const keyFor = (r: RouteLocationNormalizedLoaded) => {
   // 相簿以 id 區分檢視器。翻到下一張只更新網址的 i，須保留目前的檢視器與返回紀錄。
-  if (r.name === 'viewer') return r.path
+  if (r.name === 'viewer' || r.name === 'manga-book') return r.path
   const name = String(r.name)
   return ['browse', 'search', 'brave', 'agent', 'discovery', 'photos'].includes(name) ? name : r.fullPath
 }

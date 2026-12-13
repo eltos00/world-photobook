@@ -90,26 +90,26 @@ class MangaCaptureTest {
                 tx.objectStore('books').put({id:'$id',title:'eltos00.github.io',url:'$root/catalog.html',
                   originalUrl:'$root/catalog.html',shelf:true,favorite:false,hidden:false,state:'new',category:'',
                   order:1,created:1,updated:1,chapters:[],read:[],bookmarks:{},positions:{},reader:{}},'$id');
-                tx.oncomplete = () => {db.close(); location.hash='/manga/work/$id';};
+                tx.oncomplete = () => {db.close(); location.hash='/manga/work/$id?collect=1';};
               };
             })()""")
-            fun extract() {
+            fun extract(openFromBook: Boolean = true) {
                 val openAt = System.currentTimeMillis()
-                press(scenario, "原站目錄 ↗")
+                if (openFromBook) press(scenario, "原站目錄 ↗")
                 val reader = device.wait(Until.findObject(By.desc("匯入作品")), 35_000)
                 assertTrue("原生工具列可操作", reader != null)
                 val heading = device.wait(Until.findObject(By.text("擷取驗收作品")), 20_000)
                 assertTrue("已實際載入授權 HTTPS 目錄", heading != null)
                 waitFor("原站作品已完成載入") {
                     val saved = MangaPosition.read(instrumentation.targetContext, id).optJSONObject("latest")
-                    saved?.optString("url") == "$root/catalog.html" && saved.optLong("at") >= openAt
+                    saved?.optString("url") == "$root/catalog.html" && (!openFromBook || saved.optLong("at") >= openAt)
                 }
                 reader!!.click()
                 waitFor("擷取結果顯示六個建議章節及待確認連結") {
                     evaluate(scenario, "document.body.textContent.includes('7 個候選') && document.body.textContent.includes('已選 6')") == "true"
                 }
             }
-            extract()
+            extract(openFromBook = false)
             evaluate(scenario, """(() => {
               function set(label, value, event){
                 const field=[...document.querySelectorAll('label')].find(node=>node.textContent.trim().startsWith(label)).querySelector('input,select');
