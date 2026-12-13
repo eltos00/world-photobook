@@ -6,7 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import java.io.File
+import android.util.Base64
+import android.util.Log
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
@@ -75,7 +76,11 @@ class MangaCaptureTest {
         for (index in 0 until entries.length()) {
             assertEquals(0, entries.getJSONObject(index).getJSONObject("statistics").getInt("apiCalls"))
         }
-        File(instrumentation.targetContext.filesDir, "manga-capture-$role.json").writeText(entries.toString(2))
+        // 只輸出固定 CC0 驗收作品的去敏診斷。Gradle 測試完成後會卸載測試 APK。
+        val encoded = Base64.encodeToString(entries.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        encoded.chunked(2600).forEachIndexed { index, block ->
+            Log.i("WpMangaEvidence", "WP_CAPTURE_$role $index $block")
+        }
     }
 
     @Test fun importVisibleCatalogAndCoverThenReopenWithoutDuplicates() {
