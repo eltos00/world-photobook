@@ -141,6 +141,31 @@ class MangaCaptureTest {
                 evaluate(scenario, "document.body.textContent.includes('已新增 0 章')") == "true"
             }
             record(scenario, "repeat")
+            press(scenario, "原站目錄 ↗")
+            val setCover = device.wait(Until.findObject(By.desc("設定封面")), 35_000)
+            assertTrue("原生工具列可手動指定封面", setCover != null)
+            val image = device.wait(Until.findObject(By.desc("驗收作品封面")), 15_000)
+                ?: device.findObject(By.text("驗收作品封面"))
+            assertTrue("原站封面已顯示在 Android WebView", image != null)
+            setCover!!.click()
+            image!!.longClick()
+            val confirm = device.wait(Until.findObject(By.text("設為封面")), 10_000)
+            assertTrue("長按載入的圖片會詢問使用權限", confirm != null)
+            confirm!!.click()
+            waitFor("手動封面經過載入驗證並保存") {
+                evaluate(scenario, "document.body.textContent.includes('已更新作品封面。')") == "true"
+            }
+            evaluate(scenario, """(() => {
+              const request = indexedDB.open('wp-manga-library', 2);
+              request.onsuccess = () => {
+                const db = request.result;
+                const book = db.transaction('books').objectStore('books').get('$id');
+                book.onsuccess = () => { window.fixtureCoverLocked = book.result?.webCover?.manual; db.close(); };
+              };
+            })()""")
+            waitFor("手動選擇的網頁封面已鎖定") {
+                evaluate(scenario, "window.fixtureCoverLocked") == "true"
+            }
             press(scenario, "第800話 ↗")
             val reader = device.wait(Until.findObject(By.desc("返回漫畫書架")), 35_000)
             assertTrue(reader != null)
