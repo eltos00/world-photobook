@@ -56,6 +56,7 @@ class MangaCaptureTest {
 
     private fun record(scenario: ActivityScenario<MainActivity>, role: String) {
         evaluate(scenario, """(() => {
+          window.fixtureReports = null;
           const request = indexedDB.open('wp-manga-library', 2);
           request.onsuccess = () => {
             const db = request.result;
@@ -73,9 +74,11 @@ class MangaCaptureTest {
         }
         val entries = JSONArray(json)
         assertTrue(entries.length() > 0)
-        for (index in 0 until entries.length()) {
-            assertEquals(0, entries.getJSONObject(index).getJSONObject("statistics").getInt("apiCalls"))
-        }
+        val stats = (0 until entries.length()).map { entries.getJSONObject(it).getJSONObject("statistics") }
+        stats.forEach { assertEquals(0, it.getInt("apiCalls")) }
+        val confirmed = stats.filter { it.optInt("validChapters") == 6 }
+        if (role == "initial") assertTrue(confirmed.any { it.getInt("added") == 6 })
+        else assertTrue("需要實際更新後的診斷", confirmed.any { it.getInt("added") == 0 && it.getInt("savedChapters") == 6 })
         // 只輸出固定 CC0 驗收作品的去敏診斷。Gradle 測試完成後會卸載測試 APK。
         val encoded = Base64.encodeToString(entries.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         encoded.chunked(2600).forEachIndexed { index, block ->
@@ -101,8 +104,17 @@ class MangaCaptureTest {
             fun extract(openFromBook: Boolean = true) {
                 val openAt = System.currentTimeMillis()
                 if (openFromBook) press(scenario, "原站目錄 ↗")
-                val reader = device.wait(Until.findObject(By.desc("匯入作品")), 35_000)
-                assertTrue("原生工具列可操作", reader != null)
+                var reader = device.wait(Until.findObject(By.desc("匯入作品")), 22_000)
+                if (reader == null) {
+                    device.findObject(By.desc("展開工具列"))?.click()
+                    reader = device.wait(Until.findObject(By.desc("匯入作品")), 1_500)
+                }
+                if (reader == null) {
+                    // Activity 回到 Vue 後，封面與診斷仍可能正寫入，等待後重新點選一次。
+                    press(scenario, "原站目錄 ↗")
+                    reader = device.wait(Until.findObject(By.desc("匯入作品")), 28_000)
+                }
+                assertTrue("原生工具列可操作（從作品頁開啟：$openFromBook）", reader != null)
                 val heading = device.wait(Until.findObject(By.text("擷取驗收作品")), 20_000)
                 assertTrue("已實際載入授權 HTTPS 目錄", heading != null)
                 waitFor("原站作品已完成載入") {
@@ -138,6 +150,31 @@ class MangaCaptureTest {
                 evaluate(scenario, "document.body.textContent.includes('已新增 0 章')") == "true"
             }
             record(scenario, "repeat")
+            press(scenario, "原站目錄 ↗")
+            val setCover = device.wait(Until.findObject(By.desc("設定封面")), 35_000)
+            assertTrue("原生工具列可手動指定封面", setCover != null)
+            val image = device.wait(Until.findObject(By.desc("驗收作品封面")), 15_000)
+                ?: device.findObject(By.text("驗收作品封面"))
+            assertTrue("原站封面已顯示在 Android WebView", image != null)
+            setCover!!.click()
+            image!!.longClick()
+            val confirm = device.wait(Until.findObject(By.text("設為封面")), 10_000)
+            assertTrue("長按載入的圖片會詢問使用權限", confirm != null)
+            confirm!!.click()
+            waitFor("手動封面經過載入驗證並保存") {
+                evaluate(scenario, "document.body.textContent.includes('已更新作品封面。')") == "true"
+            }
+            evaluate(scenario, """(() => {
+              const request = indexedDB.open('wp-manga-library', 2);
+              request.onsuccess = () => {
+                const db = request.result;
+                const book = db.transaction('books').objectStore('books').get('$id');
+                book.onsuccess = () => { window.fixtureCoverLocked = book.result?.webCover?.manual; db.close(); };
+              };
+            })()""")
+            waitFor("手動選擇的網頁封面已鎖定") {
+                evaluate(scenario, "window.fixtureCoverLocked") == "true"
+            }
             press(scenario, "第800話 ↗")
             val reader = device.wait(Until.findObject(By.desc("返回漫畫書架")), 35_000)
             assertTrue(reader != null)
