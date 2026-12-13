@@ -36,7 +36,7 @@ class MangaBrowserActivity : AppCompatActivity() {
     private val preferences by lazy { getSharedPreferences("manga-controls", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private val gold = 0xffe9c46a.toInt()
-    private val names = listOf("返回漫畫書架", "記錄閱讀位置", "原站章節目錄", "網頁返回", "重新整理", "全螢幕", "隱藏工具列", "閱讀設定")
+    private val names = listOf("返回漫畫書架", "記錄閱讀位置", "原站章節目錄", "網頁返回", "重新整理", "全螢幕", "隱藏工具列", "閱讀設定", "擷取章節", "設定封面", "匯入作品")
     private lateinit var root: FrameLayout
     private lateinit var browser: WebView
     private lateinit var controls: LinearLayout
@@ -57,6 +57,10 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var restoreResult = "chapter-only"
     private var requestResult = "loading"
     private var fullscreen = false
+    private val collectScript by lazy { assets.open("manga-collect.js").bufferedReader().use { it.readText() } }
+    private var coverCapture: JSONObject? = null
+    private var manualCover = false
+    private var collecting = false
     private val savePending = Runnable { save() }
     private val resize = View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> place() }
 
@@ -71,7 +75,10 @@ class MangaBrowserActivity : AppCompatActivity() {
         }
         work = requireNotNull(requestedWork)
         original = originalLink
-        val previous = MangaPosition.read(this, work).optJSONObject("latest")
+        val stored = MangaPosition.read(this, work)
+        val history = stored.optJSONArray("history")
+        val previous = (0 until (history?.length() ?: 0)).asSequence().mapNotNull { history?.optJSONObject(it) }
+            .firstOrNull { it.optString("url") == url } ?: stored.optJSONObject("latest")
         if (intent.getBooleanExtra("restore", false) && previous?.optString("url") == url) {
             restoreUrl = url
             restoreY = previous.optInt("scrollY").coerceAtLeast(0)
@@ -87,6 +94,21 @@ class MangaBrowserActivity : AppCompatActivity() {
                     handler.postDelayed(savePending, 600)
                 }
             }
+        }
+        browser.setOnLongClickListener {
+            if (!manualCover) return@setOnLongClickListener false
+            val image = browser.hitTestResult
+            if (image.type !in setOf(WebView.HitTestResult.IMAGE_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
+                Toast.makeText(this, "請長按目前已載入的圖片", Toast.LENGTH_SHORT).show()
+                return@setOnLongClickListener true
+            }
+            val url = MangaPosition.savedUrl(image.extra) ?: return@setOnLongClickListener true
+            manualCover = false
+            AlertDialog.Builder(this).setTitle("設定作品封面")
+                .setMessage("確認你有權使用這張公開圖片。儲存後會鎖定手動封面。")
+                .setPositiveButton("設為封面") { _, _ -> collect("cover", url) }
+                .setNegativeButton("取消", null).show()
+            true
         }
         browser.settings.apply {
             javaScriptEnabled = true
@@ -146,6 +168,9 @@ class MangaBrowserActivity : AppCompatActivity() {
                 completed = true
                 requestResult = "loaded"
                 currentTitle = currentTitle ?: view.title?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+                if (intent.getBooleanExtra("autoCover", false) && MangaCapture.sameWork(effectiveUrl, original)) {
+                    handler.postDelayed({ if (lastUrl == effectiveUrl && !collecting) collect("auto") }, 750)
+                }
                 if (restoreUrl == effectiveUrl && restoreY > 0) {
                     restoreUrl = null
                     scheduleRestore(effectiveUrl, restoreY)
@@ -273,11 +298,14 @@ class MangaBrowserActivity : AppCompatActivity() {
         val title = pageTitle()
         // 無法識別章節時仍保存 URL／標題，並以 identified=false 標記未識別。
         val identity = PublicCatalog.identifyChapter(title, url)
+        val catalog = MangaCapture.sameWork(url, original)
+        val importedChapter = if (url == intent.getStringExtra("url") && !catalog)
+            intent.getStringExtra("chapterTitle") else null
         val written = MangaPosition.write(this, work, JSONObject().put("workId", work).put("url", url)
             .put("original", MangaPosition.savedUrl(original)).put("title", title)
-            .put("chapter", identity.chapter)
+            .put("chapter", importedChapter ?: identity.chapter)
             .put("chapterNumber", identity.chapterNumber)
-            .put("identified", identity.identified)
+            .put("catalog", catalog).put("identified", importedChapter != null || identity.identified)
             .put("navigationCount", navigationCount).put("httpStatus", httpStatus)
             .put("page", JSONObject.NULL).put("scrollY", browser.scrollY.coerceAtLeast(0))
             .put("mode", if (browser.scrollY > 0) "scroll" else "chapter-only")
@@ -312,7 +340,42 @@ class MangaBrowserActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun leave(shelf: Boolean) {
+    private fun collect(mode: String, selectedImage: String = "") {
+        if (collecting || isFinishing || isDestroyed) return
+        val page = MangaPosition.savedUrl(browser.url)
+        val started = android.os.SystemClock.elapsedRealtime()
+        if (!completed || page == null || !MangaCapture.sameWork(page, original)) {
+            if (mode != "auto") {
+                val info = JSONObject().put("mode", mode)
+                    .put("state", if (!completed) "page-not-loaded" else "open-work-catalog")
+                    .put("page", MangaPosition.diagnosticUrl(page)).put("ms", 0)
+                if (completed) Toast.makeText(this, "請先開啟這部作品的原站目錄", Toast.LENGTH_SHORT).show()
+                coverCapture = info
+            }
+            return
+        }
+        collecting = true
+        val script = collectScript + "(" + JSONObject.quote(mode) + "," + JSONObject.quote(selectedImage) + ")"
+        browser.evaluateJavascript(script) { value ->
+            collecting = false
+            if (isFinishing || isDestroyed || page != browser.url || !completed) return@evaluateJavascript
+            val captured = runCatching {
+                val raw = JSONObject(value)
+                if (raw.optString("page") == page || raw.optString("state") == "restricted-page")
+                    MangaCapture.sanitize(raw, page, mode) else null
+            }.getOrNull() ?: JSONObject().put("mode", mode).put("state", "unreadable-dom")
+            captured.put("ms", android.os.SystemClock.elapsedRealtime() - started)
+                .put("loaded", requestResult).put("diagnosticUrl", MangaPosition.diagnosticUrl(page))
+            if (mode == "auto") coverCapture = captured
+            else {
+                if (mode == "chapters" && coverCapture?.optString("mode") == "auto")
+                    captured.put("covers", coverCapture?.optJSONArray("covers"))
+                leave(false, captured)
+            }
+        }
+    }
+
+    private fun leave(shelf: Boolean, capture: JSONObject? = coverCapture) {
         val saved = saveNow()
         val identity = currentIdentity()
         val title = pageTitle().takeIf { it.isNotEmpty() }
@@ -326,7 +389,9 @@ class MangaBrowserActivity : AppCompatActivity() {
             .putExtra("saveResult", saveResult)
             .putExtra("restoreResult", restoreResult)
             .putExtra("httpStatus", httpStatus)
-            .putExtra("title", title))
+            .putExtra("title", title)
+            .putExtra("captureId", capture?.let { MangaCapture.store(this, it) })
+            .putExtra("captureHandoffFailed", capture != null))
         finish()
     }
 
@@ -338,8 +403,12 @@ class MangaBrowserActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private fun order() = preferences.getString("order", "0,1,2,3,4,5,6,7")!!
-        .split(',').mapNotNull { it.toIntOrNull()?.takeIf { item -> item in names.indices } }.distinct()
+    private fun order(): List<Int> {
+        val defaults = listOf(0, 8, 10, 1, 2, 3, 4, 5, 6, 9, 7)
+        val order = preferences.getString("order", "")!!.split(',')
+            .mapNotNull { it.toIntOrNull()?.takeIf { index -> index in names.indices } }
+        return (order + defaults).distinct()
+    }
     private fun visible(index: Int) = preferences.getBoolean("tool-$index", true)
 
     private fun tile(label: String, symbol: String, size: Int, action: () -> Unit): TextView {
@@ -399,7 +468,7 @@ class MangaBrowserActivity : AppCompatActivity() {
         if (!collapsed) {
             val scroller = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false }
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val symbols = listOf("⌂", "◇", "☰", "‹", "⟳", "⛶", "−", "⚙")
+            val symbols = listOf("⌂", "◇", "☰", "‹", "⟳", "⛶", "−", "⚙", "☷", "▣", "⇣")
             for (item in order().filter(::visible)) buttons.addView(tile(names[item], symbols[item], size) { runTool(item) })
             scroller.addView(buttons)
             val maxHeight = (resources.displayMetrics.heightPixels - dp(size + 72)).coerceAtLeast(dp(size * 2))
@@ -433,6 +502,12 @@ class MangaBrowserActivity : AppCompatActivity() {
             }
             6 -> { preferences.edit().putBoolean("collapsed", true).apply(); renderTools() }
             7 -> settings()
+            8 -> collect("chapters")
+            9 -> {
+                manualCover = true
+                Toast.makeText(this, "長按作品頁上的封面圖片", Toast.LENGTH_SHORT).show()
+            }
+            10 -> collect("work")
         }
     }
 

@@ -4,7 +4,7 @@
       <h1 class="page-title">漫畫</h1>
       <span class="spacer" />
       <button class="icon-btn" aria-label="漫畫搜尋" title="漫畫搜尋" @click="searchOpen=true"><Icon name="search" /></button>
-      <button class="icon-btn" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates()"><Icon name="refresh" /></button>
+      <button class="icon-btn" v-if="!androidNative" aria-label="檢查漫畫更新" title="檢查漫畫更新" :disabled="checking" @click="checkUpdates()"><Icon name="refresh" /></button>
       <button class="icon-btn" aria-label="全部漫畫同步紀錄" title="全部漫畫同步紀錄" @click="historyOpen=true"><Icon name="history" /></button>
       <button class="icon-btn" aria-label="漫畫設定" title="漫畫設定" @click="settingsOpen=true"><Icon name="settings" /></button>
     </header>
@@ -94,7 +94,7 @@
     <Modal :open="settingsOpen" title="漫畫設定" @close="settingsOpen=false">
       <label>書架排列<select v-model="prefs.layout" class="select"><option value="2">兩欄</option><option value="3">三欄</option><option value="4">四欄</option><option value="list">清單</option></select></label>
       <label>排序<select v-model="prefs.sort" class="select"><option value="recent">最近閱讀</option><option value="updated">最近更新</option><option value="title">名稱</option><option value="manual">自訂排序</option></select></label>
-      <label><input type="checkbox" v-model="prefs.autoCheck"> 開啟漫畫分頁時檢查更新</label>
+      <label v-if="!androidNative"><input type="checkbox" v-model="prefs.autoCheck"> 開啟漫畫分頁時檢查更新</label>
       <label>漫畫快取容量<select v-model.number="prefs.cacheMB" class="select"><option value="128">128 MB</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option><option value="2048">2 GB</option></select></label>
       <button class="btn" @click="clearCache">清除漫畫快取</button>
     </Modal>
@@ -231,12 +231,16 @@ async function load(){
 watch(changes,load)
 watch(prefs, value=>setShelfSettings(value),{deep:true})
 watch(()=>prefs.value.cacheMB,value=>{void trimMangaCache(value).catch(()=>{notice.value='無法調整漫畫快取'})})
-onMounted(async()=>{await load();if(prefs.value.autoCheck&&Date.now()-lastCheck.value>=15*60_000) await checkUpdates(true)})
+onMounted(async()=>{await load();if(!androidNative&&prefs.value.autoCheck&&Date.now()-lastCheck.value>=15*60_000) await checkUpdates(true)})
 onBeforeUnmount(()=>{revision++;clearCovers();cancelHold()})
 
 async function retrySync(id:string){
   const book=books.value.find(item=>item.id===id)
   if(!book||checking.value)return
+  if(androidNative){
+    if(book.originalUrl||book.url)openImported(book.id,true)
+    return
+  }
   checking.value=true
   try {
     const result=await MangaSourceService.syncWork(book,sources.value,status=>{notice.value=status})
@@ -301,7 +305,7 @@ async function addResult(work:Book){
   else await putBook({...work,shelf:true})
   searchOpen.value=false;tab.value='我的書架';notice.value='已加入書架'
 }
-function openImported(id:string){bookmarkOpen.value=false;tab.value='我的書架';void router.push({name:'manga-book',params:{id}})}
+function openImported(id:string,collect=false){bookmarkOpen.value=false;tab.value='我的書架';void router.push({name:'manga-book',params:{id},query:collect?{collect:'1'}:undefined})}
 function bookmarkFrom(s:Source){newTitle.value='';newUrl.value=s.url;bookmarkOpen.value=true}
 function choose(event:Event){
   const input=event.target as HTMLInputElement

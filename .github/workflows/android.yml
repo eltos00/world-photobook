@@ -47,7 +47,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd web/android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
+          script: bash web/scripts/run-android-capture-tests.sh
         env:
           WP_BUILD_COMMIT: ${{ github.sha }}
       - uses: actions/upload-artifact@v4
@@ -61,6 +61,7 @@ jobs:
           path: |
             web/android/app/build/reports/tests/
             web/android/app/build/reports/androidTests/
+            web/android/android-diagnostics/
   publish:
     if: startsWith(github.ref, 'refs/tags/android-v')
     needs: build
@@ -108,7 +109,17 @@ jobs:
           (cd web/android && ./gradlew --no-daemon :app:assembleRelease)
           apk="world-photobook-${tag}.apk"
           cp web/android/app/build/outputs/apk/release/app-release.apk "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$apksigner" verify --print-certs "$apk"
+          download_dir="$(mktemp -d)"
+          gh release download android-v9.0.1 --pattern 'world-photobook-9.0.1.apk' --dir "$download_dir"
+          previous="$download_dir/world-photobook-9.0.1.apk"
+          fingerprint() { "$apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+          package_id() { "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
+          test -n "$(fingerprint "$previous")"
+          test "$(fingerprint "$apk")" = "$(fingerprint "$previous")"
+          test "$(package_id "$apk")" = com.eltos00.worldphotobook
+          test "$(package_id "$apk")" = "$(package_id "$previous")"
           sha256sum "$apk" > "$apk.sha256"
           # tag 可能由 GitHub 介面建立 Release 時一併產生，此時改上傳到既有 Release。
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then

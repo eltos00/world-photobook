@@ -23,18 +23,24 @@ export type NativePosition={
   workId:string;url:string;original?:string;title:string;chapter?:string;chapterNumber?:string
   page:null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
 }
+export type MangaCaptureResult={
+  mode?:'auto'|'chapters'|'cover'|'work';state:string;loaded?:string;page?:string;diagnosticUrl?:string
+  title?:string;total?:number;ms?:number;excluded?:Record<string,number>
+  links?:{url:string;title:string;suggested:boolean}[]
+  covers?:{url:string;kind:'original'|'thumbnail'|'preview';license?:string;credit?:string}[]
+}
 export type BrowserResult={shelf:boolean;saved:boolean;load:string;restore:string;url?:string;
   navigationCount?:number;chapter?:string;chapterNumber?:string|number;identified?:boolean;
-  saveResult?:string;restoreResult?:string;httpStatus?:number;title?:string}
+  saveResult?:string;restoreResult?:string;httpStatus?:number;title?:string;capture?:MangaCaptureResult}
 // 原生公開目錄讀取結果：任何 HTTP 狀態都 resolve，body 僅 2xx 且 html/json 時提供；
 // 失敗（invalid-url/timeout/network/too-large）以 reject 的 error.code 回報。
 export type NativeCatalogResult={status:number;contentType:string;body?:string;bytes:number;ms:number;
   redirect:'none'|'blocked';redirectUrl?:string;finalUrl:string;transport:'android-native'}
 export type NativeInfo={version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}
 export type PhotobookNative={
-  openManga(input:{work:string;original:string;url:string;restore:boolean}):Promise<BrowserResult>
+  openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;chapterTitle?:string}):Promise<BrowserResult>
   fetchPublicCatalog(input:{url:string}):Promise<NativeCatalogResult>
-  positions(input:{work:string}):Promise<{latest?:NativePosition;history?:NativePosition[]}>
+  positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;history?:NativePosition[]}>
   immersive(input:{enabled:boolean}):Promise<void>
   mangaControls(input:{volumeKeys:boolean;wake:boolean}):Promise<void>
   info():Promise<NativeInfo>
