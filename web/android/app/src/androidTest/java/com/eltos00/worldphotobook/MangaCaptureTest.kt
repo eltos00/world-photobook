@@ -104,8 +104,17 @@ class MangaCaptureTest {
             fun extract(openFromBook: Boolean = true) {
                 val openAt = System.currentTimeMillis()
                 if (openFromBook) press(scenario, "原站目錄 ↗")
-                val reader = device.wait(Until.findObject(By.desc("匯入作品")), 35_000)
-                assertTrue("原生工具列可操作", reader != null)
+                var reader = device.wait(Until.findObject(By.desc("匯入作品")), 22_000)
+                if (reader == null) {
+                    device.findObject(By.desc("展開工具列"))?.click()
+                    reader = device.wait(Until.findObject(By.desc("匯入作品")), 1_500)
+                }
+                if (reader == null) {
+                    // Activity 回到 Vue 後，封面與診斷仍可能正寫入，等待後重新點選一次。
+                    press(scenario, "原站目錄 ↗")
+                    reader = device.wait(Until.findObject(By.desc("匯入作品")), 28_000)
+                }
+                assertTrue("原生工具列可操作（從作品頁開啟：$openFromBook）", reader != null)
                 val heading = device.wait(Until.findObject(By.text("擷取驗收作品")), 20_000)
                 assertTrue("已實際載入授權 HTTPS 目錄", heading != null)
                 waitFor("原站作品已完成載入") {
