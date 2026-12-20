@@ -73,14 +73,25 @@ class AndroidSmokeTest {
                 activity.startActivity(Intent(activity, PhotoSiteActivity::class.java)
                     .putExtra("url", "https://eltos00.github.io/world-photobook/android-capture-verification/catalog.html"))
             }
-            val link = device.wait(Until.findObject(By.text("第1話")), 35_000)
-            assertTrue("原站目錄", link != null)
-            link!!.click()
-            assertTrue(device.wait(Until.hasObject(By.text("擷取驗收作品 第1話")), 20_000))
+            // 目錄有兩個同名連結。等封面排版完成，再按實際可見的第一個連結。
+            val first = By.text("第1話")
+            val heading = By.text("擷取驗收作品 第1話")
+            assertTrue("原站目錄", device.wait(Until.hasObject(first), 35_000))
+            device.waitForIdle(5_000)
+            for (attempt in 1..3) {
+                if (device.hasObject(heading)) break
+                val rect = device.findObjects(first).map { it.visibleBounds }
+                    .filter { !it.isEmpty }.minByOrNull { it.top }
+                if (rect != null) device.click(rect.centerX(), rect.centerY())
+                if (device.wait(Until.hasObject(heading), 8_000)) break
+            }
+            assertTrue("點擊後應顯示章節標題：" + device.findObjects(By.text(java.util.regex.Pattern.compile(".+"))).take(12).map { it.text },
+                device.hasObject(heading))
+            device.waitForIdle(5_000)
             device.pressBack()
-            assertTrue(device.wait(Until.hasObject(By.text("第1話")), 15_000))
+            assertTrue("返回目錄", device.wait(Until.hasObject(first), 15_000))
             device.findObject(By.text("關閉")).click()
-            assertTrue(device.wait(Until.gone(By.text("上頁")), 12_000))
+            assertTrue("關閉原站", device.wait(Until.gone(By.text("上頁")), 12_000))
         }
     }
 
