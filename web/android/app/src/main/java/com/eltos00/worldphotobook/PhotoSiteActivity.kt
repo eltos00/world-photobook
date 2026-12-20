@@ -15,6 +15,7 @@ import java.net.URI
 // 獨立程序直接顯示原站，沒有 Capacitor 橋接、網頁注入或圖片代理。
 class PhotoSiteActivity : AppCompatActivity() {
     private lateinit var page: WebView
+    private fun site(url: String) = URI(url).host.lowercase().removePrefix("www.").removePrefix("m.")
     private fun previous() {
         if (page.canGoBack()) page.goBack() else finish()
     }
@@ -23,7 +24,7 @@ class PhotoSiteActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val home = MangaPosition.publicUrl(intent.getStringExtra("url")) ?: return finish()
-        val host = URI(home).host.lowercase().removePrefix("www.")
+        val host = site(home)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
@@ -59,7 +60,9 @@ class PhotoSiteActivity : AppCompatActivity() {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 javaScriptCanOpenWindowsAutomatically = false
-                setSupportMultipleWindows(false)
+                setSupportMultipleWindows(true)
+                setGeolocationEnabled(false)
+                safeBrowsingEnabled = true
                 setSupportZoom(true)
                 builtInZoomControls = true
                 displayZoomControls = false
@@ -67,11 +70,13 @@ class PhotoSiteActivity : AppCompatActivity() {
                 loadWithOverviewMode = true
             }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-            webViewClient = object : WebViewClient() {
+            webChromeClient = ReaderChrome()
+            webViewClient = object : ReaderClient() {
+                init { install(this@apply) }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = MangaPosition.publicUrl(request.url.toString())
                     if (!request.isForMainFrame) return url == null
-                    if (url != null && URI(url).host.lowercase().removePrefix("www.") == host) return false
+                    if (url != null && site(url) == host) return false
                     Toast.makeText(this@PhotoSiteActivity,"僅開啟本站 HTTPS 連結",Toast.LENGTH_SHORT).show()
                     return true
                 }
@@ -80,7 +85,9 @@ class PhotoSiteActivity : AppCompatActivity() {
                     status.text = android.net.Uri.parse(url).host ?: "載入中"
                 }
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (view.url == url) status.contentDescription = "已開啟 " + view.title.orEmpty().take(100)
+                    if (view.url != url) return
+                    protectLinks(view)
+                    status.contentDescription = "已開啟 " + view.title.orEmpty().take(100)
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) status.text = "載入失敗，請重整"
