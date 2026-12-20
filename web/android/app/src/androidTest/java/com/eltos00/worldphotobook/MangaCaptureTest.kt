@@ -85,7 +85,8 @@ class MangaCaptureTest {
 
     @Test fun importVisibleCatalogAndCoverThenReopenWithoutDuplicates() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            waitFor("Vue 主畫面啟動") { evaluate(scenario, "!!document.querySelector('.site-bottom')") == "true" }
+            // 等候首次訪客路由完成，避免啟動時的 /people 覆蓋測試深層連結。
+            waitFor("Vue 主畫面啟動") { evaluate(scenario, "location.hash === '#/people' && !!document.querySelector('.site-bottom')") == "true" }
             evaluate(scenario, """(() => {
               const request = indexedDB.open('wp-manga-library', 2);
               request.onupgradeneeded = () => ['books','sources','pages','cache','sync-diagnostics']
@@ -102,7 +103,8 @@ class MangaCaptureTest {
                 val openAt = System.currentTimeMillis()
                 if (openFromBook) press(scenario, "原站目錄 ↗")
                 val reader = device.wait(Until.findObject(By.desc("匯入作品")), 35_000)
-                assertTrue("原生工具列可操作", reader != null)
+                if (reader == null) throw AssertionError("原生工具列未出現，作品頁=" +
+                    evaluate(scenario, "JSON.stringify([location.hash,document.querySelector('main h1')?.textContent])"))
                 val heading = device.wait(Until.findObject(By.text("擷取驗收作品")), 20_000)
                 assertTrue("已實際載入授權 HTTPS 目錄", heading != null)
                 waitFor("原站作品已完成載入") {

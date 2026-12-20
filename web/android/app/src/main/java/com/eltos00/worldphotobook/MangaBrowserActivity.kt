@@ -35,8 +35,9 @@ import kotlin.math.abs
 class MangaBrowserActivity : AppCompatActivity() {
     private val preferences by lazy { getSharedPreferences("manga-controls", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
+    private val adHosts = listOf("doubleclick.net","googlesyndication.com","googleadservices.com","popads.net","popcash.net","adsterra.com")
     private val gold = 0xffe9c46a.toInt()
-    private val names = listOf("返回漫畫書架", "記錄閱讀位置", "原站章節目錄", "網頁返回", "重新整理", "全螢幕", "隱藏工具列", "閱讀設定", "擷取章節", "設定封面", "匯入作品")
+    private val names = listOf("返回漫畫書架", "記錄閱讀位置", "原站章節目錄", "網頁返回", "重新整理", "全螢幕", "隱藏工具列", "閱讀設定", "擷取章節", "設定封面", "匯入作品", "只看漫畫")
     private lateinit var root: FrameLayout
     private lateinit var browser: WebView
     private lateinit var controls: LinearLayout
@@ -58,6 +59,21 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var requestResult = "loading"
     private var fullscreen = false
     private val collectScript by lazy { assets.open("manga-collect.js").bufferedReader().use { it.readText() } }
+    private val focusScript by lazy { assets.open("manga-focus.js").bufferedReader().use { it.readText() } }
+    private var focus = true
+    private fun applyFocus(notify: Boolean = false) {
+        browser.evaluateJavascript("$focusScript($focus)") { value ->
+            if (notify && !isFinishing) {
+                val message = when {
+                    !focus -> "已恢復原站排版，仍阻擋彈窗"
+                    value == "true" -> "只看漫畫已開啟"
+                    else -> "已開啟，辨識到漫畫頁面後自動精簡"
+                }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private var coverCapture: JSONObject? = null
     private var manualCover = false
     private var collecting = false
@@ -74,6 +90,7 @@ class MangaBrowserActivity : AppCompatActivity() {
             return
         }
         work = requireNotNull(requestedWork)
+        focus = preferences.getBoolean("focus-$work",true)
         original = originalLink
         val stored = MangaPosition.read(this, work)
         val history = stored.optJSONArray("history")
@@ -117,7 +134,7 @@ class MangaBrowserActivity : AppCompatActivity() {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
+            setSupportMultipleWindows(true)
             setGeolocationEnabled(false)
             setSupportZoom(true)
             builtInZoomControls = true
@@ -136,6 +153,19 @@ class MangaBrowserActivity : AppCompatActivity() {
         }
         // 只接收標題通知，不向第三方頁面暴露任何 JS bridge／API key／本機資料。
         browser.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView, dialog: Boolean, gesture: Boolean, message: android.os.Message) = false
+            override fun onJsAlert(view: WebView, url: String, message: String, result: android.webkit.JsResult): Boolean {
+                result.cancel()
+                return true
+            }
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: android.webkit.JsResult): Boolean {
+                result.cancel()
+                return true
+            }
+            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: android.webkit.JsPromptResult): Boolean {
+                result.cancel()
+                return true
+            }
             override fun onReceivedTitle(view: WebView, title: String?) {
                 val cleaned = title?.trim()?.take(200)?.takeIf { it.isNotEmpty() } ?: return
                 if (cleaned == currentTitle) return
@@ -147,8 +177,18 @@ class MangaBrowserActivity : AppCompatActivity() {
             }
         }
         browser.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                MangaPosition.publicUrl(request.url.toString()) == null
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (MangaPosition.publicUrl(request.url.toString()) == null) return true
+                if (!request.isForMainFrame) return false
+                fun site(address: String) = java.net.URI(address).host.lowercase().removePrefix("www.").removePrefix("m.")
+                val destination = site(request.url.toString())
+                return destination != site(url) && destination != site(original)
+            }
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                val host = request.url.host?.lowercase() ?: return null
+                if (adHosts.none { host == it || host.endsWith(".$it") }) return null
+                return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(byteArrayOf()))
+            }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 handler.removeCallbacks(savePending)
                 cancelRestore("scroll-interrupted")
@@ -167,6 +207,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 lastUrl = effectiveUrl
                 completed = true
                 requestResult = "loaded"
+                applyFocus()
                 currentTitle = currentTitle ?: view.title?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
                 if (intent.getBooleanExtra("autoCover", false) && MangaCapture.sameWork(effectiveUrl, original)) {
                     handler.postDelayed({ if (lastUrl == effectiveUrl && !collecting) collect("auto") }, 750)
@@ -404,7 +445,7 @@ class MangaBrowserActivity : AppCompatActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun order(): List<Int> {
-        val defaults = listOf(0, 8, 10, 1, 2, 3, 4, 5, 6, 9, 7)
+        val defaults = listOf(0, 8, 10, 11, 1, 2, 3, 4, 5, 6, 9, 7)
         val order = preferences.getString("order", "")!!.split(',')
             .mapNotNull { it.toIntOrNull()?.takeIf { index -> index in names.indices } }
         return (order + defaults).distinct()
@@ -468,8 +509,8 @@ class MangaBrowserActivity : AppCompatActivity() {
         if (!collapsed) {
             val scroller = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false }
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val symbols = listOf("⌂", "◇", "☰", "‹", "⟳", "⛶", "−", "⚙", "☷", "▣", "⇣")
-            for (item in order().filter(::visible)) buttons.addView(tile(names[item], symbols[item], size) { runTool(item) })
+            val symbols = listOf("⌂", "◇", "☰", "‹", "⟳", "⛶", "−", "⚙", "☷", "▣", "⇣", "淨")
+            for (item in order().filter(::visible)) buttons.addView(tile(if (item == 11 && focus) "恢復原站排版" else names[item], if (item == 11 && focus) "原" else symbols[item], size) { runTool(item) })
             scroller.addView(buttons)
             val maxHeight = (resources.displayMetrics.heightPixels - dp(size + 72)).coerceAtLeast(dp(size * 2))
             scroller.layoutParams = LinearLayout.LayoutParams(dp(size), minOf(maxHeight, dp((size + 3) * buttons.childCount)))
@@ -508,6 +549,12 @@ class MangaBrowserActivity : AppCompatActivity() {
                 Toast.makeText(this, "長按作品頁上的封面圖片", Toast.LENGTH_SHORT).show()
             }
             10 -> collect("work")
+            11 -> {
+                focus = !focus
+                preferences.edit().putBoolean("focus-$work",focus).apply()
+                applyFocus(true)
+                renderTools()
+            }
         }
     }
 
