@@ -106,14 +106,17 @@ defineOptions({ name: 'Favorites' })
 const app = useApp()
 const route = useRoute()
 const types = computed(()=>[{key:'photo',label:'照片'},...(authState.isOwner ? [{ key: 'album', label: '寫真集' }, { key: 'person', label: '女星' }, { key: 'source', label: '來源網站' }] : [])])
-const type = ref(route.query.tab === 'album' && authState.isOwner ? 'album' : 'photo')
-watch([() => route.query.tab, () => authState.isOwner], ([tab, owner]) => {
-  if (route.name === 'favorites' && tab === 'album' && owner && type.value !== 'album') {
-    type.value = 'album'
+const type = ref(types.value.find(t=>t.key===route.query.tab)?.key || 'photo')
+watch([() => route.fullPath, () => authState.isOwner], () => {
+  const tab = route.query.tab
+  if (route.name === 'favorites' && typeof tab==='string' && types.value.some(t=>t.key===tab)) {
+    type.value = tab
+    photoAlbum.value = String(route.query.photoAlbum || '')
+    folder.value=null; tag.value=''; q.value=''
     void load()
   }
 })
-const photoAlbum=ref('')
+const photoAlbum=ref(String(route.query.photoAlbum || ''))
 const localPhotos=shallowRef<PhotoFavorite[]>([])
 const localAlbums=shallowRef<FavoriteAlbum[]>([])
 const photoViewer=shallowRef<{items:FavoritePicture[];start:number}>()

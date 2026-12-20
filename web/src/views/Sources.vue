@@ -16,6 +16,7 @@
       <label class="btn small"><Icon name="upload" :size="14" />匯入設定<input type="file" accept="application/json" hidden @change="importSrc" /></label>
     </div>
 
+    <PhotoSites />
     <div class="list">
       <div v-for="s in items" :key="s.id" class="src panel" :class="{ off: !s.enabled }">
         <div class="main">
@@ -58,7 +59,8 @@
           <button class="btn small" @click="openEdit(s)">設定</button>
           <button class="btn small" @click="showLogs(s)">紀錄</button>
           <button class="btn small" @click="browseSource(s)">相簿</button>
-          <FavButton type="source" :id="s.id" :on="false" />
+          <button v-if="siteUrl(s.site_url || s.base_url)" class="btn small primary" @click="read(s)">閱讀網頁</button>
+          <FavButton type="source" :id="s.id" :on="hearts.has(s.id)" @change="v => v ? hearts.add(s.id) : hearts.delete(s.id)" />
           <button v-if="s.adapter !== 'manual'" class="btn small danger" @click="remove(s)">刪除</button>
         </div>
       </div>
@@ -197,6 +199,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import PhotoSites from '../components/PhotoSites.vue'
+import { siteUrl, openSite } from '../photo-browsing/sites'
 import FavButton from '../components/FavButton.vue'
 import Icon from '../components/Icon.vue'
 import ImportDialog from '../components/ImportDialog.vue'
@@ -208,7 +212,7 @@ const app = useApp()
 const router = useRouter()
 const items = ref<any[]>([]); const adapters = ref<any[]>([])
 const busy = reactive<Record<number, string>>({})
-const editOpen = ref(false); const detectOpen = ref(false); const logOpen = ref(false); const importOpen = ref(false)
+const editOpen = ref(false); const detectOpen = ref(false); const logOpen = ref(false); const importOpen = ref(router.currentRoute.value.query.import === 'album')
 const ed = reactive<any>({ config: {} })
 const adapter = computed(() => adapters.value.find(a => a.key === ed.adapter))
 const detectUrl = ref(''); const detected = ref<any>(null); const detectBusy = ref(false)
@@ -227,6 +231,8 @@ function methodText(s: any) {
   const list = [m.rss === 'available' && 'RSS', m.sitemap === 'available' && 'Sitemap', 'Brave（手動）'].filter(Boolean)
   return (s.last_method && s.last_method !== '-' ? `上次使用 ${s.last_method.split('+').map((x: string) => LAYER[x] || x).join('+')}；` : '') + '可用 ' + list.join('、')
 }
+const hearts = ref(new Set<number>())
+function read(s:any){ openSite(s.site_url || s.base_url).catch(e=>app.toast(e.message,'error')) }
 async function load() {
   const [a, b] = await Promise.all([get('/sources'), searchEngine('sources_stats').catch(() => ({ sources: [], labels: {} }))])
   const byId = new Map((b.sources || []).map((x: any) => [x.id, x]))
@@ -263,7 +269,11 @@ async function repairRun() {
   catch (e: any) { app.toast(e.message, 'error') } finally { repairBusy.value = false; load() }
 }
 let poll = 0
-onMounted(async () => { adapters.value = (await get('/adapters')).items; load(); poll = window.setInterval(() => { if (items.value.some(s => s.running)) load() }, 5000) })
+onMounted(async () => { try {
+    const favorites = await get('/favorites',{type:'source'})
+    hearts.value = new Set(favorites.items.map((i:any)=>Number(i.favorite.target_id)))
+  } catch { app.toast('無法讀取來源收藏','error') }
+  adapters.value = (await get('/adapters')).items; load(); poll = window.setInterval(() => { if (items.value.some(s => s.running)) load() }, 5000) })
 onBeforeUnmount(() => clearInterval(poll))
 
 function openNew(adapterKey = 'rss', url = '', name = '') {

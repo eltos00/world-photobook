@@ -53,6 +53,15 @@ class PhotobookPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openPhotoSite(call: PluginCall) {
+        val url = MangaPosition.publicUrl(call.getString("url")) ?: return call.reject("請使用公開 HTTPS 網址")
+        activity.runOnUiThread {
+            runCatching { activity.startActivity(Intent(activity, PhotoSiteActivity::class.java).putExtra("url", url)) }
+                .onSuccess { call.resolve() }.onFailure { call.reject("無法開啟網站") }
+        }
+    }
+
+    @PluginMethod
     fun openManga(call: PluginCall) {
         val id = call.getString("work")
         val original = MangaPosition.publicUrl(call.getString("original"))

@@ -28,8 +28,8 @@ class AndroidSmokeTest {
         val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
         assertTrue("fetchPublicCatalog 已宣告", fetch != null)
         assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
-        assertEquals(90100, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.0"))
+        assertEquals(90101, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.1"))
     }
 
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {
@@ -62,6 +62,28 @@ class AndroidSmokeTest {
             assertEquals("bundled Vue app with six tabs", "app did not render")
         }
     }
+    @Test fun photoSiteOpensLinksInIsolatedReader() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val reader = context.packageManager.getActivityInfo(ComponentName(context, PhotoSiteActivity::class.java), 0)
+        assertTrue(reader.processName.endsWith(":photos"))
+        assertFalse(reader.exported)
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.startActivity(Intent(activity, PhotoSiteActivity::class.java)
+                    .putExtra("url", "https://eltos00.github.io/world-photobook/android-capture-verification/catalog.html"))
+            }
+            val link = device.wait(Until.findObject(By.text("第1話")), 35_000)
+            assertTrue("原站目錄", link != null)
+            link!!.click()
+            assertTrue(device.wait(Until.hasObject(By.text("擷取驗收作品 第1話")), 20_000))
+            device.pressBack()
+            assertTrue(device.wait(Until.hasObject(By.text("第1話")), 15_000))
+            device.findObject(By.text("關閉")).click()
+            assertTrue(device.wait(Until.gone(By.text("上頁")), 12_000))
+        }
+    }
+
     @Test fun remoteReaderShowsNativeToolbarAndReturns() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrument)

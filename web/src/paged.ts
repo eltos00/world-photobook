@@ -13,6 +13,7 @@ export function usePaged(fetcher: (page: number) => Promise<{ items: AlbumCard[]
   let token = 0
   async function reset() {
     token++
+    loading.value = false
     page = 0; items.value = []; total.value = null; done.value = false; error.value = ''
     await more()
   }
