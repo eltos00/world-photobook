@@ -76,7 +76,11 @@ class PhotoSiteActivity : AppCompatActivity() {
                     return true
                 }
                 override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                    status.contentDescription = null
                     status.text = android.net.Uri.parse(url).host ?: "載入中"
+                }
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (view.url == url) status.contentDescription = "已開啟 " + view.title.orEmpty().take(100)
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) status.text = "載入失敗，請重整"

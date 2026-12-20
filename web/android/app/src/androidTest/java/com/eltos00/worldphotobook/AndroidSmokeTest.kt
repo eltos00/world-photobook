@@ -74,6 +74,8 @@ class AndroidSmokeTest {
                     .putExtra("url", "https://eltos00.github.io/world-photobook/android-capture-verification/catalog.html"))
             }
             // 目錄有兩個同名連結。等封面排版完成，再按實際可見的第一個連結。
+            val catalog = By.desc("已開啟 擷取驗收作品")
+            assertTrue("原站載入完成", device.wait(Until.hasObject(catalog), 35_000))
             val first = By.text("第1話")
             val heading = By.text("擷取驗收作品 第1話")
             assertTrue("原站目錄", device.wait(Until.hasObject(first), 35_000))
@@ -88,8 +90,10 @@ class AndroidSmokeTest {
             assertTrue("點擊後應顯示章節標題：" + device.findObjects(By.text(java.util.regex.Pattern.compile(".+"))).take(12).map { it.text },
                 device.hasObject(heading))
             device.waitForIdle(5_000)
-            device.pressBack()
-            assertTrue("返回目錄", device.wait(Until.hasObject(first), 15_000))
+            assertTrue("文章載入完成", device.wait(Until.hasObject(By.desc("已開啟 擷取驗收作品 第1話")), 20_000))
+            device.findObject(By.text("上頁")).click()
+            assertTrue("返回目錄", device.wait(Until.hasObject(catalog), 25_000))
+            assertTrue("目錄文章已離開", device.wait(Until.gone(heading), 10_000))
             device.findObject(By.text("關閉")).click()
             assertTrue("關閉原站", device.wait(Until.gone(By.text("上頁")), 12_000))
         }
