@@ -13,14 +13,14 @@
         <div v-for="n in visiblePages" :key="n" class="page-slot">
           <img v-if="urls[n]" :src="urls[n]" :alt="'第 '+(n+1)+' 頁'" draggable="false" @load="placeCounter" />
           <small v-else>{{ failures.has(n) ? '此頁圖片未能載入' : '讀取中…' }}
-            <a v-if="failures.has(n) && (chapter.url||book.url)" class="gold" :href="chapter.url||book.url" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
+            <a v-if="failures.has(n) && (chapter.url||book.url)" class="gold" :href="chapter.url||book.url" target="_blank" rel="noopener noreferrer" @click="openOriginal">{{ androidNative ? '程式內閱讀' : '開啟原站 ↗' }}</a>
           </small>
         </div>
       </div>
     </div>
     <p v-else class="unavailable">
       {{ error || (chapter ? '此章在原站閱讀 · 頁數未知' : '讀取中…') }}
-      <a v-if="chapter?.url || book?.url" :href="chapter?.url || book?.url" class="gold" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
+      <a v-if="chapter?.url || book?.url" :href="chapter?.url || book?.url" class="gold" target="_blank" rel="noopener noreferrer" @click="openOriginal">{{ androidNative ? '程式內閱讀' : '開啟原站 ↗' }}</a>
     </p>
     <header v-show="ui" class="toolbar top">
       <button class="icon-btn" aria-label="返回作品" @click="close"><Icon name="close" /></button>
@@ -54,6 +54,7 @@
 </template>
 
 <script setup lang="ts">
+import { launchManga } from '../android/manga'
 import { androidNative, nativePhotobook } from '../android/platform'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -67,6 +68,15 @@ import { trimWhite } from './trim-white'
 const props=defineProps<{ id:string; chapterId:string }>()
 const router=useRouter(), route=useRoute()
 const reader=ref<HTMLElement>(),stage=ref<HTMLElement>()
+async function openOriginal(event: MouseEvent) {
+  if (!androidNative) return
+  event.preventDefault()
+  if (!book.value) return
+  try {
+    const result=await launchManga(book.value,chapter.value?.url || book.value.url,true)
+    if (result?.shelf) await router.push('/manga')
+  } catch { error.value='無法開啟原站，請確認章節網址' }
+}
 const book=shallowRef<Book>(), chapter=shallowRef<Chapter>()
 const settings=ref<ReaderSettings>({...readerDefaults})
 const page=ref(0), ui=ref(true), directory=ref(false), options=ref(false), error=ref('')

@@ -101,7 +101,7 @@ class MangaCaptureTest {
             })()""")
             fun extract(openFromBook: Boolean = true) {
                 val openAt = System.currentTimeMillis()
-                if (openFromBook) press(scenario, "原站目錄 ↗")
+                if (openFromBook) press(scenario, "原站目錄")
                 val reader = device.wait(Until.findObject(By.desc("匯入作品")), 35_000)
                 if (reader == null) throw AssertionError("原生工具列未出現，作品頁=" +
                     evaluate(scenario, "JSON.stringify([location.hash,document.querySelector('main h1')?.textContent])"))
@@ -131,7 +131,7 @@ class MangaCaptureTest {
             waitFor("可用封面及新章節已呈現") {
                 evaluate(scenario, """document.querySelector('h1')?.textContent==='擷取驗收作品'
                   && document.querySelector('.cover img')?.naturalWidth>0
-                  && [...document.querySelectorAll('a')].some(link=>link.textContent.trim()==='第800話 ↗')""") == "true"
+                  && [...document.querySelectorAll('button.chapter-open')].some(link=>link.textContent.trim()==='第800話')""") == "true"
             }
             record(scenario, "initial")
             extract()
@@ -140,7 +140,7 @@ class MangaCaptureTest {
                 evaluate(scenario, "document.body.textContent.includes('已新增 0 章')") == "true"
             }
             record(scenario, "repeat")
-            press(scenario, "第800話 ↗")
+            press(scenario, "第800話")
             val reader = device.wait(Until.findObject(By.desc("返回漫畫書架")), 35_000)
             assertTrue(reader != null)
             assertTrue(device.wait(Until.hasObject(By.text("擷取驗收作品 第1話")), 20_000))
@@ -154,7 +154,7 @@ class MangaCaptureTest {
             assertTrue(device.wait(Until.gone(By.desc("返回漫畫書架")), 12_000))
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            waitFor("Vue 已重新啟動") { evaluate(scenario, "!!document.querySelector('.site-bottom')") == "true" }
+            waitFor("Vue 已重新啟動") { evaluate(scenario, "location.hash === '#/people' && !!document.querySelector('.site-bottom')") == "true" }
             waitFor("可重新進入漫畫書架") {
                 evaluate(scenario, """(() => {
                   const tab = document.querySelector('.site-bottom a[href="#/manga"]');
@@ -165,7 +165,7 @@ class MangaCaptureTest {
             press(scenario, "擷取驗收作品")
             waitFor("重開後作品、封面及目錄仍可顯示") {
                 evaluate(scenario, """document.querySelector('.cover img')?.naturalWidth>0
-                  && [...document.querySelectorAll('a')].some(link=>link.textContent.trim()==='第800話 ↗')""") == "true"
+                  && [...document.querySelectorAll('button.chapter-open')].some(link=>link.textContent.trim()==='第800話')""") == "true"
             }
             try {
                 press(scenario, "繼續閱讀")

@@ -48,7 +48,13 @@ class PhotobookPlugin : Plugin() {
     override fun shouldOverrideLoad(url: android.net.Uri): Boolean? {
         if (url.scheme == "https" && url.host == "localhost" && url.port == -1 && url.userInfo == null) return false
         val safe = MangaPosition.publicUrl(url.toString())
-        if (safe != null) runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(safe))) }
+        if (safe != null) {
+            // 僅使用者主動下載正式 APK 時才交給系統下載處理。
+            val update = Regex("""https://github\.com/eltos00/world-photobook/releases/download/android-v(\d+\.\d+\.\d+)/world-photobook-\1\.apk""")
+            val destination = if (update.matches(safe)) Intent(Intent.ACTION_VIEW, url)
+                else Intent(context, PhotoSiteActivity::class.java).putExtra("url", safe)
+            activity.runOnUiThread { runCatching { activity.startActivity(destination) } }
+        }
         return true
     }
 

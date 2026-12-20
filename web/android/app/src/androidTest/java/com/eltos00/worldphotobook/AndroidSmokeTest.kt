@@ -28,8 +28,8 @@ class AndroidSmokeTest {
         val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
         assertTrue("fetchPublicCatalog 已宣告", fetch != null)
         assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
-        assertEquals(90101, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.1"))
+        assertEquals(90102, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.2"))
     }
 
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {
@@ -69,10 +69,26 @@ class AndroidSmokeTest {
         assertFalse(reader.exported)
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                activity.startActivity(Intent(activity, PhotoSiteActivity::class.java)
-                    .putExtra("url", "https://eltos00.github.io/world-photobook/android-capture-verification/catalog.html"))
-            }
+            // 從 Vue 主視窗點擊一般新分頁連結，驗證完整導覽路徑與原生視窗。
+            val timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            var opened = false
+            do {
+                val latch = CountDownLatch(1)
+                scenario.onActivity { activity ->
+                    activity.bridge.webView.evaluateJavascript("""(() => {
+                        if (!document.querySelector('.site-bottom') || location.hash !== '#/people') return false;
+                        const a = document.createElement('a');
+                        a.target = '_blank';
+                        a.href = 'https://eltos00.github.io/world-photobook/android-capture-verification/catalog.html';
+                        document.body.append(a);
+                        a.click();
+                        return true;
+                    })()""") { opened = it == "true"; latch.countDown() }
+                }
+                latch.await(3, TimeUnit.SECONDS)
+                if (!opened) Thread.sleep(250)
+            } while (!opened && System.nanoTime() < timeout)
+            assertTrue("已點擊一般來源連結", opened)
             // 目錄有兩個同名連結。等封面排版完成，再按實際可見的第一個連結。
             val catalog = By.desc("已開啟 擷取驗收作品")
             assertTrue("原站載入完成", device.wait(Until.hasObject(catalog), 35_000))

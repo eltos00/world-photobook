@@ -12,12 +12,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.SslErrorHandler
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.net.http.SslError
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -35,7 +33,6 @@ import kotlin.math.abs
 class MangaBrowserActivity : AppCompatActivity() {
     private val preferences by lazy { getSharedPreferences("manga-controls", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
-    private val adHosts = listOf("doubleclick.net","googlesyndication.com","googleadservices.com","popads.net","popcash.net","adsterra.com")
     private val gold = 0xffe9c46a.toInt()
     private val names = listOf("返回漫畫書架", "記錄閱讀位置", "原站章節目錄", "網頁返回", "重新整理", "全螢幕", "隱藏工具列", "閱讀設定", "擷取章節", "設定封面", "匯入作品", "只看漫畫")
     private lateinit var root: FrameLayout
@@ -152,20 +149,7 @@ class MangaBrowserActivity : AppCompatActivity() {
             false
         }
         // 只接收標題通知，不向第三方頁面暴露任何 JS bridge／API key／本機資料。
-        browser.webChromeClient = object : WebChromeClient() {
-            override fun onCreateWindow(view: WebView, dialog: Boolean, gesture: Boolean, message: android.os.Message) = false
-            override fun onJsAlert(view: WebView, url: String, message: String, result: android.webkit.JsResult): Boolean {
-                result.cancel()
-                return true
-            }
-            override fun onJsConfirm(view: WebView, url: String, message: String, result: android.webkit.JsResult): Boolean {
-                result.cancel()
-                return true
-            }
-            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: android.webkit.JsPromptResult): Boolean {
-                result.cancel()
-                return true
-            }
+        browser.webChromeClient = object : ReaderChrome() {
             override fun onReceivedTitle(view: WebView, title: String?) {
                 val cleaned = title?.trim()?.take(200)?.takeIf { it.isNotEmpty() } ?: return
                 if (cleaned == currentTitle) return
@@ -176,18 +160,14 @@ class MangaBrowserActivity : AppCompatActivity() {
                 }
             }
         }
-        browser.webViewClient = object : WebViewClient() {
+        browser.webViewClient = object : ReaderClient() {
+            init { install(browser) }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (MangaPosition.publicUrl(request.url.toString()) == null) return true
                 if (!request.isForMainFrame) return false
                 fun site(address: String) = java.net.URI(address).host.lowercase().removePrefix("www.").removePrefix("m.")
                 val destination = site(request.url.toString())
                 return destination != site(url) && destination != site(original)
-            }
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
-                val host = request.url.host?.lowercase() ?: return null
-                if (adHosts.none { host == it || host.endsWith(".$it") }) return null
-                return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(byteArrayOf()))
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 handler.removeCallbacks(savePending)
@@ -207,6 +187,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 lastUrl = effectiveUrl
                 completed = true
                 requestResult = "loaded"
+                protectLinks(view)
                 applyFocus()
                 currentTitle = currentTitle ?: view.title?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
                 if (intent.getBooleanExtra("autoCover", false) && MangaCapture.sameWork(effectiveUrl, original)) {

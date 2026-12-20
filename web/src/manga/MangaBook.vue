@@ -27,7 +27,8 @@
             <button v-if="nativeLatest||current||book.chapters.length" class="btn primary" @click="continueReading">{{ nativeLatest||book.progress ? '繼續閱讀' : '開始閱讀' }}</button>
             <button v-if="!androidNative&&(originalLink||book.progress?.externalUrl)" class="btn" @click="openProgressEditor">記錄原站閱讀進度</button>
             <button v-if="originalLink&&!androidNative" class="btn" @click="shortcutOpen=true;shortcutNotice=''">返回捷徑</button>
-            <a v-if="originalLink" :href="originalLink" class="btn" target="_blank" rel="noopener noreferrer" @click="nativeLink($event,originalLink)">{{ androidNative?'原站目錄 ↗':'開啟原站 ↗' }}</a>
+            <button v-if="androidNative && originalLink" class="btn" @click="openNative(originalLink)">原站目錄</button>
+            <a v-else-if="originalLink" :href="originalLink" class="btn" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>
             <button v-if="!androidNative" class="btn" @click="toggleShelf">{{ book.shelf?'移出書架':'加入書架' }}</button>
           </div>
         </div>
@@ -68,7 +69,7 @@
         <summary class="gold">本機閱讀紀錄（{{ nativeHistory.length }}）</summary>
         <p class="muted">本機保存的原站瀏覽位置，不受來源章節目錄同步成敗影響。最近位置 {{ nativeLatest?.title||'原站頁面' }} · {{ nativeLatest?.mode==='scroll'?'可嘗試恢復捲動位置':'可回到頁面網址' }}</p>
         <div v-for="entry in nativeHistory" :key="entry.url" class="row bookmark-row">
-          <a :href="entry.url" class="gold" @click="nativeLink($event,entry.url,true)">{{ entry.chapter||entry.title||'原站頁面' }} ↗</a>
+          <button class="btn small" @click="openNative(entry.url,true)">{{ entry.chapter||entry.title||'原站頁面' }}</button>
           <small class="muted">{{ new Date(entry.at).toLocaleString() }}</small>
         </div>
       </details>
@@ -132,7 +133,8 @@
             <label v-if="selecting"><input type="checkbox" :value="chapter.id" v-model="selected"> {{ chapter.title }}</label>
             <template v-else>
               <router-link v-if="canRead(chapter)" :to="readerTo(chapter)">{{ chapter.title }}</router-link>
-              <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="androidNative?nativeLink($event,chapter.url||''):external(chapter)">{{ chapter.title }} ↗</a>
+              <button v-else-if="androidNative && chapter.url" class="chapter-open" @click="openNative(chapter.url,true)">{{ chapter.title }}</button>
+              <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="external(chapter)">{{ chapter.title }} ↗</a>
               <span v-else>{{ chapter.title }}</span>
               <small v-if="chapter.added&&!readIds.has(chapter.id)" class="gold">新章</small>
               <small v-if="chapter.local?.length||canRead(chapter)" class="muted">{{ chapter.local?.length||chapter.remotes?.length }} 頁</small>
@@ -654,7 +656,7 @@ async function saveOptions(){const reader={...settings.value};await editBook(pro
 .chapter-filters{display:grid;gap:10px}.ranges summary{cursor:pointer;color:var(--gold)}.range-inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .chapter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;scroll-margin-top:12px}
 .chapter{min-width:0;min-height:64px;display:grid;align-content:center;text-align:center;overflow-wrap:anywhere;padding:3px;background:var(--bg2);border:1px solid var(--line);border-radius:9px}
-.chapter.current,.chip.active{border-color:var(--gold);color:var(--gold)}.chapter.read:not(.current){color:var(--muted)}.chapter a{display:grid;place-content:center;min-height:38px;color:inherit;padding:4px}.chapter label{padding:8px 0}.chapter small,.chapter-mark{font-size:11px}
+.chapter.current,.chip.active{border-color:var(--gold);color:var(--gold)}.chapter.read:not(.current){color:var(--muted)}.chapter-open{background:none;border:none;font:inherit;cursor:pointer;width:100%}.chapter a,.chapter-open{display:grid;place-content:center;min-height:38px;color:inherit;padding:4px}.chapter label{padding:8px 0}.chapter small,.chapter-mark{font-size:11px}
 .chapter-mark{border:0;background:none;color:var(--muted);padding:3px;cursor:pointer}
 .origin-only{border:1px solid #d4af37;border-radius:9px;padding:10px 12px;line-height:1.55;background:var(--bg2)}
 .diag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0 0 12px}
