@@ -31,8 +31,28 @@
     const outbound = link && /^https?:$/.test(link.protocol) && !same(link)
     const advert = /(^|[-_\s])(ad[s]?|advert|popunder|popads|adslot|adbox|adwrap|adlayer|adfloat|adfixed|adbanner)([-_\s\d]|$)/i.test(node.id+' '+node.className)
     const transparent = Number(css.opacity)<.15 || (!node.innerText?.trim() && !node.querySelector('img,video,canvas') && css.backgroundImage==='none')
-    if (advert || (outbound && (transparent || css.position !== 'absolute' && node.querySelector('img'))) ||
+    const appPromo = css.position === 'fixed' && node.querySelector('a[href^="https://play.google.com/store/apps/"],a[href^="https://apps.apple.com/"]') &&
+      node.querySelector('.close,.a-cross,[aria-label="關閉"],[aria-label="Close"]')
+    if (appPromo || advert || (outbound && (transparent || css.position !== 'absolute' && node.querySelector('img'))) ||
         (css.position === 'fixed' && node.querySelector(ad))) node.setAttribute('data-wp-ad-hidden','')
+  }
+  // 漫畫人的可關閉 App 推廣來自原站本身，伴隨 body 捲動鎖。
+  // 只匹配具備關閉鍵與官方下載按鈕的版型，保留登入、驗證和付費提示。
+  const manhuaren = site(location.hostname) === 'manhuaren.com'
+  function dismissPromo() {
+    if (!manhuaren || !document.body) return
+    const wrap = document.getElementById('tc-cover-wrap')
+    if (wrap && wrap.querySelector('.a-cross') && wrap.querySelector('a[href^="/download/h5_manhuaren_read/"]') &&
+        wrap.querySelector('.mask-img') && !wrap.querySelector(protectedUI) &&
+        !document.querySelector('.paywall,dialog[open],[aria-modal=true]')) {
+      if (getComputedStyle(wrap).display !== 'none') {
+        wrap.style.display = 'none'
+        if (document.body.style.overflow === 'hidden') document.body.style.overflow = 'auto'
+      }
+    }
+    for (const img of document.querySelectorAll('.guide > img[src*="/manhuaren/images/mobile/guide-"]')) {
+      if (img.parentElement.childElementCount === 1) img.parentElement.setAttribute('data-wp-ad-hidden','')
+    }
   }
   const pending = new Set()
   let scheduled = false
@@ -43,6 +63,7 @@
     scheduled = true
     requestAnimationFrame(() => {
       scheduled = false
+      dismissPromo()
       for (const item of pending) inspect(item)
       pending.clear()
     })

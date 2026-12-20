@@ -30,4 +30,14 @@ with sync_playwright() as runner:
         expect(page).to_have_url("https://reader.example/chapter/2")
         assert len(page.context.pages)==1
         page.close()
+    page=browser.new_page(viewport={"width":390,"height":810})
+    page.add_init_script(path=assets / "reader-policy.js")
+    page.route("**/*",lambda r:r.fulfill(content_type="text/html",body="<body></body>"))
+    page.goto("https://www.manhuaren.com/fixture")
+    page.evaluate("""document.body.style.overflow='hidden'
+      document.body.innerHTML='<div id="tc-cover-wrap"><a class="a-cross"></a><img class="mask-img"><a href="/download/h5_manhuaren_read/">app</a></div><div class="guide"><img src="/manhuaren/images/mobile/guide-2.png"></div>'""")
+    expect(page.locator("#tc-cover-wrap")).to_be_hidden()
+    expect(page.locator("body")).to_have_css("overflow","auto")
+    page.evaluate("document.querySelector('#tc-cover-wrap').style.display='block'")
+    expect(page.locator("#tc-cover-wrap")).to_be_hidden()
     print("相簿及漫畫固定廣告、動態廣告、透明遮罩、跨站點擊、驗證提示與站內翻頁通過")

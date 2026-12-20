@@ -49,7 +49,7 @@
           for (let p=el.parentElement;p && p!==body;p=p.parentElement) keep.add(p)
         }
         for (const p of [body,...keep]) {
-          if (p !== body && group.contains(p) && !p.matches(reader)) continue
+          if (p.matches('a,button,select,[role=button],.prev,.next') || (p !== body && group.contains(p) && !p.matches(reader))) continue
           for (const child of p.children) {
             if (keep.has(child) || child.matches('script,style,link,noscript') ||
                 child.querySelector('img,canvas') && group.contains(child)) continue
