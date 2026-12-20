@@ -28,8 +28,8 @@ class AndroidSmokeTest {
         val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
         assertTrue("fetchPublicCatalog 已宣告", fetch != null)
         assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
-        assertEquals(90100, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.0"))
+        assertEquals(90101, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.1"))
     }
 
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {
@@ -62,6 +62,43 @@ class AndroidSmokeTest {
             assertEquals("bundled Vue app with six tabs", "app did not render")
         }
     }
+    @Test fun photoSiteOpensLinksInIsolatedReader() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val reader = context.packageManager.getActivityInfo(ComponentName(context, PhotoSiteActivity::class.java), 0)
+        assertTrue(reader.processName.endsWith(":photos"))
+        assertFalse(reader.exported)
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.startActivity(Intent(activity, PhotoSiteActivity::class.java)
+                    .putExtra("url", "https://eltos00.github.io/world-photobook/android-capture-verification/catalog.html"))
+            }
+            // 目錄有兩個同名連結。等封面排版完成，再按實際可見的第一個連結。
+            val catalog = By.desc("已開啟 擷取驗收作品")
+            assertTrue("原站載入完成", device.wait(Until.hasObject(catalog), 35_000))
+            val first = By.text("第1話")
+            val heading = By.text("擷取驗收作品 第1話")
+            assertTrue("原站目錄", device.wait(Until.hasObject(first), 35_000))
+            device.waitForIdle(5_000)
+            for (attempt in 1..3) {
+                if (device.hasObject(heading)) break
+                val rect = device.findObjects(first).map { it.visibleBounds }
+                    .filter { !it.isEmpty }.minByOrNull { it.top }
+                if (rect != null) device.click(rect.centerX(), rect.centerY())
+                if (device.wait(Until.hasObject(heading), 8_000)) break
+            }
+            assertTrue("點擊後應顯示章節標題：" + device.findObjects(By.text(java.util.regex.Pattern.compile(".+"))).take(12).map { it.text },
+                device.hasObject(heading))
+            device.waitForIdle(5_000)
+            assertTrue("文章載入完成", device.wait(Until.hasObject(By.desc("已開啟 擷取驗收作品 第1話")), 20_000))
+            device.findObject(By.text("上頁")).click()
+            assertTrue("返回目錄", device.wait(Until.hasObject(catalog), 25_000))
+            assertTrue("目錄文章已離開", device.wait(Until.gone(heading), 10_000))
+            device.findObject(By.text("關閉")).click()
+            assertTrue("關閉原站", device.wait(Until.gone(By.text("上頁")), 12_000))
+        }
+    }
+
     @Test fun remoteReaderShowsNativeToolbarAndReturns() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrument)

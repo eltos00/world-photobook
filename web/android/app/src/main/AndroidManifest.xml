@@ -26,6 +26,10 @@
 
         </activity>
 
+        <activity android:name=".PhotoSiteActivity" android:process=":photos" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
+            android:theme="@style/AppTheme.NoActionBar" />
+
         <activity android:name=".MangaBrowserActivity"
             android:process=":reader" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"

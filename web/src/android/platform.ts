@@ -38,6 +38,7 @@ export type NativeCatalogResult={status:number;contentType:string;body?:string;b
   redirect:'none'|'blocked';redirectUrl?:string;finalUrl:string;transport:'android-native'}
 export type NativeInfo={version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}
 export type PhotobookNative={
+  openPhotoSite(input:{url:string}):Promise<void>
   openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;chapterTitle?:string}):Promise<BrowserResult>
   fetchPublicCatalog(input:{url:string}):Promise<NativeCatalogResult>
   positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;history?:NativePosition[]}>

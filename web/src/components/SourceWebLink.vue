@@ -1,6 +1,7 @@
 <template>
   <div v-if="source" class="source-link">
-    <a class="btn" :class="{ primary }" :href="source" target="_blank" rel="noopener noreferrer" @click="emit('open')">
+    <button v-if="androidNative && siteUrl(source)" class="btn" :class="{ primary }" @click="read">程式內閱讀</button>
+    <a v-else class="btn" :class="{ primary }" :href="source" target="_blank" rel="noopener noreferrer" @click="emit('open')">
       <Icon name="external" :size="16" />前往原始網站
     </a>
     <button type="button" class="zoom-help" @click="show=true">原站縮放</button>
@@ -10,7 +11,8 @@
       <div class="row">
         <a v-if="android" class="btn" :href="browserIntent('com.brave.browser')" @click="opened">用 Brave 開啟</a>
         <a v-if="android" class="btn" :href="browserIntent('com.android.chrome')" @click="opened">用 Chrome 開啟</a>
-        <a class="btn" :href="source" target="_blank" rel="noopener noreferrer" @click="opened">在瀏覽器開啟原站</a>
+        <button v-if="androidNative && siteUrl(source)" class="btn" :class="{ primary }" @click="read">程式內閱讀</button>
+    <a v-else class="btn" :href="source" target="_blank" rel="noopener noreferrer" @click="opened">在瀏覽器開啟原站</a>
       </div>
     </Modal>
   </div>
@@ -20,6 +22,9 @@
 import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
+import { androidNative } from '../android/platform'
+import { siteUrl, openSite } from '../photo-browsing/sites'
+import { useApp } from '../stores/app'
 import { sourceUrl } from '../image-analysis/sizes'
 
 const props = defineProps<{ url: string; primary?: boolean }>()
@@ -31,6 +36,11 @@ const source = computed(() => {
   // 原站連結的片段可能指定文章或樓層，交給瀏覽器原樣開啟。
   return new URL(props.url).href
 })
+const app = useApp()
+async function read() {
+  try { await openSite(source.value); emit('open') }
+  catch { app.toast('無法開啟，請由原站縮放選擇瀏覽器','error') }
+}
 function browserIntent(packageName: 'com.brave.browser' | 'com.android.chrome') {
   const url = new URL(source.value)
   return `intent://${url.host}${url.pathname}${url.search}${url.hash}#Intent;scheme=${url.protocol.slice(0, -1)};package=${packageName};S.browser_fallback_url=${encodeURIComponent(url.href)};end`

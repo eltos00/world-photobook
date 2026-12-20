@@ -19,7 +19,7 @@
       </router-view>
     </main>
     <nav v-if="!route.meta.immersive && (authState.isOwner || androidNative)" class="bottom site-bottom only-mobile" :inert="gallery.hidden.value || activePhotoViewers > 0">
-      <router-link v-for="t in tabs" :key="t.to" :to="(t.to === '/people' && isOn(t.to) ? t.to : lastPath[t.to]) || t.to" class="tab" :class="{ on: isOn(t.to) }">
+      <router-link v-for="t in tabs" :key="t.to" :to="(t.to === '/browse' || t.to === '/people' && isOn(t.to) ? t.to : lastPath[t.to]) || t.to" class="tab" :class="{ on: isOn(t.to) }">
         <Icon :name="t.icon" :size="22" :filled="t.icon === 'heart' && isOn(t.to)" />
         <span>{{ t.label }}</span>
       </router-link>
