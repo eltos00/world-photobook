@@ -4,6 +4,23 @@ import android.os.Bundle
 import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
+    @Volatile internal var sharedImages:SharedImages?=null
+    override fun onNewIntent(intent:android.content.Intent) {
+        if(intent.action==android.content.Intent.ACTION_SEND || intent.action==android.content.Intent.ACTION_SEND_MULTIPLE){
+            val images=runCatching { SharedImages.receive(this,intent) }.getOrNull()
+            if(images==null || sharedImages!=null){
+                val message=if(images==null) "請分享圖片檔案，網址無法當作圖片匯入" else "請先處理前一次分享"
+                android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show()
+            } else {
+                sharedImages=images
+                bridge.triggerWindowJSEvent("wp-shared-images")
+            }
+            setIntent(android.content.Intent(this,MainActivity::class.java))
+            return
+        }
+        super.onNewIntent(intent)
+    }
+
     var mangaVolumeKeys = false
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val direction = when(event.keyCode) {

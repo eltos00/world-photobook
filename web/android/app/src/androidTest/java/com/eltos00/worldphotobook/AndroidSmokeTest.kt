@@ -21,6 +21,21 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class AndroidSmokeTest {
+    @Test fun acceptsImageSharesButRejectsUngrantedFiles() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        for (action in listOf(Intent.ACTION_SEND,Intent.ACTION_SEND_MULTIPLE)) {
+            val request=Intent(action).setType("image/webp").setPackage(context.packageName)
+            val handlers=context.packageManager.queryIntentActivities(request,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            assertTrue(handlers.any { it.activityInfo.name==MainActivity::class.java.name })
+            assertTrue(runCatching { SharedImages.receive(context,request) }.isFailure)
+        }
+        for (url in listOf("file:///private/image.webp","https://example.org/image.webp","content://ungranted.example/image")) {
+            val request=Intent(Intent.ACTION_SEND).setType("image/webp")
+                .putExtra(Intent.EXTRA_STREAM,android.net.Uri.parse(url)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            assertTrue(runCatching { SharedImages.receive(context,request) }.isFailure)
+        }
+    }
+
     @Test fun photobookPluginRegisteredWithNativeCatalogFetch() {
         // Plugin 以 Photobook 名稱註冊（MainActivity.registerPlugin），且原生目錄方法可用。
         val annotation = PhotobookPlugin::class.java.getAnnotation(CapacitorPlugin::class.java)
@@ -28,8 +43,8 @@ class AndroidSmokeTest {
         val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
         assertTrue("fetchPublicCatalog 已宣告", fetch != null)
         assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
-        assertEquals(90105, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.5"))
+        assertEquals(90106, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.6"))
     }
 
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {

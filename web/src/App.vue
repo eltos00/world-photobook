@@ -1,4 +1,5 @@
 <template>
+  <SharedImages v-if="androidNative" />
   <div class="shell" :style="{ '--top-height': gallery.topHeight.value + 'px' }" :class="{ immersive: route.meta.immersive, 'gallery-mode': gallery.canHide.value || gallery.hidden.value, 'gallery-hidden': gallery.hidden.value }">
     <div v-if="!route.meta.immersive && authState.isOwner" class="top-space">
       <div ref="top" class="gallery-top" :inert="gallery.hidden.value || activePhotoViewers > 0"><TopNav /></div>
@@ -105,6 +106,7 @@
 import { androidNative, listenAndroidBack, nativePhotobook } from './android/platform'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
+import SharedImages from './manga/SharedImages.vue'
 import TopNav from './components/TopNav.vue'
 import Icon from './components/Icon.vue'
 import InstallPrompt from './components/InstallPrompt.vue'

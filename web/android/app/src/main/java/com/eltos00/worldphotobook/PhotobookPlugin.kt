@@ -87,6 +87,28 @@ class PhotobookPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun incomingImages(call: PluginCall) {
+        val main=activity as MainActivity
+        val images=main.sharedImages ?: return call.resolve(JSObject())
+        val action=call.getString("action")
+        if(action!="list" && images.id!=call.getString("id")) return call.reject("分享已變更")
+        if(action=="clear"){
+            main.sharedImages=null
+            call.resolve(JSObject())
+            return
+        }
+        catalogExecutor.execute {
+            try{
+                val value=JSObject().put("id",images.id)
+                if(action=="list") value.put("names",org.json.JSONArray(images.names(context)))
+                else if(action=="stage") value.put("batch",images.stage(context))
+                else throw IllegalArgumentException()
+                call.resolve(value)
+            }catch(_:Exception){call.reject("無法讀取分享，請確認圖片格式、大小及檔案權限")}
+        }
+    }
+
+    @PluginMethod
     fun chapterPart(call: PluginCall) {
         catalogExecutor.execute {
             try {

@@ -40,6 +40,7 @@ export type NativeCatalogResult={status:number;contentType:string;body?:string;b
   redirect:'none'|'blocked';redirectUrl?:string;finalUrl:string;transport:'android-native'}
 export type NativeInfo={version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}
 export type PhotobookNative={
+  incomingImages(input:{action:'list'|'stage'|'clear';id?:string}):Promise<{id?:string;names?:string[];batch?:string}>
   chapterPart(input:{batch:string;page?:number;offset?:number;clear?:boolean}):Promise<{bytes:string;last:boolean}>
   openPhotoSite(input:{url:string}):Promise<void>
   openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;pageSession?:boolean;autoPages?:boolean;chapterTitle?:string}):Promise<BrowserResult>
