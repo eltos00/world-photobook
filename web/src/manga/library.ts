@@ -10,7 +10,7 @@ export type ReaderSettings = {
 export const readerDefaults: ReaderSettings = { mode:'rtl', doubleDirection:'rtl', fit:'contain', trim:false, preload:3, brightness:100, warm:0, light:false, night:false, gap:8, animate:true, wake:false, hand:'right', autoNext:false }
 export type ShelfSettings = { layout: '2'|'3'|'4'|'list'; sort: 'manual'|'title'|'recent'|'updated'; autoCheck: boolean; cacheMB: 128|256|512|1024|2048 }
 export type Progress = { chapterId:string; workId:string; sourceId?:string; page:number; total:number|null; offset:number; mode:Mode; at:number; percent:number|null; externalUrl?:string }
-export type ChapterCache = {owner:string;batch:string;count:number;expires:number;bytes:number}
+export type ChapterCache = {partial?:boolean;expected?:number;owner:string;batch:string;count:number;expires:number;bytes:number}
 export type PageLink = {number:number;url:string;image:string}
 export type Chapter = { cloud?:ChapterCache;collectedPages?:PageLink[];linkPages?:string[];linkCount?:number; id:string; title:string; sourceId?:string; sourceKey?:string; url?:string; date?:string; number?:number; originalTitle?:string; customTitle?:string; collectedFrom?:string; collectedAt?:number; kind?:'serial'|'extra'; added?:boolean; remotes?:string[]; local?: {width:number;height:number}[] }
 export type Book = {
@@ -167,8 +167,8 @@ export async function importChapter(book:Book,title:string,files:File[],progress
   })
   return decoded.skipped
 }
-export function readProgress(book:Book,chapter:Chapter,page:number,offset:number,settings:ReaderSettings,knownTotal?:number) {
-  const total=knownTotal || chapter.local?.length || chapter.remotes?.length || null
+export function readProgress(book:Book,chapter:Chapter,page:number,offset:number,settings:ReaderSettings,knownTotal?:number|null) {
+  const total=knownTotal===null?null:knownTotal || chapter.local?.length || chapter.remotes?.length || null
   const progress:Progress={workId:book.id,sourceId:chapter.sourceId||book.sourceId,chapterId:chapter.id,page,total,offset,mode:settings.mode,
     at:Date.now(),percent:total ? Math.round((page+1)/total*100) : null}
   return editBook(book.id,current=>({...current,state:current.state==='new'?'reading':current.state,reader:settings,progress,

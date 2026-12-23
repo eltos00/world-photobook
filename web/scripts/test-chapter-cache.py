@@ -97,3 +97,18 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('#counter').innerText='218/218P';location.hash='p=218'")
     assert not page.evaluate(probe).get('next')
     print('模擬 1/218P、原始 WebP、延遲換頁與末頁停止通過')
+    # 模擬已正常解碼、稍後無法重新取得的同源圖片；不能匯出的跨來源圖必須停下。
+    page.route('**/offline.webp',lambda r:r.fulfill(content_type='image/webp',body=image) if r.request.resource_type=='image' else r.abort())
+    page.route('https://other.example/**',lambda r:r.fulfill(content_type='image/webp',body=image,headers={'Access-Control-Allow-Origin':'https://different.example'}))
+    def check_image(url):
+        page.evaluate("""async url=>{const img=document.querySelector('img');img.src=url;await img.decode()}""",url)
+        page.evaluate(read+'("test",document.querySelector("img").currentSrc)')
+        page.wait_for_function('window.test.state!=="pending"',timeout=4500)
+        return page.evaluate('window.test.state')
+    assert check_image('/offline.webp')=='ok'
+    assert page.evaluate('window.test.data.length')>20
+    assert check_image('https://other.example/not-readable.webp')=='pixel-denied'
+    assert page.evaluate('!window.test.data')
+    page.route('**/private.webp',lambda r:r.fulfill(content_type='image/webp',body=image,headers={'Cache-Control':'no-store'}))
+    assert check_image('/private.webp')=='restricted'
+    print('已載入圖片可匯出時轉 WebP、跨來源拒絕與 no-store 停止通過')

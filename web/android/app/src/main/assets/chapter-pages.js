@@ -29,7 +29,7 @@
   }
   if(pages.length!==1)return {state:pages.length?'ambiguous':'uncertain'}
   const image=pages[0].currentSrc
-  if(!image.startsWith('https://'))return {state:'unavailable'}
+  if(!image.startsWith('https://')&&!image.startsWith('blob:'+location.origin+'/'))return {state:'unavailable'}
   const next=[...document.links].find(a=>a.getClientRects().length && a.origin===location.origin &&
     a.pathname===location.pathname && a.search===location.search && /^#p=[1-9]\d*$/.test(a.hash) &&
     Number(a.hash.slice(3))===number+1)

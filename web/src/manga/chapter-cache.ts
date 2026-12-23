@@ -24,6 +24,10 @@ export function activeCache(chapter?:Chapter) {
   const cache=chapter?.cloud
   return cache && cache.owner===authState.userId && authState.isOwner && cache.expires>Date.now() ? cache : undefined
 }
+export function completeCache(chapter:Chapter){
+  const cache=activeCache(chapter)
+  return !!cache&&!cache.partial
+}
 function path(cache:ChapterCache,i:number){
   if(cache.owner!==authState.userId || !authState.isOwner || !/^[0-9a-f-]{36}$/.test(cache.batch)||i<0||i>=cache.count) throw new Error('無法存取私人暫存')
   return cache.owner+'/'+cache.batch+'/'+String(i+1).padStart(4,'0')+'.webp'
@@ -75,10 +79,16 @@ export async function asWebP(blob:Blob) {
     } finally {canvas.width=canvas.height=0}
   } finally {bitmap.close()}
 }
-export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob|(()=>Promise<Blob>))[],progress:(n:number)=>void,signal:AbortSignal) {
+export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob|(()=>Promise<Blob>))[],progress:(n:number)=>void,signal:AbortSignal,partial?:{expected?:number}) {
   if(!authState.isOwner||!authState.userId)throw new Error('請登入擁有者帳號')
   if(!pages.length||pages.length>500)throw new Error('每次限 1 至 500 頁')
   const cache:ChapterCache={owner:authState.userId,batch:crypto.randomUUID(),count:pages.length,expires:Date.now()+7*86400000,bytes:0}
+  if(partial){
+    const previous=activeCache(chapter)
+    if(previous&&(!previous.partial||previous.count>=pages.length))throw Error('保留原有較完整的暫存')
+    cache.partial=true
+    cache.expected=partial.expected
+  }
   let sent=0
   try {
     for(const [i,entry] of pages.entries()){
@@ -89,14 +99,17 @@ export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob
       if(cache.bytes>128*1024*1024)throw new Error('單章上限 128 MB')
       signal.throwIfAborted()
       const {error}=await storage().upload(path(cache,i),image,{contentType:'image/webp',cacheControl:'0',upsert:false})
-      if(error)throw new Error('私人空間寫入失敗，請檢查登入或容量')
+      if(error){
+        const code=String((error as {statusCode?:unknown}).statusCode||'')
+        throw new Error('私人空間寫入失敗'+(/^\d{3}$/.test(code)?' HTTP '+code:'')+'，請檢查登入或容量')
+      }
       sent++
     }
     signal.throwIfAborted()
     let saved=false
     await editBook(work,book=>{
       const target=book.chapters.find(c=>c.id===chapter.id)
-      if(target && target.cloud?.batch===chapter.cloud?.batch && cache.owner===authState.userId) {
+      if(target && target.url===chapter.url && target.cloud?.batch===chapter.cloud?.batch && cache.owner===authState.userId) {
         target.cloud=cache
         saved=true
       }
