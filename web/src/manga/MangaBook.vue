@@ -9,8 +9,9 @@
     </div>
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
     <section v-if="book">
+      <AutoChapters v-if="automatic" :book="book" :chapter="automatic===true?undefined:automatic" @close="automatic=false"/>
       <ChapterPages v-if="cacheChapter" :key="cacheChapter.id" :book="book" :chapter="cacheChapter"
-        @close="cacheChapter=undefined;refreshNativeReading(id)" @saved="message=>{notice=message;cacheChapter=undefined;refreshNativeReading(id)}"/>
+        @auto="automatic=cacheChapter;cacheChapter=undefined" @close="cacheChapter=undefined;refreshNativeReading(id)" @saved="message=>{notice=message;cacheChapter=undefined;refreshNativeReading(id)}"/>
       <header class="profile">
         <div class="cover"><img v-if="cover||book.coverUrl&&!coverFailed" :src="cover||book.coverUrl" :alt="book.title+' 封面'" referrerpolicy="no-referrer" @error="coverFailed=true"><Icon v-else name="book" :size="42" /></div>
         <div>
@@ -91,6 +92,7 @@
         <div class="row tools">
           <h2 id="chapters-heading" class="serif">{{ androidNative?'本機章節目錄':'來源章節目錄' }}</h2>
           <span class="spacer" />
+          <button v-if="androidNative&&book.chapters.some(c=>c.url||c.remotes?.length)" class="btn small" @click="automatic=true">一鍵更新所有章節圖片</button>
           <template v-if="!androidNative">
           <button v-if="canSync" class="btn small" :disabled="checking" @click="check(undefined,'chapters')">同步章節</button>
           <button v-if="canSync&&recentChapterProbe" class="btn small" :disabled="checking" @click="check(undefined,'chapters',true)">重新檢查原站</button>
@@ -271,6 +273,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import AutoChapters from './AutoChapters.vue'
 import ChapterPages from './ChapterPages.vue'
 import { activeCache } from './chapter-cache'
 import MangaCaptureReview from './MangaCaptureReview.vue'
@@ -290,6 +293,7 @@ const coverFailed=ref(false),manualOpen=ref(false),historyOpen=ref(false),extern
 const coverChoices=shallowRef<CoverChoice[]>([]),coverOpen=ref(false),coverChoiceStatus=ref(''),selectingCover=ref(false)
 const batchOpen=ref(false),batchText=ref(''),batchStatus=ref(''),batchKind=ref<'serial'|'extra'>('serial')
 const hostOf=(url:string)=>{const safe=sourceUrl(url);return safe?new URL(safe).hostname:''}
+const automatic=shallowRef<Chapter|boolean>()
 const cacheChapter=shallowRef<Chapter>()
 const nativeLatest=shallowRef<NativePosition>(),nativeHistory=shallowRef<NativePosition[]>([])
 const nativeResult=shallowRef<Awaited<ReturnType<typeof launchManga>>>()

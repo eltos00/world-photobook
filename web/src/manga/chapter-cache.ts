@@ -75,7 +75,7 @@ export async function asWebP(blob:Blob) {
     } finally {canvas.width=canvas.height=0}
   } finally {bitmap.close()}
 }
-export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob)[],progress:(n:number)=>void,signal:AbortSignal) {
+export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob|(()=>Promise<Blob>))[],progress:(n:number)=>void,signal:AbortSignal) {
   if(!authState.isOwner||!authState.userId)throw new Error('請登入擁有者帳號')
   if(!pages.length||pages.length>500)throw new Error('每次限 1 至 500 頁')
   const cache:ChapterCache={owner:authState.userId,batch:crypto.randomUUID(),count:pages.length,expires:Date.now()+7*86400000,bytes:0}
@@ -84,7 +84,7 @@ export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob
     for(const [i,entry] of pages.entries()){
       progress(i+1)
       signal.throwIfAborted()
-      const image=await asWebP(typeof entry==='string'?await directImage(entry):entry)
+      const image=await asWebP(typeof entry==='function'?await entry():typeof entry==='string'?await directImage(entry):entry)
       cache.bytes+=image.size
       if(cache.bytes>128*1024*1024)throw new Error('單章上限 128 MB')
       signal.throwIfAborted()

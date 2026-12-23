@@ -80,9 +80,35 @@ class PhotobookPlugin : Plugin() {
             .putExtra("work", id).putExtra("original", original).putExtra("url", url)
             .putExtra("restore", call.getBoolean("restore", false))
             .putExtra("pageSession", call.getBoolean("pageSession", false))
+            .putExtra("autoPages", call.getBoolean("autoPages", false))
             .putExtra("autoCover", call.getBoolean("autoCover", false))
             .putExtra("chapterTitle", call.getString("chapterTitle")?.take(120))
         startActivityForResult(call, intent, "readerResult")
+    }
+
+    @PluginMethod
+    fun chapterPart(call: PluginCall) {
+        catalogExecutor.execute {
+            try {
+                val dir=ChapterFiles.directory(context,requireNotNull(call.getString("batch")))
+                if (call.getBoolean("clear",false)==true) {
+                    check(dir.deleteRecursively())
+                    call.resolve()
+                } else {
+                    val page=requireNotNull(call.getInt("page"))
+                    val offset=requireNotNull(call.getInt("offset"))
+                    require(page in 1..500 && offset in 0..16777216)
+                    java.io.RandomAccessFile(File(dir,page.toString()),"r").use { input ->
+                        input.seek(offset.toLong())
+                        val part=ByteArray(196608)
+                        val length=input.read(part)
+                        require(length>0)
+                        call.resolve(JSObject().put("bytes",Base64.encodeToString(part,0,length,Base64.NO_WRAP))
+                            .put("last",input.filePointer==input.length()))
+                    }
+                }
+            } catch (_:Exception) { call.reject("無法讀取本機分頁暫存") }
+        }
     }
 
     @ActivityCallback
