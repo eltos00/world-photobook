@@ -1,6 +1,6 @@
 <template>
   <Modal :open="open" title="漫畫同步紀錄" @close="emit('close')">
-    <small class="muted">目前 PWA V{{ appVersion }}</small>
+    <small class="muted">{{ androidNative?'Android 漫畫診斷':'目前 PWA V'+appVersion }}</small>
     <div class="row">
       <label>結果篩選
         <select v-model="filter" class="select">
@@ -21,7 +21,7 @@
     <div v-else class="logs">
       <button v-for="entry in filtered" :key="entry.sessionId" class="log" :class="{chosen:selected?.sessionId===entry.sessionId}"
         :aria-pressed="selected?.sessionId===entry.sessionId" @click="chosen=entry.sessionId">
-        <strong>{{ entry.source.title }}</strong>
+        <strong>{{ entry.imageCollection?'圖片收錄 · ':'' }}{{ entry.source.title }}</strong>
         <small>{{ date(entry.startedAt) }} · {{ finalLabels[entry.finalStatus] }}</small>
       </button>
     </div>
@@ -29,8 +29,18 @@
       <h4>{{ finalLabels[selected.finalStatus] }} · V{{ selected.appVersion }}</h4>
       <p class="muted">{{ selected.source.domain }} · {{ selected.source.methods.join('、') || '尚未送出請求' }}</p>
       <p>耗時 {{ selected.ms===undefined?'執行中':millis(selected.ms) }} · Brave API {{ apiCount(selected) }}</p>
-      <p>有效章節 {{ selected.statistics.validChapters??0 }} · 新增 {{ selected.statistics.newChapters??0 }} · 已保存 {{ selected.statistics.savedChapters??'未知' }}</p>
-      <p>封面載入 {{ selected.statistics.coverLoaded??0 }} 張 · {{ selected.statistics.coverUpdated?'已更新封面':'封面未變更' }}<template v-if="selected.statistics.metadataUpdated"> · 已更新作品資料</template></p>
+      <template v-if="selected.imageCollection">
+        <p>已保存 {{ selected.statistics.savedPages }} 頁 · 完整 {{ selected.statistics.complete }} 章 · 部分 {{ selected.statistics.partial }} 章</p>
+        <p class="muted">手機保留本次最近 8 章的首頁及末次讀取資料。HTTP 未知表示沒有取得狀態碼。</p>
+        <div v-for="item in selected.imageCollection.slice().reverse()" :key="item.index">
+          <strong>{{ item.chapter }} · 第 {{ item.native.page||item.storage.page||'？' }} 頁</strong>
+          <p>{{ imageSummary(item) }}</p>
+          <small>主頁 HTTP {{ item.native.mainHttp??'未知' }} · 圖片 HTTP {{ item.last?.http??item.last?.webViewHttp??'未知' }} · 圖片讀取 {{ item.native.imageReads??'未知' }} 次</small>
+          <p v-if="item.last">原圖 {{ item.last.fetchError||item.last.fetch||'未執行' }} · 畫布 {{ item.last.canvasError||item.last.canvas||'未執行' }} · 已保存 {{ item.storage.saved }} 頁</p>
+        </div>
+      </template>
+      <p v-if="!selected.imageCollection">有效章節 {{ selected.statistics.validChapters??0 }} · 新增 {{ selected.statistics.newChapters??0 }} · 已保存 {{ selected.statistics.savedChapters??'未知' }}</p>
+      <p v-if="!selected.imageCollection">封面載入 {{ selected.statistics.coverLoaded??0 }} 張 · {{ selected.statistics.coverUpdated?'已更新封面':'封面未變更' }}<template v-if="selected.statistics.metadataUpdated"> · 已更新作品資料</template></p>
       <p v-if="selected.statistics.nativeWebView">連結 {{ selected.statistics.scannedLinks||0 }} · 候選 {{ selected.statistics.candidateLinks||0 }} · 實際新增 {{ selected.statistics.added||0 }} · 重複 {{ selected.statistics.duplicateChapters||0 }}</p>
       <p v-if="selected.errors.length" class="muted">錯誤階段 {{ [...new Set(selected.errors.map(error=>syncStages[error.stage]))].join('、') }}</p>
       <p v-for="task in selected.tasks" :key="task.task">{{ taskNames[task.task] }} · {{ stageLabels[task.status] }}<template v-if="task.saved"> · 已保存</template></p>
@@ -83,7 +93,7 @@
         <button class="btn small" @click="copy(selected)">複製完整診斷</button>
         <button class="btn small" @click="download(selected)">匯出本次 JSON</button>
         <button class="btn small" @click="share(selected)">分享診斷</button>
-        <button class="btn small" :disabled="running||busy||!available" @click="emit('retry',selected.workId)">重新執行同步</button>
+        <button v-if="!selected.imageCollection" class="btn small" :disabled="running||busy||!available" @click="emit('retry',selected.workId)">重新執行同步</button>
       </div>
       <label v-if="copyText">請選取並複製診斷文字
         <textarea ref="manualCopy" class="input" :value="copyText" readonly rows="5"></textarea>
@@ -94,16 +104,17 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { androidNative, nativePhotobook, saveFile } from '../android/platform'
+import { imageSummary } from './page-diagnostics'
+import { androidNative, nativePhotobook, saveFile, shareNativePhoto } from '../android/platform'
 import Modal from '../components/Modal.vue'
 import { appVersion } from '../version'
 import { clearMangaDiagnostics } from './library'
 import { clearUnsavedDiagnostics, diagnosticJson, diagnosticsChanged, readSyncReports, syncStages, type SyncReport } from './sync-diagnostics'
 
-const props=defineProps<{open:boolean;workId?:string;busy?:boolean;bookIds?:string[]}>()
+const props=defineProps<{open:boolean;workId?:string;initialId?:string;busy?:boolean;bookIds?:string[]}>()
 const emit=defineEmits<{close:[];retry:[workId:string]}>()
 const items=shallowRef<SyncReport[]>([])
-const chosen=ref(''),filter=ref(''),info=ref(''),copyText=ref(''),confirmClear=ref(false)
+const chosen=ref(props.initialId||''),filter=ref(''),info=ref(''),copyText=ref(''),confirmClear=ref(false)
 const manualCopy=ref<HTMLTextAreaElement>()
 const finalLabels={running:'執行中',success:'成功',partial:'部分成功',failed:'失敗',interrupted:'中斷',cancelled:'已取消'}
 const taskNames={metadata:'作品資訊',cover:'漫畫封面',chapters:'章節目錄'}
@@ -125,7 +136,7 @@ async function load(){
   if(request===revision)items.value=loaded
 }
 watch([()=>props.open,()=>props.workId,diagnosticsChanged],load,{immediate:true})
-watch(()=>props.open,open=>{if(open){chosen.value=filter.value=info.value=copyText.value='';confirmClear.value=false}})
+watch(()=>props.open,open=>{if(open){chosen.value=props.initialId||'';filter.value=info.value=copyText.value='';confirmClear.value=false}})
 watch(chosen,()=>{copyText.value='';info.value=''})
 async function erase(){
   try {
@@ -167,6 +178,7 @@ async function share(report:SyncReport){
   const file=fileFor(report)
   try {
     if(androidNative) {
+      if(report.imageCollection){await shareNativePhoto(file);return}
       await nativePhotobook.shareText({text:await file.text(),title:'漫畫擷取診斷'})
       return
     }

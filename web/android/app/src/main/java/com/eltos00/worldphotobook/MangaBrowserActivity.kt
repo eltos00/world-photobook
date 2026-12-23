@@ -207,6 +207,10 @@ class MangaBrowserActivity : AppCompatActivity() {
         }
         // 只接收標題通知，不向第三方頁面暴露任何 JS bridge／API key／本機資料。
         browser.webChromeClient = object : ReaderChrome() {
+            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                collector?.consoleHint(message.message().orEmpty())
+                return if(autoPages) true else super.onConsoleMessage(message)
+            }
             override fun onReceivedTitle(view: WebView, title: String?) {
                 val cleaned = title?.trim()?.take(200)?.takeIf { it.isNotEmpty() } ?: return
                 if (cleaned == currentTitle) return
@@ -278,6 +282,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 collector?.finish("network")
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!request.isForMainFrame) collector?.resourceError(request.url.toString(),network=error.errorCode)
                 if (request.isForMainFrame) {
                     failed = true
                     completed = false
@@ -286,6 +291,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 }
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                if (!request.isForMainFrame) collector?.resourceError(request.url.toString(),http=response.statusCode)
                 if (request.isForMainFrame) {
                     failed = true
                     completed = false
