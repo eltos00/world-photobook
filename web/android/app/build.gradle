@@ -27,8 +27,8 @@ android {
         applicationId "com.eltos00.worldphotobook"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 90104
-        versionName "9.1.4"
+        versionCode 90105
+        versionName "9.1.5"
         buildConfigField 'String', 'BUILD_COMMIT', '"' + commitSha + '"'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

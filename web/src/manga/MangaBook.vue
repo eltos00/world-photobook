@@ -141,7 +141,7 @@
               <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="external(chapter)">{{ chapter.title }} ↗</a>
               <span v-else>{{ chapter.title }}</span>
               <small v-if="chapter.added&&!readIds.has(chapter.id)" class="gold">新章</small>
-              <small v-if="canRead(chapter)" class="muted">{{ activeCache(chapter)?'私人 · ':'' }}{{ activeCache(chapter)?.count||chapter.local?.length||chapter.linkCount||chapter.remotes?.length }} 頁</small>
+              <small v-if="canRead(chapter)" class="muted">{{ activeCache(chapter)?.partial?'部分 · ':activeCache(chapter)?'私人 · ':'' }}{{ activeCache(chapter)?.count||chapter.local?.length||chapter.linkCount||chapter.remotes?.length }} 頁</small>
               <button v-if="!chapter.local?.length" class="chapter-mark gold" @click="cacheChapter=chapter">{{ chapter.cloud?'管理暫存':chapter.linkCount?'圖片管理':'收錄圖片' }}</button>
               <small v-if="book.bookmarks[chapter.id]!==undefined" class="muted">書籤 {{ book.bookmarks[chapter.id]+1 }}</small>
               <small v-if="chapter.date" class="muted">{{ chapter.date.slice(0,10) }}</small>

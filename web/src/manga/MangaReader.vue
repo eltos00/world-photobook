@@ -40,7 +40,8 @@
         <button class="icon-btn" aria-label="上一頁" :disabled="!page" @click="turn(-1)"><Icon name="chevronLeft" /></button>
         <input :value="page" aria-label="閱讀進度" type="range" min="0" :max="total-1" @input="go(Number(($event.target as HTMLInputElement).value))">
         <button class="icon-btn" aria-label="下一頁" :disabled="page>=total-1" @click="turn(1)"><Icon name="chevronRight" /></button>
-        <small v-if="page===total-1 && next">此章已到最後一頁</small>
+        <small v-if="partial">部分收錄 · 原站 {{ activeCache(chapter)?.expected||'未知' }} 頁</small>
+        <small v-else-if="page===total-1 && next">此章已到最後一頁</small>
       </div>
     </footer>
     <Modal :open="directory" title="章節目錄" @close="directory=false">
@@ -83,6 +84,7 @@ const settings=ref<ReaderSettings>({...readerDefaults})
 const page=ref(0), ui=ref(true), directory=ref(false), options=ref(false), error=ref('')
 const vertical=computed(()=>settings.value.mode==='vertical'||settings.value.mode==='webtoon')
 const rtl=computed(()=>settings.value.mode==='rtl'||settings.value.mode==='double'&&settings.value.doubleDirection==='rtl')
+const partial=computed(()=>activeCache(chapter.value)?.partial)
 const total=computed(()=>activeCache(chapter.value)?.count||chapter.value?.linkPages?.length||chapter.value?.local?.length||chapter.value?.remotes?.length||0)
 const chapterIndex=computed(()=>book.value?.chapters.findIndex(x=>x.id===chapter.value?.id)??-1)
 const previous=computed(()=>book.value?.chapters[chapterIndex.value-1])
@@ -111,7 +113,7 @@ function save(){
   if(!work||!item||!loaded||!total.value) return
   const current=page.value, section=stage.value?.querySelector<HTMLElement>(`[data-page="${current}"]`)
   const offset=vertical.value&&section?Math.max(0,(stage.value?.scrollTop||0)-section.offsetTop):0
-  const prefs={...settings.value}, count=total.value
+  const prefs={...settings.value}, count=partial.value?(activeCache(item)?.expected||null):total.value
   pendingSave=pendingSave.catch(()=>{}).then(()=>readProgress(work,item,current,offset,prefs,count))
   void pendingSave.catch(()=>{error.value='無法保存閱讀進度'})
 }
@@ -208,6 +210,7 @@ function go(index:number){
 function turn(direction:number){
   const step=settings.value.mode==='double'?2:1
   if(direction>0&&page.value+step>=total.value){
+    if(partial.value)return
     if (chapter.value && book.value) {
       const id=chapter.value.id
       void editBook(book.value.id,work=>({...work,read:[...new Set([...work.read,id])]})).catch(()=>{})
@@ -232,7 +235,7 @@ function scrolled(){
 function goChapter(item?:Chapter){
   if(!item) return
   save();directory.value=false
-  if (chapter.value && total.value && visiblePages.value.includes(total.value-1)) {
+  if (!partial.value && chapter.value && total.value && visiblePages.value.includes(total.value-1)) {
     const id=chapter.value.id
     void editBook(props.id,work=>({...work,read:[...new Set([...work.read,id])]})).catch(()=>{})
   }

@@ -1,11 +1,17 @@
-// 在原站 WebView 內以正常 CORS 規則讀取已顯示的圖片；不帶登入憑證，不匯出圖片網址。
+// 原圖使用瀏覽器一般快取及 CORS；畫布只接受瀏覽器允許匯出的已顯示像素。
 (async (key, source) => {
   const state=window[key]={state:'pending'}
-  try {
-    if(![...document.images].some(i=>i.currentSrc===source&&i.complete&&i.naturalWidth))throw Error()
-    const response=await fetch(source,{mode:'cors',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(20000)})
-    if (!response.ok) {state.state='http-'+response.status;return}
-    if(/no-store/i.test(response.headers.get('cache-control')||'')){state.state='restricted';return}
+  const image=[...document.images].find(i=>i.currentSrc===source&&i.complete&&i.naturalWidth&&i.getClientRects().length)
+  if(!image){state.state='changed';return}
+  if(image.naturalWidth*image.naturalHeight>24000000){state.state='size';return}
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),20000)
+  const original=async()=>{
+    const response=await fetch(source,{mode:'cors',cache:'force-cache',credentials:'omit',redirect:'follow',signal:controller.signal})
+    if (!response.ok){state.state='http-'+response.status;return}
+    if(!response.url.startsWith('https://')||/no-store/i.test(response.headers.get('cache-control')||'')){
+      state.state='restricted';return
+    }
     const stream=response.body.getReader(),parts=[]
     let size=0
     for(;;){
@@ -15,9 +21,34 @@
       if(size>16*1024*1024){state.state='size';await stream.cancel();return}
       parts.push(value)
     }
-    const blob=new Blob(parts)
-    const bytes=new Uint8Array(await blob.slice(0,12).arrayBuffer())
-    const head=String.fromCharCode(...bytes)
+    return new Blob(parts)
+  }
+  async function displayed(){
+    if(image.currentSrc!==source||!image.complete||!image.isConnected){state.state='changed';return}
+    const canvas=document.createElement('canvas')
+    canvas.width=image.naturalWidth;canvas.height=image.naturalHeight
+    try{
+      canvas.getContext('2d').drawImage(image,0,0)
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.95))
+      if(!blob||blob.type!=='image/webp'){state.state='encode';return}
+      return blob
+    }catch(e){
+      state.state=e.name==='SecurityError'?'pixel-denied':'decode'
+    }finally{canvas.width=canvas.height=0}
+  }
+  try{
+    let blob
+    try{
+      // 原始 WebP 優先保留位元組。已失效的 blob 及無法重取的影像僅嘗試合法畫布。
+      blob=await original()
+    }catch{
+      if(controller.signal.aborted){state.state='image-timeout';return}
+      blob=await displayed()
+    }
+    if(!blob||state.state!=='pending')return
+    if(image.currentSrc!==source){state.state='changed';return}
+    if(blob.size>16*1024*1024){state.state='size';return}
+    const head=String.fromCharCode(...new Uint8Array(await blob.slice(0,12).arrayBuffer()))
     if(!(/^RIFF....WEBP/s.test(head)||head.startsWith('\x89PNG')||head.startsWith('\xff\xd8\xff'))){
       state.state='format';return
     }
@@ -25,5 +56,6 @@
     reader.onload=()=>{state.data=reader.result.split(',')[1];state.state='ok'}
     reader.onerror=()=>{state.state='format'}
     reader.readAsDataURL(blob)
-  } catch {state.state='network'}
+  }catch{state.state='decode'}
+  finally{clearTimeout(timer)}
 })

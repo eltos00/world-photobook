@@ -24,7 +24,7 @@ export type NativePosition={
   page:number|null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
 }
 export type MangaCaptureResult={
-  batch?:string;number?:number
+  batch?:string;number?:number;captured?:number
   pages?:{number:number;url:string;image:string}[]
   mode?:'pages'|'auto'|'chapters'|'cover'|'work';state:string;loaded?:string;page?:string;diagnosticUrl?:string
   title?:string;total?:number;ms?:number;excluded?:Record<string,number>

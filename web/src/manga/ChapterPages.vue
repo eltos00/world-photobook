@@ -1,6 +1,6 @@
 <template>
   <Modal :open="true" :title="chapter.title+' · 收錄圖片'" @close="close">
-    <p v-if="cloud">私人 WebP 暫存 · {{ cloud.count }} 頁 · {{ (cloud.bytes/1048576).toFixed(1) }} MB<br>到期 {{ new Date(cloud.expires).toLocaleString() }}</p>
+    <p v-if="cloud">私人 WebP 暫存 · {{ cloud.count }} 頁<template v-if="cloud.partial">（部分收錄，原站共 {{ cloud.expected||'未知' }} 頁）</template> · {{ (cloud.bytes/1048576).toFixed(1) }} MB<br>到期 {{ new Date(cloud.expires).toLocaleString() }}</p>
     <p v-else-if="chapter.cloud">私人暫存已到期或目前帳號無法存取。</p>
     <button v-if="androidNative&&chapter.url" class="btn primary" :disabled="busy" @click="emit('auto')">自動收錄整章圖片</button>
     <div class="row">

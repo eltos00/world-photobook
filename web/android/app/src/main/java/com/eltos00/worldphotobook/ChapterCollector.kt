@@ -34,6 +34,7 @@ internal class ChapterCollector(
     private fun script(name:String) = view.context.assets.open(name).bufferedReader().use { it.readText().trim() }
     private val inspect = script("chapter-pages.js")
     private val read = script("chapter-bytes.js")
+    private var captured = 0
     private var current = 1
     private var total = 0
     private var retries = 0
@@ -79,8 +80,10 @@ internal class ChapterCollector(
             next=MangaPosition.savedUrl(row.optString("next"))?.takeIf {
                 MangaPosition.chapterKey(it)==start && MangaPosition.pageNumber(it)==current+1
             }
-            if (total==0 && next==null) return@evaluateJavascript retry("counter")
-            val src=MangaPosition.publicUrl(row.optString("image")) ?: return@evaluateJavascript finish("unavailable")
+            val image=row.optString("image")
+            val src=MangaPosition.publicUrl(image) ?: image.takeIf {
+                it.startsWith("blob:https://") && MangaPosition.publicUrl(it.removePrefix("blob:"))!=null
+            } ?: return@evaluateJavascript finish("unavailable")
             status("收錄 $current / ${if(total==0) "?" else total.toString()}")
             view.evaluateJavascript("$read($key,${JSONObject.quote(src)});void 0") {
                 if (!stopped) handler.postDelayed({ chunk(0) },180)
@@ -99,7 +102,8 @@ internal class ChapterCollector(
                 handler.postDelayed({chunk(offset)},180)
                 return@evaluateJavascript
             }
-            if (state!="ok") return@evaluateJavascript finish(if(state.matches(Regex("http-[0-9]{3}|restricted|network|size|format"))) state else "load")
+            if (state=="changed") return@evaluateJavascript retry("changed")
+            if (state!="ok") return@evaluateJavascript finish(if(state.matches(Regex("http-[0-9]{3}|restricted|network|size|format|pixel-denied|image-timeout|decode|encode"))) state else "load")
             val data=row.optString("data")
             val file=File(folder,current.toString())
             val bytes=runCatching { Base64.decode(data,Base64.NO_WRAP) }.getOrNull() ?: return@evaluateJavascript finish("format")
@@ -125,8 +129,11 @@ internal class ChapterCollector(
                 if (!file.delete()) return@evaluateJavascript finish("disk")
                 return@evaluateJavascript retry("stale")
             }
+            if (file.length()==0L) return@evaluateJavascript finish("format")
             lastHash=hash
             if (!matches()) return@evaluateJavascript finish("navigation")
+            captured=current
+            if (total==0 && next==null) return@evaluateJavascript finish("counter")
             if (current==total) return@evaluateJavascript finish("complete")
             val destination=next ?: return@evaluateJavascript finish("next")
             if (current>=500) return@evaluateJavascript finish("limit")
@@ -144,7 +151,8 @@ internal class ChapterCollector(
         stopped=true
         handler.removeCallbacksAndMessages(null)
         val result=JSONObject().put("mode","pages").put("state",reason).put("number",current).put("total",total)
-        if(reason=="complete") result.put("batch",id) else folder.deleteRecursively()
+        val keep=captured>0 && reason !in setOf("cancelled","restricted","http-401","http-403")
+        if(keep) result.put("batch",id).put("captured",captured) else folder.deleteRecursively()
         done(result)
     }
 }
