@@ -95,7 +95,10 @@ internal class ChapterCollector(
             if (stopped) return@evaluateJavascript
             val row=runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript finish("load")
             val state=row.optString("state")
-            if (state=="pending") return@evaluateJavascript handler.postDelayed({chunk(offset)},180).let { Unit }
+            if (state=="pending") {
+                handler.postDelayed({chunk(offset)},180)
+                return@evaluateJavascript
+            }
             if (state!="ok") return@evaluateJavascript finish(if(state.matches(Regex("http-[0-9]{3}|restricted|network|size|format"))) state else "load")
             val data=row.optString("data")
             val file=File(folder,current.toString())

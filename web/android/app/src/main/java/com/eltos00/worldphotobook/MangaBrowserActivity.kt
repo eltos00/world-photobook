@@ -130,6 +130,7 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var coverCapture: JSONObject? = null
     private var manualCover = false
     private var collecting = false
+    private var queuedImport: (() -> Unit)? = null
     private val savePending = Runnable { save() }
     private val resize = View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> place() }
 
@@ -441,7 +442,12 @@ class MangaBrowserActivity : AppCompatActivity() {
     }
 
     private fun collect(mode: String, selectedImage: String = "") {
-        if (collecting || isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed) return
+        if (collecting) {
+            val current=browser.url
+            if (mode!="auto") queuedImport={ if(browser.url==current) collect(mode,selectedImage) }
+            return
+        }
         val page = MangaPosition.savedUrl(browser.url)
         val started = android.os.SystemClock.elapsedRealtime()
         if (!completed || page == null || !MangaCapture.sameWork(page, original)) {
@@ -458,6 +464,9 @@ class MangaBrowserActivity : AppCompatActivity() {
         val script = collectScript + "(" + JSONObject.quote(mode) + "," + JSONObject.quote(selectedImage) + ")"
         browser.evaluateJavascript(script) { value ->
             collecting = false
+            val pending=queuedImport
+            queuedImport=null
+            if (mode=="auto" && pending!=null) handler.post { pending() }
             if (isFinishing || isDestroyed || page != browser.url || !completed) return@evaluateJavascript
             val captured = runCatching {
                 val raw = JSONObject(value)

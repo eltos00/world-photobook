@@ -1,7 +1,8 @@
 <template>
   <Modal :open="true" :title="chapter?chapter.title+' · 自動收錄':'一鍵更新所有章節圖片'" @close="close">
     <p class="gold" role="status">{{ status || '待收錄 '+pending.length+' 章' }}</p>
-    <p v-if="!chapter" class="muted">全書 {{ book.chapters.length }} 章，略過本機章節、無來源及仍有效的私人暫存。再次更新會接續未完成的章節。</p>
+    <p v-if="!chapter" class="muted">全書 {{ book.chapters.length }} 章，預設略過本機章節、無來源及仍有效的私人暫存。再次更新會接續未完成的章節。</p>
+    <label v-if="!chapter&&!busy"><input v-model="replace" type="checkbox"> 同時重新收錄仍有效的章節（成功後取代原暫存）</label>
     <p v-if="started">已保存 {{ saved }} 章 · {{ count }} 頁 · 失敗 {{ errors.length }} 章</p>
     <div v-for="(error,i) in errors" :key="i">{{ error }}</div>
     <p v-if="!busy" class="muted">請保持前景。自動翻頁並逐章上傳至你的私人空間，保存 7 天。每章最多 500 頁、128 MB，每頁最多 8 MB WebP。全書可能超過剩餘容量或行動數據額度。{{ chapter?.cloud?'成功後會取代本章舊暫存。':'' }}</p>
@@ -9,7 +10,7 @@
       <button v-if="busy" class="btn" @click="controller.abort()">停止更新</button>
       <template v-else>
         <button class="btn" @click="close">關閉</button>
-        <button class="btn primary" v-if="pending.length&&!(chapter&&saved)" @click="start">確認有權暫存，{{ started?'接續更新':'開始自動收錄' }}</button>
+        <button class="btn primary" v-if="pending.length&&!(chapter&&saved)" @click="start">確認有權暫存，{{ started&&!replace?'接續更新':'開始自動收錄' }}</button>
       </template>
     </template>
   </Modal>
@@ -26,7 +27,8 @@ import { publicLookupUrl } from './sources'
 
 const props=defineProps<{book:Book;chapter?:Chapter}>()
 const emit=defineEmits<{close:[]}>()
-const pending=computed(()=>props.chapter?[props.chapter]:props.book.chapters.filter(c=>!c.local?.length&&(c.url||c.remotes?.length)&&!activeCache(c)))
+const replace=ref(false)
+const pending=computed(()=>props.chapter?[props.chapter]:props.book.chapters.filter(c=>!c.local?.length&&(c.url||c.remotes?.length)&&(replace.value||!activeCache(c))))
 const busy=ref(false),started=ref(false),status=ref(''),saved=ref(0),count=ref(0),errors=ref<string[]>([])
 let controller=new AbortController()
 onBeforeUnmount(()=>controller.abort())
@@ -69,7 +71,7 @@ async function start(){
       signal.throwIfAborted()
       const book=await getBook(props.book.id)
       const item=book?.chapters.find(c=>c.id===row.id)
-      if(!book||!item||item.url!==row.url||(!props.chapter&&activeCache(item)))continue
+      if(!book||!item||item.url!==row.url||(!props.chapter&&!replace.value&&activeCache(item)))continue
       const label=(index+1)+' / '+queue.length+' · '+item.title
       status.value=label+' · 開啟中'
       let batch:string|undefined

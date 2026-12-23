@@ -75,3 +75,25 @@ with sync_playwright() as pw:
     page.locator('a').click()
     assert page.evaluate(script).get('next') is None
     print('自製兩頁 WebP、排序、分頁與整章、重啟、保留書籤、模擬雲端讀寫通過')
+    # 全程使用自製網頁和測試圖，攔截測試網域，不連線原站。
+    image=base64.b64decode(data[2].split(',')[1])
+    def fixture(r):
+       if r.request.resource_type=='document':
+           return r.fulfill(content_type='text/html; charset=utf-8',body="""<title>範例 第01卷</title><div>第01卷 <span id="counter">1/218P</span></div><img style="width:100%" src="/sample.webp?w=720"><footer><img src="/ad.webp"></footer>""")
+       return r.fulfill(content_type='image/webp',body=image)
+    page.route('https://m.manhuagui.com/**',fixture)
+    page.goto('https://m.manhuagui.com/comic/4841/45331.html')
+    probe=Path('android/app/src/main/assets/chapter-pages.js').read_text()
+    read=Path('android/app/src/main/assets/chapter-bytes.js').read_text()
+    result=page.evaluate(probe)
+    assert result['total']==218 and result['next'].endswith('#p=2')
+    page.evaluate(read+'("test","'+result['image']+'")')
+    page.wait_for_function('window.test.state==="ok"',timeout=4000)
+    assert base64.b64decode(page.evaluate("window.test.data"))==image
+    page.evaluate("location.hash='p=2'")
+    assert page.evaluate(probe)['state']=='waiting'
+    page.evaluate("document.querySelector('#counter').innerText='2/218P'")
+    assert page.evaluate(probe)['next'].endswith('#p=3')
+    page.evaluate("document.querySelector('#counter').innerText='218/218P';location.hash='p=218'")
+    assert not page.evaluate(probe).get('next')
+    print('模擬 1/218P、原始 WebP、延遲換頁與末頁停止通過')
