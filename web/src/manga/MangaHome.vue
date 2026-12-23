@@ -168,6 +168,7 @@ import MangaUrlImport from './MangaUrlImport.vue'
 import MangaSyncHistory from './MangaSyncHistory.vue'
 import { bookSources, changes, clearMangaCache, deleteBook, editBook, importChapter, listBooks, listSources, makeBook, mangaFileAccept, mergeBooks, putBook, putSource,
   removeSource, setShelfSettings, shelfSettings, trimMangaCache, type Book, type Source } from './library'
+import { activeCache } from './chapter-cache'
 import { androidNative } from '../android/platform'
 import { androidMangaHistory, launchManga } from '../android/manga'
 import { MangaSourceService, sourceUrl } from './sources'
@@ -187,6 +188,10 @@ function bookTo(book:Book){return {name:'manga-book',params:{id:book.id}}}
 async function nativeContinue(book:Book){
   try {
     const {latest}=await androidMangaHistory(book.id)
+    const chapter=currentChapter(book)
+    if(chapter&&(activeCache(chapter)||chapter.linkPages?.length)&&(book.progress?.at||0)>=(latest?.at||0)){
+      await router.push(continueTo(book));return
+    }
     await launchManga(book,latest?.url||book.progress?.externalUrl,true)
     await load()
   }catch(error){notice.value=error instanceof Error?error.message:'無法開啟原站閱讀器'}
@@ -194,7 +199,7 @@ async function nativeContinue(book:Book){
 function currentChapter(book:Book){return book.chapters.find(chapter=>chapter.id===book.progress?.chapterId)}
 function continueTo(book:Book){
   const chapter=currentChapter(book)
-  return chapter&&(chapter.local||chapter.remotes)?{name:'manga-reader',params:{id:book.id,chapterId:chapter.id}}:bookTo(book)
+  return chapter&&(activeCache(chapter)||chapter.linkPages?.length||chapter.local||chapter.remotes)?{name:'manga-reader',params:{id:book.id,chapterId:chapter.id}}:bookTo(book)
 }
 const categories=computed(()=>[...new Set(books.value.filter(x=>x.shelf&&x.category).map(x=>x.category))])
 const history=computed(()=>books.value.filter(x=>(x.progress||androidNative&&nativeReadIds.value.has(x.id))&&!x.hidden).sort((a,b)=>(b.progress?.at||0)-(a.progress?.at||0)))

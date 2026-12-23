@@ -1,0 +1,77 @@
+"""以自製圖和模擬私有儲存測試分頁歸章、WebP 及閱讀器。請啟動 Vite 5306。"""
+from pathlib import Path
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright, expect
+from email.parser import BytesParser
+from email.policy import default
+import base64
+
+owner='11111111-1111-4111-8111-111111111111'
+bucket={}
+def api(route):
+    req=route.request
+    path=urlparse(req.url).path
+    if path.endswith('/wp_owner_status'):
+        return route.fulfill(json={'is_owner':True,'has_owner':True})
+    if '/wp-chapter-temp/' in path:
+        key=path.split('/wp-chapter-temp/')[1]
+        assert key.startswith(owner+'/') and key.endswith('.webp')
+        if req.method=='POST':
+            head=('Content-Type: '+req.headers['content-type']+'\r\n\r\n').encode()
+            message=BytesParser(policy=default).parsebytes(head+req.post_data_buffer)
+            image=list(message.iter_parts())[-1].get_payload(decode=True)
+            assert image[:4]==b'RIFF' and image[8:12]==b'WEBP'
+            bucket[key]=image
+            return route.fulfill(json={'Key':key,'Id':'test'})
+        return route.fulfill(content_type='image/webp',body=bucket[key])
+    return route.fulfill(json=[])
+with sync_playwright() as pw:
+    b=pw.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+    c=b.new_context(viewport={'width':390,'height':860},service_workers='block',has_touch=True,is_mobile=True)
+    c.add_init_script("""localStorage.setItem('wp-install-done','1');localStorage.setItem('wp-auth',JSON.stringify({
+      access_token:'test',refresh_token:'test',expires_at:Math.floor(Date.now()/1000)+7200,user:{id:'"""+owner+"""',email:'test@example.org'}}));""")
+    c.route('https://*.supabase.co/**',api)
+    page=c.new_page()
+    page.set_default_timeout(10000)
+    page.goto('http://127.0.0.1:5306/#/manga')
+    page.wait_for_selector('.gallery-top')
+    data=page.evaluate("""async()=>{
+      const lib=await import('/src/manga/library.ts')
+      const {pageLinks,asWebP}=await import('/src/manga/chapter-cache.ts')
+      const book=lib.makeBook('測試漫畫')
+      const url='https://reader.example/comic/4841/45331.html'
+      const row=n=>({number:n,url:n===1?url:url+'#p='+n,image:'https://reader.example/'+n+'.webp'})
+      const rows=pageLinks(url,[row(2),row(1),row(2),{...row(3),url:'https://reader.example/next#p=3'}])
+      if(rows.map(r=>r.number).join()!= '1,2')throw Error('分頁歸章失敗')
+      book.chapters=[{id:'chapter',url,title:'第01卷'}]
+      book.bookmarks.chapter=1
+      await lib.putBook(book)
+      const canvas=document.createElement('canvas');canvas.width=300;canvas.height=420
+      const png=canvas.toDataURL()
+      const webp=canvas.toDataURL('image/webp')
+      const blob=await (await fetch(webp)).blob()
+      const same=await asWebP(blob)
+      if(await same.text()!==await blob.text())throw Error('原檔變更')
+      return [book.id,png,webp]
+    }""")
+    page.goto('http://127.0.0.1:5306/#/manga/work/'+data[0])
+    page.get_by_text('收錄圖片',exact=True).click()
+    dlg=page.get_by_role('dialog')
+    dlg.locator('input[type=file]').set_input_files([{'name':str(i)+'.'+ext,'mimeType':'image/'+ext,'buffer':base64.b64decode(src.split(',')[1])} for i,ext,src in [(10,'webp',data[2]),(2,'png',data[1])]])
+    dlg.get_by_role('checkbox').check()
+    dlg.get_by_text('私人暫存 2 頁',exact=True).click()
+    expect(page.get_by_text('私人 · 2 頁')).to_be_visible()
+    assert len(bucket)==2 and list(bucket.values())[1]==base64.b64decode(data[2].split(',')[1])
+    page.reload()
+    page.get_by_role('link',name='第01卷').click()
+    page.wait_for_function("document.querySelector('.page-slot img')?.naturalWidth===300")
+    assert page.evaluate("""async id=>{const lib=await import('/src/manga/library.ts');const b=await lib.getBook(id);return b.chapters.length===1&&b.bookmarks.chapter===1&&b.chapters[0].cloud.count===2}""",data[0])
+    c.route('https://reader.example/**',lambda r:r.fulfill(content_type='text/html',body='<div id="cp_img"><img src="'+data[1]+'"></div><a href="#p=2">下一頁</a>') if r.request.resource_type=='document' else r.fulfill(content_type='image/png',body=base64.b64decode(data[1].split(',')[1])))
+    page.goto('https://reader.example/comic/4841/45331.html')
+    page.evaluate("document.querySelector('img').src='/page.png'")
+    page.wait_for_function("document.querySelector('img').currentSrc.startsWith('https:')&&document.querySelector('img').complete")
+    script=Path('android/app/src/main/assets/chapter-pages.js').read_text()
+    assert page.evaluate(script)['next'].endswith('#p=2')
+    page.locator('a').click()
+    assert page.evaluate(script).get('next') is None
+    print('自製兩頁 WebP、排序、分頁與整章、重啟、保留書籤、模擬雲端讀寫通過')

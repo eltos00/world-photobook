@@ -31,6 +31,13 @@ object MangaPosition {
         return valid
     }
 
+    fun chapterKey(url: String) = url.replace(Regex("#p=[1-9][0-9]{0,4}$"), "")
+    fun pageNumber(url: String): Int? {
+        val fragment = url.substringAfter('#', "")
+        if (fragment.isEmpty() && Regex("""https://(?:m|www)\.manhuagui\.com/comic/\d+/\d+\.html""").matches(url)) return 1
+        return Regex("p=([1-9][0-9]{0,4})").matchEntire(fragment)?.groupValues?.get(1)?.toInt()
+    }
+
     fun diagnosticUrl(value: String?): String? {
         val uri = publicUrl(value)?.let(::URI) ?: return null
         val path = uri.path.orEmpty().split('/').joinToString("/") {
@@ -56,7 +63,7 @@ object MangaPosition {
         val history = JSONArray().put(position)
         for (index in 0 until minOf(previous.length(), 39)) {
             val item = previous.optJSONObject(index) ?: continue
-            if (item.optString("url") != position.optString("url")) history.put(item)
+            if (chapterKey(item.optString("url")) != chapterKey(position.optString("url"))) history.put(item)
         }
         val output = storage.startWrite()
         try {

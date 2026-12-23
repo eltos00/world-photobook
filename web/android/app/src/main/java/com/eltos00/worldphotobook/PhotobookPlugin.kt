@@ -79,6 +79,7 @@ class PhotobookPlugin : Plugin() {
         val intent = Intent(context, MangaBrowserActivity::class.java)
             .putExtra("work", id).putExtra("original", original).putExtra("url", url)
             .putExtra("restore", call.getBoolean("restore", false))
+            .putExtra("pageSession", call.getBoolean("pageSession", false))
             .putExtra("autoCover", call.getBoolean("autoCover", false))
             .putExtra("chapterTitle", call.getString("chapterTitle")?.take(120))
         startActivityForResult(call, intent, "readerResult")

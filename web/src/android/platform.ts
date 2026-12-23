@@ -21,10 +21,11 @@ export function runtimeEnvironment():RuntimeEnvironment {
 }
 export type NativePosition={
   workId:string;url:string;original?:string;title:string;chapter?:string;chapterNumber?:string
-  page:null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
+  page:number|null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
 }
 export type MangaCaptureResult={
-  mode?:'auto'|'chapters'|'cover'|'work';state:string;loaded?:string;page?:string;diagnosticUrl?:string
+  pages?:{number:number;url:string;image:string}[]
+  mode?:'pages'|'auto'|'chapters'|'cover'|'work';state:string;loaded?:string;page?:string;diagnosticUrl?:string
   title?:string;total?:number;ms?:number;excluded?:Record<string,number>
   links?:{url:string;title:string;suggested:boolean}[]
   covers?:{url:string;kind:'original'|'thumbnail'|'preview';license?:string;credit?:string}[]
@@ -39,7 +40,7 @@ export type NativeCatalogResult={status:number;contentType:string;body?:string;b
 export type NativeInfo={version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}
 export type PhotobookNative={
   openPhotoSite(input:{url:string}):Promise<void>
-  openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;chapterTitle?:string}):Promise<BrowserResult>
+  openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;pageSession?:boolean;chapterTitle?:string}):Promise<BrowserResult>
   fetchPublicCatalog(input:{url:string}):Promise<NativeCatalogResult>
   positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;history?:NativePosition[]}>
   immersive(input:{enabled:boolean}):Promise<void>
