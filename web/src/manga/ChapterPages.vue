@@ -2,8 +2,9 @@
   <Modal :open="true" :title="chapter.title+' · 收錄圖片'" @close="close">
     <p v-if="cloud">私人 WebP 暫存 · {{ cloud.count }} 頁 · {{ (cloud.bytes/1048576).toFixed(1) }} MB<br>到期 {{ new Date(cloud.expires).toLocaleString() }}</p>
     <p v-else-if="chapter.cloud">私人暫存已到期或目前帳號無法存取。</p>
+    <button v-if="androidNative&&chapter.url" class="btn primary" :disabled="busy" @click="emit('auto')">自動收錄整章圖片</button>
     <div class="row">
-      <button v-if="androidNative&&chapter.url" class="btn primary" :disabled="busy" @click="scan">開啟本章收錄分頁</button>
+      <button v-if="androidNative&&chapter.url" class="btn primary" :disabled="busy" @click="scan">手動收錄分頁</button>
       <label class="btn">選擇檔案<input type="file" hidden multiple :accept="mangaFileAccept" :disabled="busy" @change="files"></label>
     </div>
     <p class="muted">有同章下一頁連結時自動前進，否則請正常翻頁。等待頁碼提示，漏頁按「收」，最後按「完」。可分次補頁。也可選用自有圖片、PDF、ZIP 或 CBZ。</p>
@@ -31,7 +32,7 @@ import { decodeAlbumFiles } from '../photo-browsing/device-albums'
 import { editBook,mangaFileAccept,type Book,type Chapter } from './library'
 import { activeCache,discard,pageLinks,uploadPages } from './chapter-cache'
 const props=defineProps<{book:Book;chapter:Chapter}>()
-const emit=defineEmits<{close:[];saved:[string]}>()
+const emit=defineEmits<{auto:[];close:[];saved:[string]}>()
 const rows=shallowRef(props.chapter.collectedPages||[])
 const cloud=computed(()=>activeCache(props.chapter))
 const busy=ref(false),consent=ref(false),status=ref(''),expected=ref<number|string>(props.chapter.linkCount||'')

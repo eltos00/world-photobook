@@ -24,6 +24,7 @@ export type NativePosition={
   page:number|null;scrollY:number;mode:'scroll'|'chapter-only';restore:string;at:number
 }
 export type MangaCaptureResult={
+  batch?:string;number?:number
   pages?:{number:number;url:string;image:string}[]
   mode?:'pages'|'auto'|'chapters'|'cover'|'work';state:string;loaded?:string;page?:string;diagnosticUrl?:string
   title?:string;total?:number;ms?:number;excluded?:Record<string,number>
@@ -39,8 +40,9 @@ export type NativeCatalogResult={status:number;contentType:string;body?:string;b
   redirect:'none'|'blocked';redirectUrl?:string;finalUrl:string;transport:'android-native'}
 export type NativeInfo={version:string;versionCode:number;android:string;webView?:string;commit:string;debug:boolean}
 export type PhotobookNative={
+  chapterPart(input:{batch:string;page?:number;offset?:number;clear?:boolean}):Promise<{bytes:string;last:boolean}>
   openPhotoSite(input:{url:string}):Promise<void>
-  openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;pageSession?:boolean;chapterTitle?:string}):Promise<BrowserResult>
+  openManga(input:{work:string;original:string;url:string;restore:boolean;autoCover?:boolean;pageSession?:boolean;autoPages?:boolean;chapterTitle?:string}):Promise<BrowserResult>
   fetchPublicCatalog(input:{url:string}):Promise<NativeCatalogResult>
   positions(input:{work:string}):Promise<{latest?:NativePosition;latestChapter?:NativePosition;history?:NativePosition[]}>
   immersive(input:{enabled:boolean}):Promise<void>

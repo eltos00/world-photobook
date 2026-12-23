@@ -56,13 +56,15 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var requestResult = "loading"
     private var fullscreen = false
     private val pageSession by lazy { intent.getBooleanExtra("pageSession", false) }
+    private val autoPages by lazy { pageSession && intent.getBooleanExtra("autoPages",false) }
+    private var collector: ChapterCollector? = null
     private val startPage by lazy { MangaPosition.chapterKey(intent.getStringExtra("url").orEmpty()) }
     private val pageScript by lazy { assets.open("chapter-pages.js").bufferedReader().use { it.readText() } }
     private val pageRows = sortedMapOf<Int,JSONObject>()
     private var scanRetries = 0
     private val scanPage = Runnable { scan(false) }
     private fun queueScan() {
-        if (!pageSession) return
+        if (!pageSession || autoPages) return
         scanRetries = 3
         handler.removeCallbacks(scanPage)
         handler.postDelayed(scanPage, 850)
@@ -128,6 +130,7 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var coverCapture: JSONObject? = null
     private var manualCover = false
     private var collecting = false
+    private var queuedImport: (() -> Unit)? = null
     private val savePending = Runnable { save() }
     private val resize = View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> place() }
 
@@ -242,7 +245,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 completed = true
                 requestResult = "loaded"
                 protectLinks(view)
-                applyFocus()
+                if (autoPages) collector?.start() else applyFocus()
                 queueScan()
                 currentTitle = currentTitle ?: view.title?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
                 if (intent.getBooleanExtra("autoCover", false) && MangaCapture.sameWork(effectiveUrl, original)) {
@@ -272,12 +275,14 @@ class MangaBrowserActivity : AppCompatActivity() {
                 failed = true
                 completed = false
                 requestResult = "ssl-cancelled"
+                collector?.finish("network")
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     failed = true
                     completed = false
                     requestResult = "network-error"
+                    collector?.finish("network")
                 }
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
@@ -286,6 +291,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                     completed = false
                     httpStatus = response.statusCode
                     requestResult = "http-${response.statusCode}"
+                    collector?.finish(requestResult)
                 }
             }
         }
@@ -301,9 +307,23 @@ class MangaBrowserActivity : AppCompatActivity() {
             insets
         }
         setContentView(root)
-        renderTools()
+        if (autoPages) {
+            val stop=TextView(this).apply {
+                text = "載入中 · 點按停止"
+                setTextColor(gold)
+                setBackgroundColor(0xe6141010.toInt())
+                setPadding(dp(14),dp(14),dp(14),dp(14))
+                setOnClickListener { collector?.finish("cancelled") }
+            }
+            root.addView(stop,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            collector=runCatching {
+                ChapterCollector(browser,startPage,{ stop.text = "$it · 點按停止" },{ leave(false,it) })
+            }.getOrNull()
+            if (collector==null) { leave(false,JSONObject().put("state","disk"));return }
+            handler.postDelayed({ if (!completed) collector?.finish("timeout") },35000)
+        } else renderTools()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { previousPage() }
+            override fun handleOnBackPressed() { if(autoPages) collector?.finish("cancelled") else previousPage() }
         })
         browser.loadUrl(url)
     }
@@ -396,7 +416,7 @@ class MangaBrowserActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(config: android.content.res.Configuration) {
         super.onConfigurationChanged(config)
-        if (::controls.isInitialized) controls.post { renderTools() }
+        if (::controls.isInitialized && !autoPages) controls.post { renderTools() }
     }
 
     override fun onPause() {
@@ -405,6 +425,7 @@ class MangaBrowserActivity : AppCompatActivity() {
             saveNow()
             browser.onPause()
         }
+        if (!isFinishing) collector?.finish("cancelled")
         super.onPause()
     }
     override fun onResume() {
@@ -421,7 +442,12 @@ class MangaBrowserActivity : AppCompatActivity() {
     }
 
     private fun collect(mode: String, selectedImage: String = "") {
-        if (collecting || isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed) return
+        if (collecting) {
+            val current=browser.url
+            if (mode!="auto") queuedImport={ if(browser.url==current) collect(mode,selectedImage) }
+            return
+        }
         val page = MangaPosition.savedUrl(browser.url)
         val started = android.os.SystemClock.elapsedRealtime()
         if (!completed || page == null || !MangaCapture.sameWork(page, original)) {
@@ -438,6 +464,9 @@ class MangaBrowserActivity : AppCompatActivity() {
         val script = collectScript + "(" + JSONObject.quote(mode) + "," + JSONObject.quote(selectedImage) + ")"
         browser.evaluateJavascript(script) { value ->
             collecting = false
+            val pending=queuedImport
+            queuedImport=null
+            if (mode=="auto" && pending!=null) handler.post { pending() }
             if (isFinishing || isDestroyed || page != browser.url || !completed) return@evaluateJavascript
             val captured = runCatching {
                 val raw = JSONObject(value)
@@ -457,7 +486,7 @@ class MangaBrowserActivity : AppCompatActivity() {
 
     private fun leave(shelf: Boolean, capture: JSONObject? = coverCapture) {
         handler.removeCallbacks(scanPage)
-        val returned = if (pageSession) JSONObject().put("mode","pages").put("state","ok")
+        val returned = if (pageSession && !autoPages) JSONObject().put("mode","pages").put("state","ok")
             .put("pages", org.json.JSONArray(pageRows.values.toList())) else capture
         val saved = saveNow()
         val identity = currentIdentity()
