@@ -21,7 +21,7 @@ import Modal from '../components/Modal.vue'
 import { authState } from '../api'
 import { nativePhotobook } from '../android/platform'
 import { launchManga } from '../android/manga'
-import { completeCache,uploadPages } from './chapter-cache'
+import { completeCache,uploadPages,readPage } from './chapter-cache'
 import { getBook,type Book,type Chapter } from './library'
 import { publicLookupUrl } from './sources'
 
@@ -35,28 +35,12 @@ let controller=new AbortController()
 onBeforeUnmount(()=>controller.abort())
 function close(){if(!busy.value)emit('close')}
 const reasons:Record<string,string>={
-  'pixel-denied':'已顯示圖片，但原檔無法讀取且瀏覽器禁止匯出像素。請使用原站閱讀或匯入已有的圖片檔。',
+  'pixel-denied':'已顯示圖片，但原檔無法讀取且瀏覽器禁止匯出像素。可在 Brave 下載圖片，再從「下載」多選圖片，分享到世界寫真館。',
   'image-timeout':'圖片請求超過 20 秒',changed:'正文圖片載入中或已切換',decode:'圖片解碼失敗',encode:'WebP 轉檔失敗',
   restricted:'來源限制存取或保存',network:'圖片讀取受跨來源限制或網路異常',navigation:'原站未切到指定分頁',
   counter:'未能確認原站總頁數，可改用手動收錄',stale:'圖片未更新',ambiguous:'畫面有多張候選圖',uncertain:'未找到已載入的正文圖片',
   next:'找不到同章下一頁',limit:'原站超過 500 頁',size:'圖片或章節過大',disk:'本機暫存不足',format:'不支援的圖片格式',
   unavailable:'未取得公開 HTTPS 圖片',timeout:'原站載入逾時',waiting:'頁碼與網址不一致'
-}
-async function readPage(batch:string,page:number,signal:AbortSignal){
-  const parts:Uint8Array[]=[]
-  let offset=0
-  while(offset<16777216){
-    signal.throwIfAborted()
-    const part=await nativePhotobook.chapterPart({batch,page,offset})
-    const raw=atob(part.bytes)
-    if(!raw.length)break
-    const bytes=new Uint8Array(raw.length)
-    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
-    parts.push(bytes)
-    offset+=bytes.length
-    if(part.last)return new Blob(parts)
-  }
-  throw Error('本機分頁不完整')
 }
 async function start(){
   if(busy.value)return

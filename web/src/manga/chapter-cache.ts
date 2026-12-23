@@ -1,3 +1,4 @@
+import { nativePhotobook } from '../android/platform'
 import { sb } from '../sb'
 import { authState } from '../api'
 import { editBook, type Chapter, type ChapterCache, type PageLink } from './library'
@@ -122,4 +123,21 @@ export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob
   }
   if(chapter.cloud)await discard(chapter.cloud).catch(()=>{})
   return cache
+}
+
+export async function readPage(batch:string,page:number,signal:AbortSignal){
+  const parts:Uint8Array[]=[]
+  let offset=0
+  while(offset<16777216){
+    signal.throwIfAborted()
+    const part=await nativePhotobook.chapterPart({batch,page,offset})
+    const raw=atob(part.bytes)
+    if(!raw.length)break
+    const bytes=new Uint8Array(raw.length)
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+    parts.push(bytes)
+    offset+=bytes.length
+    if(part.last)return new Blob(parts)
+  }
+  throw Error('本機分頁不完整')
 }
