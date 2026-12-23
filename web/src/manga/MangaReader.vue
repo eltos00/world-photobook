@@ -5,13 +5,13 @@
          @scroll.passive="scrolled" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="resetPointers">
       <div v-if="vertical" class="strip" :style="{ transform }">
         <div v-for="n in total" :key="n" class="long-page" :data-page="n-1" :style="{aspectRatio:ratio(n-1)}">
-          <img v-if="urls[n-1]" :src="urls[n-1]" :alt="'第 '+n+' 頁'" :class="settings.fit" draggable="false" @load="noteSize(n-1,$event)" />
+          <img v-if="urls[n-1]" :src="urls[n-1]" referrerpolicy="no-referrer" @error="failedImage(n-1)" :alt="'第 '+n+' 頁'" :class="settings.fit" draggable="false" @load="noteSize(n-1,$event)" />
           <small v-else-if="failures.has(n-1)">第 {{ n }} 頁未能載入</small>
         </div>
       </div>
       <div v-else class="spread" :class="[settings.fit,{rtl}]" :style="{transform}">
         <div v-for="n in visiblePages" :key="n" class="page-slot">
-          <img v-if="urls[n]" :src="urls[n]" :alt="'第 '+(n+1)+' 頁'" draggable="false" @load="placeCounter" />
+          <img v-if="urls[n]" :src="urls[n]" referrerpolicy="no-referrer" @error="failedImage(n)" :alt="'第 '+(n+1)+' 頁'" draggable="false" @load="placeCounter" />
           <small v-else>{{ failures.has(n) ? '此頁圖片未能載入' : '讀取中…' }}
             <a v-if="failures.has(n) && (chapter.url||book.url)" class="gold" :href="chapter.url||book.url" target="_blank" rel="noopener noreferrer" @click="openOriginal">{{ androidNative ? '程式內閱讀' : '開啟原站 ↗' }}</a>
           </small>
@@ -54,6 +54,7 @@
 </template>
 
 <script setup lang="ts">
+import { activeCache,privatePage } from './chapter-cache'
 import { launchManga } from '../android/manga'
 import { androidNative, nativePhotobook } from '../android/platform'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -82,7 +83,7 @@ const settings=ref<ReaderSettings>({...readerDefaults})
 const page=ref(0), ui=ref(true), directory=ref(false), options=ref(false), error=ref('')
 const vertical=computed(()=>settings.value.mode==='vertical'||settings.value.mode==='webtoon')
 const rtl=computed(()=>settings.value.mode==='rtl'||settings.value.mode==='double'&&settings.value.doubleDirection==='rtl')
-const total=computed(()=>chapter.value?.local?.length||chapter.value?.remotes?.length||0)
+const total=computed(()=>activeCache(chapter.value)?.count||chapter.value?.linkPages?.length||chapter.value?.local?.length||chapter.value?.remotes?.length||0)
 const chapterIndex=computed(()=>book.value?.chapters.findIndex(x=>x.id===chapter.value?.id)??-1)
 const previous=computed(()=>book.value?.chapters[chapterIndex.value-1])
 const next=computed(()=>book.value?.chapters[chapterIndex.value+1])
@@ -110,8 +111,8 @@ function save(){
   if(!work||!item||!loaded||!total.value) return
   const current=page.value, section=stage.value?.querySelector<HTMLElement>(`[data-page="${current}"]`)
   const offset=vertical.value&&section?Math.max(0,(stage.value?.scrollTop||0)-section.offsetTop):0
-  const prefs={...settings.value}
-  pendingSave=pendingSave.catch(()=>{}).then(()=>readProgress(work,item,current,offset,prefs))
+  const prefs={...settings.value}, count=total.value
+  pendingSave=pendingSave.catch(()=>{}).then(()=>readProgress(work,item,current,offset,prefs,count))
   void pendingSave.catch(()=>{error.value='無法保存閱讀進度'})
 }
 function position(offset=0){
@@ -155,6 +156,11 @@ async function load(){
     if (!saved || item.progress?.chapterId!==wanted) save()
   } catch { if(token===revision) error.value='無法讀取漫畫資料' }
 }
+function failedImage(i:number){
+  failures.add(i)
+  if(urls[i])URL.revokeObjectURL(urls[i])
+  delete urls[i]
+}
 function syncPages(){
   const work=book.value,item=chapter.value
   if(!work||!item||!total.value) return
@@ -168,7 +174,12 @@ function syncPages(){
     const controller=new AbortController()
     loads.set(i,controller)
     void (async()=>{
-      const raw=await chapterImage(work,item,i)
+      const cache=activeCache(item)
+      if(!cache&&item.linkPages?.[i]){
+        urls[i]=item.linkPages[i]
+        return
+      }
+      const raw=cache?await privatePage(cache,i):await chapterImage(work,item,i)
       const signal=controller.signal
       if(signal.aborted) return
       const blob=typeof raw==='string'?await remotePage(raw,signal):raw

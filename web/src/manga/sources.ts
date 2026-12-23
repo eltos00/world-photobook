@@ -47,7 +47,7 @@ export function workUrl(input: unknown, base?: string) {
 
 export function chapterLink(input:unknown) {
   const url=sourceUrl(input)
-  return url?workUrl(url)+new URL(url).hash:''
+  return url?workUrl(url)+new URL(url).hash.replace(/^#p=[1-9]\d{0,4}$/,''):''
 }
 
 function isManhuaren(url:URL) {

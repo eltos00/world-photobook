@@ -55,6 +55,60 @@ class MangaBrowserActivity : AppCompatActivity() {
     private var restoreResult = "chapter-only"
     private var requestResult = "loading"
     private var fullscreen = false
+    private val pageSession by lazy { intent.getBooleanExtra("pageSession", false) }
+    private val startPage by lazy { MangaPosition.chapterKey(intent.getStringExtra("url").orEmpty()) }
+    private val pageScript by lazy { assets.open("chapter-pages.js").bufferedReader().use { it.readText() } }
+    private val pageRows = sortedMapOf<Int,JSONObject>()
+    private var scanRetries = 0
+    private val scanPage = Runnable { scan(false) }
+    private fun queueScan() {
+        if (!pageSession) return
+        scanRetries = 3
+        handler.removeCallbacks(scanPage)
+        handler.postDelayed(scanPage, 850)
+    }
+    private fun scan(manual: Boolean) {
+        val url = MangaPosition.savedUrl(browser.url) ?: return
+        fun tip(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        if (!completed || failed || MangaPosition.chapterKey(url) != startPage) {
+            if (manual) tip("請回到所選章節，等待頁面載入")
+            return
+        }
+        val number = MangaPosition.pageNumber(url) ?: if (url == startPage) 1 else return
+        if (number !in 1..500) return
+        fun retry() {
+            if (!manual && scanRetries > 0 && hasWindowFocus()) {
+                scanRetries--
+                handler.removeCallbacks(scanPage)
+                handler.postDelayed(scanPage, 1100)
+            }
+        }
+        browser.evaluateJavascript(pageScript) { raw ->
+            if (isFinishing || isDestroyed || browser.url != url) return@evaluateJavascript
+            val row = runCatching { JSONObject(raw) }.getOrNull()
+            val image = MangaPosition.savedUrl(row?.optString("image"))
+            if (row == null || row.optString("page") != url || image == null || java.net.URI(image).rawQuery != null) {
+                if (row?.optString("state") == "uncertain") retry()
+                if (manual) tip("無法確認圖片，請等待載入、手動翻頁或保留原站閱讀")
+                return@evaluateJavascript
+            }
+            if (pageRows.any { it.key != number && it.value.optString("image") == image }) {
+                retry()
+                if (manual) tip("仍顯示上一張圖片，請稍後再收錄")
+                return@evaluateJavascript
+            }
+            val fresh = !pageRows.containsKey(number)
+            pageRows[number] = JSONObject().put("number",number).put("url",url).put("image",image)
+            if (manual || fresh) tip("第 $number 頁 · 已整理 ${pageRows.size} 頁")
+            val next = MangaPosition.savedUrl(row.optString("next"))
+            if (fresh && next != null && number < 500 && MangaPosition.chapterKey(next) == startPage &&
+                MangaPosition.pageNumber(next) == number+1) {
+                handler.postDelayed({
+                    if (!isFinishing && !isDestroyed && browser.url == url && hasWindowFocus()) browser.loadUrl(next)
+                }, 1400)
+            }
+        }
+    }
     private val collectScript by lazy { assets.open("manga-collect.js").bufferedReader().use { it.readText() } }
     private val focusScript by lazy { assets.open("manga-focus.js").bufferedReader().use { it.readText() } }
     private var focus = true
@@ -189,6 +243,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 requestResult = "loaded"
                 protectLinks(view)
                 applyFocus()
+                queueScan()
                 currentTitle = currentTitle ?: view.title?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
                 if (intent.getBooleanExtra("autoCover", false) && MangaCapture.sameWork(effectiveUrl, original)) {
                     handler.postDelayed({ if (lastUrl == effectiveUrl && !collecting) collect("auto") }, 750)
@@ -205,6 +260,7 @@ class MangaBrowserActivity : AppCompatActivity() {
                 if (reload || MangaPosition.publicUrl(url) == null || url != view.url || url == lastUrl) return
                 navigationCount++
                 lastUrl = url
+                queueScan()
                 if (completed && !restoring) {
                     // 延遲保存，讓 SPA 隨後更新的標題能一併記錄，避免沿用上一章標題。
                     handler.removeCallbacks(savePending)
@@ -307,6 +363,8 @@ class MangaBrowserActivity : AppCompatActivity() {
     }
 
     private fun save(): Boolean {
+        // 收錄期間自動翻頁並不代表已閱讀。
+        if (pageSession) return false
         if (!completed || restoring) {
             saveResult = if (restoring) "restoring" else "not-loaded"
             return false
@@ -321,7 +379,7 @@ class MangaBrowserActivity : AppCompatActivity() {
         // 無法識別章節時仍保存 URL／標題，並以 identified=false 標記未識別。
         val identity = PublicCatalog.identifyChapter(title, url)
         val catalog = MangaCapture.sameWork(url, original)
-        val importedChapter = if (url == intent.getStringExtra("url") && !catalog)
+        val importedChapter = if (MangaPosition.chapterKey(url) == startPage && !catalog)
             intent.getStringExtra("chapterTitle") else null
         val written = MangaPosition.write(this, work, JSONObject().put("workId", work).put("url", url)
             .put("original", MangaPosition.savedUrl(original)).put("title", title)
@@ -329,7 +387,7 @@ class MangaBrowserActivity : AppCompatActivity() {
             .put("chapterNumber", identity.chapterNumber)
             .put("catalog", catalog).put("identified", importedChapter != null || identity.identified)
             .put("navigationCount", navigationCount).put("httpStatus", httpStatus)
-            .put("page", JSONObject.NULL).put("scrollY", browser.scrollY.coerceAtLeast(0))
+            .put("page", MangaPosition.pageNumber(url) ?: JSONObject.NULL).put("scrollY", browser.scrollY.coerceAtLeast(0))
             .put("mode", if (browser.scrollY > 0) "scroll" else "chapter-only")
             .put("restore", restoreResult).put("at", System.currentTimeMillis()))
         saveResult = if (written) "saved" else "write-failed"
@@ -398,6 +456,9 @@ class MangaBrowserActivity : AppCompatActivity() {
     }
 
     private fun leave(shelf: Boolean, capture: JSONObject? = coverCapture) {
+        handler.removeCallbacks(scanPage)
+        val returned = if (pageSession) JSONObject().put("mode","pages").put("state","ok")
+            .put("pages", org.json.JSONArray(pageRows.values.toList())) else capture
         val saved = saveNow()
         val identity = currentIdentity()
         val title = pageTitle().takeIf { it.isNotEmpty() }
@@ -412,8 +473,8 @@ class MangaBrowserActivity : AppCompatActivity() {
             .putExtra("restoreResult", restoreResult)
             .putExtra("httpStatus", httpStatus)
             .putExtra("title", title)
-            .putExtra("captureId", capture?.let { MangaCapture.store(this, it) })
-            .putExtra("captureHandoffFailed", capture != null))
+            .putExtra("captureId", returned?.let { MangaCapture.store(this, it) })
+            .putExtra("captureHandoffFailed", returned != null))
         finish()
     }
 
@@ -491,7 +552,11 @@ class MangaBrowserActivity : AppCompatActivity() {
             val scroller = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false }
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val symbols = listOf("⌂", "◇", "☰", "‹", "⟳", "⛶", "−", "⚙", "☷", "▣", "⇣", "淨")
-            for (item in order().filter(::visible)) buttons.addView(tile(if (item == 11 && focus) "恢復原站排版" else names[item], if (item == 11 && focus) "原" else symbols[item], size) { runTool(item) })
+            if (pageSession) {
+                buttons.addView(tile("完成分頁收錄","完",size) { leave(false) })
+                buttons.addView(tile("重新辨識本頁","收",size) { scan(true) })
+            }
+            for (item in order().filter { !pageSession || it in listOf(3,4,5,6,7,11) }.filter(::visible)) buttons.addView(tile(if (item == 11 && focus) "恢復原站排版" else names[item], if (item == 11 && focus) "原" else symbols[item], size) { runTool(item) })
             scroller.addView(buttons)
             val maxHeight = (resources.displayMetrics.heightPixels - dp(size + 72)).coerceAtLeast(dp(size * 2))
             scroller.layoutParams = LinearLayout.LayoutParams(dp(size), minOf(maxHeight, dp((size + 3) * buttons.childCount)))

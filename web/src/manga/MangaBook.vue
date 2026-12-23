@@ -9,6 +9,8 @@
     </div>
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
     <section v-if="book">
+      <ChapterPages v-if="cacheChapter" :key="cacheChapter.id" :book="book" :chapter="cacheChapter"
+        @close="cacheChapter=undefined;refreshNativeReading(id)" @saved="message=>{notice=message;cacheChapter=undefined;refreshNativeReading(id)}"/>
       <header class="profile">
         <div class="cover"><img v-if="cover||book.coverUrl&&!coverFailed" :src="cover||book.coverUrl" :alt="book.title+' 封面'" referrerpolicy="no-referrer" @error="coverFailed=true"><Icon v-else name="book" :size="42" /></div>
         <div>
@@ -69,7 +71,7 @@
         <summary class="gold">本機閱讀紀錄（{{ nativeHistory.length }}）</summary>
         <p class="muted">本機保存的原站瀏覽位置，不受來源章節目錄同步成敗影響。最近位置 {{ nativeLatest?.title||'原站頁面' }} · {{ nativeLatest?.mode==='scroll'?'可嘗試恢復捲動位置':'可回到頁面網址' }}</p>
         <div v-for="entry in nativeHistory" :key="entry.url" class="row bookmark-row">
-          <button class="btn small" @click="openNative(entry.url,true)">{{ entry.chapter||entry.title||'原站頁面' }}</button>
+          <button class="btn small" @click="openNative(entry.url,true)">{{ entry.chapter||entry.title||'原站頁面' }}{{ entry.page?' · 第 '+entry.page+' 頁':'' }}</button>
           <small class="muted">{{ new Date(entry.at).toLocaleString() }}</small>
         </div>
       </details>
@@ -133,11 +135,12 @@
             <label v-if="selecting"><input type="checkbox" :value="chapter.id" v-model="selected"> {{ chapter.title }}</label>
             <template v-else>
               <router-link v-if="canRead(chapter)" :to="readerTo(chapter)">{{ chapter.title }}</router-link>
-              <button v-else-if="androidNative && chapter.url" class="chapter-open" @click="openNative(chapter.url,true)">{{ chapter.title }}</button>
+              <button v-else-if="androidNative && chapter.url" class="chapter-open" @click="openNative(lastPage(chapter.url),true)">{{ chapter.title }}</button>
               <a v-else-if="chapter.url" :href="chapter.url" target="_blank" rel="noopener noreferrer" @click="external(chapter)">{{ chapter.title }} ↗</a>
               <span v-else>{{ chapter.title }}</span>
               <small v-if="chapter.added&&!readIds.has(chapter.id)" class="gold">新章</small>
-              <small v-if="chapter.local?.length||canRead(chapter)" class="muted">{{ chapter.local?.length||chapter.remotes?.length }} 頁</small>
+              <small v-if="canRead(chapter)" class="muted">{{ activeCache(chapter)?'私人 · ':'' }}{{ activeCache(chapter)?.count||chapter.local?.length||chapter.linkCount||chapter.remotes?.length }} 頁</small>
+              <button v-if="!chapter.local?.length" class="chapter-mark gold" @click="cacheChapter=chapter">{{ chapter.cloud?'管理暫存':chapter.linkCount?'圖片管理':'收錄圖片' }}</button>
               <small v-if="book.bookmarks[chapter.id]!==undefined" class="muted">書籤 {{ book.bookmarks[chapter.id]+1 }}</small>
               <small v-if="chapter.date" class="muted">{{ chapter.date.slice(0,10) }}</small>
               <button class="chapter-mark" :aria-label="chapter.title+' '+(readIds.has(chapter.id)?'標記未讀':'標記已讀')" @click="mark([chapter.id],!readIds.has(chapter.id))">{{ readIds.has(chapter.id)?'已讀':'標記已讀' }}</button>
@@ -268,6 +271,8 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import ChapterPages from './ChapterPages.vue'
+import { activeCache } from './chapter-cache'
 import MangaCaptureReview from './MangaCaptureReview.vue'
 import { saveWebCapture, type CaptureOptions } from './web-capture'
 import MangaSyncHistory from './MangaSyncHistory.vue'
@@ -276,7 +281,7 @@ import type { SyncTask } from './sync-diagnostics'
 import ReaderOptions from './ReaderOptions.vue'
 import { acceptedPhotoFiles, previewDevicePhoto } from '../photo-browsing/device-albums'
 import { bookSources, changes, editBook, getBook, importChapter, listSources, mangaFileAccept, readerDefaults, openExternalChapter, type Book, type Chapter, type Progress, type Source } from './library'
-import { adapterHint, chapterNumber, chapterSourceEnabled, MangaSourceService, sourceUrl, workUrl } from './sources'
+import { adapterHint, chapterLink, chapterNumber, chapterSourceEnabled, MangaSourceService, sourceUrl, workUrl } from './sources'
 const props=defineProps<{id:string}>()
 const route=useRoute(),router=useRouter(), book=shallowRef<Book>(),source=shallowRef<Source>(),sources=shallowRef<Source[]>([]),cover=ref('')
 const notice=ref(''),checking=ref(false), addOpen=ref(false),optionsOpen=ref(false),busy=ref(false),title=ref(''),importStatus=ref('')
@@ -285,6 +290,7 @@ const coverFailed=ref(false),manualOpen=ref(false),historyOpen=ref(false),extern
 const coverChoices=shallowRef<CoverChoice[]>([]),coverOpen=ref(false),coverChoiceStatus=ref(''),selectingCover=ref(false)
 const batchOpen=ref(false),batchText=ref(''),batchStatus=ref(''),batchKind=ref<'serial'|'extra'>('serial')
 const hostOf=(url:string)=>{const safe=sourceUrl(url);return safe?new URL(safe).hostname:''}
+const cacheChapter=shallowRef<Chapter>()
 const nativeLatest=shallowRef<NativePosition>(),nativeHistory=shallowRef<NativePosition[]>([])
 const nativeResult=shallowRef<Awaited<ReturnType<typeof launchManga>>>()
 const nativeDiag=ref(false),nativeDiagnostics=ref(''),nativeDiagStatus=ref('')
@@ -474,9 +480,13 @@ watch([book,()=>route.query.collect],async([current,collect])=>{
 })
 watch(()=>props.id,id=>{nativeLatest.value=undefined;nativeHistory.value=[];nativeResult.value=undefined;void refreshNativeReading(id)},{immediate:true})
 onBeforeUnmount(()=>{revision++;release()})
-function canRead(chapter:Chapter) {return !!(chapter.local?.length || chapterSourceEnabled(chapter.sourceId||book.value?.sourceId,sources.value)&&chapter.remotes?.length)}
+function canRead(chapter:Chapter) {return !!(activeCache(chapter)||chapter.linkPages?.length||chapter.local?.length || chapterSourceEnabled(chapter.sourceId||book.value?.sourceId,sources.value)&&chapter.remotes?.length)}
 function readerTo(chapter:Chapter){return {name:'manga-reader',params:{id:props.id,chapterId:chapter.id}}}
+function lastPage(url:string){
+  return nativeHistory.value.find(entry=>chapterLink(entry.url)===chapterLink(url))?.url||url
+}
 function continueReading(){
+  if(current.value&&canRead(current.value)&&(book.value?.progress?.at||0)>=(nativeLatest.value?.at||0)){void router.push(readerTo(current.value));return}
   if(androidNative&&nativeLatest.value){void openNative(nativeLatest.value.url,true);return}
   const chapter=current.value||(book.value?.url?latest.value:book.value?.chapters[0])||book.value?.chapters[0]
   if(!chapter)return
