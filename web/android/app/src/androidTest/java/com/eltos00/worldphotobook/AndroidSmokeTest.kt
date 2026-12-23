@@ -43,8 +43,8 @@ class AndroidSmokeTest {
         val fetch = PhotobookPlugin::class.java.methods.singleOrNull { it.name == "fetchPublicCatalog" }
         assertTrue("fetchPublicCatalog 已宣告", fetch != null)
         assertTrue(fetch!!.isAnnotationPresent(PluginMethod::class.java))
-        assertEquals(90106, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.6"))
+        assertEquals(90107, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("9.1.7"))
     }
 
     @Test fun bundledAppOpensWithSixTabsAndReaderIsIsolated() {

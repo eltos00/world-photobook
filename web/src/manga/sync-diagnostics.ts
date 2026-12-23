@@ -35,6 +35,7 @@ export type SyncReport={
   // capacitorCoreVersion 為 build 時打包的 @capacitor/core 套件版本，非原生端即時回報。
   environment:{browser:string;platform:string;workerVersion:string|null;workerCommit:string|null;workerScript:string|null;cacheVersions:string[];waitingUpdate:boolean|null;latestVersion:string|null;
     runtime?:RuntimeEnvironment;capacitorCoreVersion?:string;capacitorVersionSource?:'bundled-package';native?:NativeEnvironment|null}
+  imageCollection?:import('./page-diagnostics').ImageRecord[]
   nativeReading?:NativeReadingDiagnostic
   source:{originalUrl:string;canonicalUrl:string;title:string;domain:string;adapter:string;methods:string[]}
   sessionId:string;workId:string;startedAt:number;updatedAt:number;endedAt?:number;ms?:number

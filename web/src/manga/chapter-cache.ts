@@ -80,7 +80,7 @@ export async function asWebP(blob:Blob) {
     } finally {canvas.width=canvas.height=0}
   } finally {bitmap.close()}
 }
-export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob|(()=>Promise<Blob>))[],progress:(n:number)=>void,signal:AbortSignal,partial?:{expected?:number}) {
+export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob|(()=>Promise<Blob>))[],progress:(n:number)=>void,signal:AbortSignal,partial?:{expected?:number},step?:(stage:import('./page-diagnostics').StorageStep,page:number,http?:number)=>void) {
   if(!authState.isOwner||!authState.userId)throw new Error('請登入擁有者帳號')
   if(!pages.length||pages.length>500)throw new Error('每次限 1 至 500 頁')
   const cache:ChapterCache={owner:authState.userId,batch:crypto.randomUUID(),count:pages.length,expires:Date.now()+7*86400000,bytes:0}
@@ -95,18 +95,25 @@ export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob
     for(const [i,entry] of pages.entries()){
       progress(i+1)
       signal.throwIfAborted()
-      const image=await asWebP(typeof entry==='function'?await entry():typeof entry==='string'?await directImage(entry):entry)
+      step?.(typeof entry==='string'?'fetch':'transfer',i+1)
+      const raw=typeof entry==='function'?await entry():typeof entry==='string'?await directImage(entry):entry
+      step?.('webp',i+1)
+      const image=await asWebP(raw)
       cache.bytes+=image.size
       if(cache.bytes>128*1024*1024)throw new Error('單章上限 128 MB')
       signal.throwIfAborted()
+      step?.('upload',i+1)
       const {error}=await storage().upload(path(cache,i),image,{contentType:'image/webp',cacheControl:'0',upsert:false})
       if(error){
         const code=String((error as {statusCode?:unknown}).statusCode||'')
+        step?.('upload',i+1,Number(code))
         throw new Error('私人空間寫入失敗'+(/^\d{3}$/.test(code)?' HTTP '+code:'')+'，請檢查登入或容量')
       }
       sent++
+      step?.('uploaded',sent)
     }
     signal.throwIfAborted()
+    step?.('index',sent)
     let saved=false
     await editBook(work,book=>{
       const target=book.chapters.find(c=>c.id===chapter.id)
@@ -118,9 +125,10 @@ export async function uploadPages(work:string,chapter:Chapter,pages:(string|Blob
     })
     if(!saved)throw new Error('章節已變更，請重試')
   } catch (error) {
-    if(sent)await discard({...cache,count:sent}).catch(()=>{})
+    if(sent)await discard({...cache,count:sent}).then(()=>step?.('rollback',sent),()=>step?.('rollbackFailed',sent))
     throw error
   }
+  step?.('committed',sent)
   if(chapter.cloud)await discard(chapter.cloud).catch(()=>{})
   return cache
 }

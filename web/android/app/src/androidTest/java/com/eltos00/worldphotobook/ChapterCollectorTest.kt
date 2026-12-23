@@ -61,6 +61,13 @@ class ChapterCollectorTest {
             assertTrue("等候頁面收錄",latch.await(40,TimeUnit.SECONDS))
             assertEquals(result.toString(),"complete",result.optString("state"))
             assertEquals(2,result.getInt("total"))
+            val diagnostic=result.getJSONObject("diagnostic")
+            assertEquals(2,diagnostic.getInt("files"))
+            assertEquals(1,diagnostic.getJSONObject("first").getInt("page"))
+            assertEquals(2,diagnostic.getJSONObject("last").getInt("page"))
+            assertTrue(diagnostic.getJSONObject("last").getBoolean("visible"))
+            assertFalse(diagnostic.toString().contains("one.png"))
+            assertFalse(diagnostic.toString().contains("two.png"))
             scenario.onActivity {
                 val directory=ChapterFiles.directory(it,result.getString("batch"))
                 assertArrayEquals(first,File(directory,"1").readBytes())

@@ -311,6 +311,7 @@ class PhotobookPlugin : Plugin() {
             "image/jpeg" -> "jpg"
             "image/png" -> "png"
             "image/webp" -> "webp"
+            "application/json" -> "json"
             else -> { call.reject("不支援的圖片格式"); return }
         }
         runCatching {
@@ -331,7 +332,7 @@ class PhotobookPlugin : Plugin() {
         val intent = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         intent.clipData = ClipData.newRawUri("世界寫真館", uri)
-        activity.startActivity(Intent.createChooser(intent, "分享照片"))
+        activity.startActivity(Intent.createChooser(intent, if(type=="application/json") "分享診斷" else "分享照片"))
     }
 
     @PluginMethod

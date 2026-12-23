@@ -109,6 +109,13 @@ with sync_playwright() as pw:
     assert page.evaluate('window.test.data.length')>20
     assert check_image('https://other.example/not-readable.webp')=='pixel-denied'
     assert page.evaluate('!window.test.data')
+    evidence=page.evaluate('window.test.trace')
+    assert evidence['http'] is None and evidence['crossOrigin'] and evidence['visible']
+    assert evidence['fetchError']=='TypeError' and evidence['canvasError']=='SecurityError'
+    assert 'other.example' not in str(evidence)
+    page.route('**/denied.webp',lambda r:r.fulfill(content_type='image/webp',body=image) if r.request.resource_type=='image' else r.fulfill(status=403))
+    assert check_image('/denied.webp')=='http-403'
+    assert page.evaluate('window.test.trace.http===403 && window.test.trace.canvas==="not_run"')
     page.route('**/private.webp',lambda r:r.fulfill(content_type='image/webp',body=image,headers={'Cache-Control':'no-store'}))
     assert check_image('/private.webp')=='restricted'
     print('已載入圖片可匯出時轉 WebP、跨來源拒絕與 no-store 停止通過')
