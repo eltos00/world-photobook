@@ -1,5 +1,5 @@
-import { sourcePicker } from "./social.js";
-import { imageSearch } from "./photo-grid.js";
+import { sourcePicker } from "./social.js?recover=3";
+import { imageSearch } from "./photo-grid.js?recover=3";
 const regions = [
   "台灣",
   "日本",

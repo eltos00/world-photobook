@@ -1,13 +1,13 @@
-import { photoZoom } from "./zoom.js";
-import { images, imageKeys } from "./engines.js";
-import { describe, compare } from "./photo-similarity.js";
+import { photoZoom } from "./zoom.js?recover=3";
+import { images, imageKeys } from "./engines.js?recover=3";
+import { describe, compare } from "./photo-similarity.js?recover=3";
 const $ = (s) => document.querySelector(s);
 const stream = $("#stream"),
   tail = $("#tail"),
   more = $("#more"),
   state = $("#state");
 const gallery = "https://tjswim.com/en-ae/pages/lookbook";
-import {portableSource,markup} from "./feed.js";
+import {portableSource,markup} from "./feed.js?recover=3";
 const portable = ["jp","tw"].includes(new URLSearchParams(location.search).get("wall"))?null:portableSource(markup);
 const requested = new URLSearchParams(location.search).get("wall");
 const region =
@@ -145,7 +145,7 @@ function close() {
 async function read(signal) {
   if (asia) {
     if (!queue) {
-      const { asiaCards } = await import("./asia-feed.js");
+      const { asiaCards } = await import("./asia-feed.js?recover=3");
       const cards = await asiaCards(region, signal);
       signal.throwIfAborted();
       queue = cards.sort((a, b) => timestamp(b) - timestamp(a));

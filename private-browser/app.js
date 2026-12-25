@@ -2,29 +2,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js";
-import { isWallImage } from "./taiwan-wall.js";
-import { drawShelf } from "./album-shelf.js";
-import { swim } from "./swim.js";
-import { krContents } from "./kr-toc.js";
-import { krKingdom, isKr } from "./kr.js";
-import { chapterData, continuous } from "./kr-flow.js";
-import { putDirectory, removeHost } from "./offline.js";
-import { library } from "./library.js";
-import { biliChapter, openBili, pageFormat } from "./bili.js";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js";
-import { savedManga } from "./saved-manga.js";
-import { catalog } from "./catalog.js";
-import { fashion } from "./fashion.js";
-import { localFilter } from "./engines.js";
-import { autocomplete, searchSettings } from "./suggest.js";
+} from "./account-sites.js?recover=3";
+import { isWallImage } from "./taiwan-wall.js?recover=3";
+import { drawShelf } from "./album-shelf.js?recover=3";
+import { swim } from "./swim.js?recover=3";
+import { krContents } from "./kr-toc.js?recover=3";
+import { krKingdom, isKr } from "./kr.js?recover=3";
+import { chapterData, continuous } from "./kr-flow.js?recover=3";
+import { putDirectory, removeHost } from "./offline.js?recover=3";
+import { library } from "./library.js?recover=3";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=3";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=3";
+import { savedManga } from "./saved-manga.js?recover=3";
+import { catalog } from "./catalog.js?recover=3";
+import { fashion } from "./fashion.js?recover=3";
+import { localFilter } from "./engines.js?recover=3";
+import { autocomplete, searchSettings } from "./suggest.js?recover=3";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js";
-import { mountStrip } from "./strip.js";
-import { install, showShortcut } from "./install.js";
+} from "./paint.js?recover=3";
+import { mountStrip } from "./strip.js?recover=3";
+import { install, showShortcut } from "./install.js?recover=3";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -40,10 +40,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js";
-import { sites } from "./sites.js";
-import { db, save, remember, restore, clearHost } from "./db.js";
-import { waves } from "./waves.js";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=3";
+import { sites } from "./sites.js?recover=3";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=3";
+import { waves } from "./waves.js?recover=3";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -2264,7 +2264,8 @@ address.onfocus = () => address.select();
 apply();
 // These shortcuts only open the two specified public chapters. Arbitrary
 // addresses still require the reader to press Go.
-const entry = location.search.slice(1);
+const paramsAtLaunch = new URLSearchParams(location.search);
+const entry = ["comics","bookmarks","offline"].find(k=>paramsAtLaunch.has(k)) || location.search.slice(1);
 if (
   !location.hash.startsWith("#address=") &&
   (["comics", "bookmarks", "offline"].includes(entry) ||

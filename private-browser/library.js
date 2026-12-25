@@ -1,16 +1,16 @@
-import {book as indexedBook} from "./pages-index.js";
-import {importLibrary} from "./offline.js";
-import { engines, localFilter } from "./engines.js";
-import { db, save } from "./db.js";
-import { krDirectory, krLoad, isKr } from "./kr.js";
-import { extract, media, resolve, load } from "./core.js";
+import {book as indexedBook} from "./pages-index.js?recover=3";
+import {importLibrary} from "./offline.js?recover=3";
+import { engines, localFilter } from "./engines.js?recover=3";
+import { db, save } from "./db.js?recover=3";
+import { krDirectory, krLoad, isKr } from "./kr.js?recover=3";
+import { extract, media, resolve, load } from "./core.js?recover=3";
 import {
   inventory,
   removeVolume,
   imageAt,
   putDirectory,
   directoryAt,
-} from "./offline.js";
+} from "./offline.js?recover=3";
 const searchURL = "https://krmanhua.com/zh-tw/business/comic/search/";
 const popular = "https://krmanhua.com/zh-tw/comic_list/?w=new";
 const tabs = {
@@ -44,7 +44,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
  <div class="libMain">${!navigator.onLine ? '<div class="libNote">目前離線 · 可閱讀已儲存的頁面</div>' : ""}
  ${
    page === "comics"
-     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY</div><h1>今天想讀什麼？</h1>
+     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V3</div><h1>今天想讀什麼？</h1>
  <form id="comicSearch">${icon("search")}<input aria-label="漫畫名稱" type="search" autocomplete="off" placeholder="搜尋漫畫名稱" maxlength="80" value="${esc(tab.search || "")}"><button type="submit">搜尋</button></form>
  <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">站內連讀目錄</option></select><div class="libHints"><button data-query="王者天下">王者天下</button></div></div>`
      : `<h1>${page === "bookmarks" ? "我的書籤" : "離線書庫"}</h1><input class="localQuery" type="search" placeholder="搜尋書名、卷數或頁碼" aria-label="搜尋本機漫畫">`
@@ -150,7 +150,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     const s = begin();
     tab.search = query;
     resume();
-    result.innerHTML = note("正在讀取狂人漫畫…");
+    result.innerHTML = note("正在讀取站內目錄…");
     try {
       const books=indexedBook.title.includes(query)?[indexedBook]:[];
       const chapters=[];

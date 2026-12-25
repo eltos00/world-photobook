@@ -1,5 +1,5 @@
-import {book,chapters} from "./pages-index.js";
-import { krLoad, krReader, readKrImage } from "./kr.js";
+import {book,chapters} from "./pages-index.js?recover=3";
+import { krLoad, krReader, readKrImage } from "./kr.js?recover=3";
 import {
   imageAt,
   putImage,
@@ -7,8 +7,8 @@ import {
   saveVolume,
   pagesAt,
   directoryAt,
-} from "./offline.js";
-import { db } from "./db.js";
+} from "./offline.js?recover=3";
+import { db } from "./db.js?recover=3";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];
