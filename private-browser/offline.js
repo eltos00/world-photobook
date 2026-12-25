@@ -95,3 +95,37 @@ export async function removeHost(host) {
     tx.onabort = () => reject(tx.error);
   });
 }
+
+export async function importLibrary(files) {
+ const groups=new Map();
+ const sort=new Intl.Collator("zh-TW",{numeric:true});
+ for(const file of files){
+   if(!/^image\/(png|jpeg|webp|avif|gif)$/.test(file.type))continue;
+   const folder=file.webkitRelativePath?.split('/').slice(0,-1).join('/')||'本機圖片';
+   if(!groups.has(folder))groups.set(folder,[]);
+   groups.get(folder).push(file);
+ }
+ if(!groups.size)throw Error("找不到可讀取的圖片");
+ const book="https://offline.invalid/"+crypto.randomUUID()+"/";
+ const rows=[...groups.keys()].sort(sort.compare).map((label,i)=>({label,url:book+(i+1),access:"本機"}));
+ const volumes=rows.map(({label,url},i)=>({
+  url,kr:{book,chapter:url,id:String(i+1),number:1,label},title:label,
+  next:rows[i+1]?.url||"",prev:rows[i-1]?.url||"",directory:book,
+  type:"漫畫",paint:false,panels:groups.get(label).map(()=>({})),chapters:rows,
+  links:[],headings:[],warnings:[],images:[]
+ }));
+ const database=await open();
+ await new Promise((resolve,reject)=>{
+   const tx=database.transaction(["images","volumes","directories"],"readwrite");
+   tx.oncomplete=resolve;
+   tx.onabort=()=>reject(tx.error||Error("空間不足，無法存入本機"));
+   tx.objectStore("directories").put(rows,book);
+   for(const v of volumes){
+     tx.objectStore("volumes").put(v,v.url);
+     groups.get(v.title).sort((a,b)=>sort.compare(a.name,b.name)).forEach((file,i)=>{
+       tx.objectStore("images").put({blob:file.slice(0,file.size,file.type),local:true},[v.url,i]);
+     });
+   }
+ });
+ return rows[0].url;
+}

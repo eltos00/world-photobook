@@ -525,6 +525,13 @@ export function imageSearch(root, query, button, db, save, sources = () => []) {
         for (const src of new Set([item.large, item.src].filter(Boolean))) {
           let url;
           try {
+            if(taiwan){
+              const img=new Image();
+              img.referrerPolicy="no-referrer";img.alt=item.alt;img.src=src;
+              await img.decode();
+              if(!current())return;
+              return {...item,url:src,img,sig:null};
+            }
             const blob = await load(src, true, signal);
             if (!current()) return;
             const img = new Image();
@@ -554,7 +561,7 @@ export function imageSearch(root, query, button, db, save, sources = () => []) {
       }
       function append(item) {
         item.book = hint(item.alt);
-        item.scores = items.map((prev) => compare(item.sig, prev.sig));
+        item.scores = items.map((prev) => item.sig && prev.sig ? compare(item.sig, prev.sig) : 0);
         const tile = document.createElement("button");
         item.tile = tile;
         tile.className = "ready";

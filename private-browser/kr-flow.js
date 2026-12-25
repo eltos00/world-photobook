@@ -1,3 +1,4 @@
+import {book,chapters} from "./pages-index.js";
 import { krLoad, krReader, readKrImage } from "./kr.js";
 import {
   imageAt,
@@ -11,7 +12,17 @@ import { db } from "./db.js";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];
+  const idx=chapters.findIndex(x=>x.url===base);
+  if(idx>=0){
+    const {id,label,images}=chapters[idx];
+    return {kr:{book:book.url,chapter:base,label,number:1,id,loaded:true,total:chapters.length},url:base,directory:book.url,title:book.title+" · "+label,
+      next:chapters[idx+1]?.url||"",prev:chapters[idx-1]?.url||"",type:"漫畫",paint:false,
+      panels:images.map(src=>({src})),chapters:[...chapters],links:[],headings:[],warnings:[],images:[]};
+  }
   const cached = await volumeAt(base);
+  if(base.startsWith("https://offline.invalid/")){
+    if(!cached)throw Error("此卷已從離線書庫移除");return cached;
+  }
   signal.throwIfAborted();
   if (cached && !navigator.onLine) return cached;
   if (!refresh && cached && (url === base || !navigator.onLine)) return cached;
@@ -146,7 +157,7 @@ export function continuous(
       }
       coverage(a);
     });
-    tail.textContent = a.next ? "" : "本作目前已到最後一章";
+    tail.textContent = a.next ? "" : "已到這份目錄的最後一卷";
     return v;
   }
   async function extend() {

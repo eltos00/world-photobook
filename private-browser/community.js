@@ -191,6 +191,13 @@ async function decode(card, signal) {
   const timeout = AbortSignal.timeout(19000);
   let blob;
   const url = card.src;
+  if (asia) {
+    img.src=url;
+    await img.decode();
+    signal.throwIfAborted();
+    img.width=img.naturalWidth; img.height=img.naturalHeight;
+    return {card,img,sig:null};
+  }
   if (true) {
     const resp = await fetch(url, {
       mode: "cors",
@@ -237,14 +244,14 @@ function append(item) {
   const { card, img, sig } = item;
   const keys = identifiers(card);
   // A compact rendering fingerprint survives URL changes without storing photos.
-  keys.push(
+  if(sig) keys.push(
     "v:" +
       Array.from(sig[0].values.slice(0, 100), (v) =>
         Math.round(v * 36).toString(36),
       ).join("."),
   );
   const matching = keys.find((k) => seen.has(k));
-  const near = matching
+  const near = !sig || matching
     ? null
     : recent.find(({ sig: other }) => compare(other, sig) > 0.885);
   if (matching || near) {
@@ -265,7 +272,7 @@ function append(item) {
     skips++;
     return;
   }
-  recent.push({ sig, keys });
+  if(sig) recent.push({ sig, keys });
   if (recent.length > 80) recent.shift();
   keys.forEach((k) => currentKeys.add(k));
   remember(keys);

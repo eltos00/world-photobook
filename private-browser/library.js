@@ -1,3 +1,5 @@
+import {book as indexedBook} from "./pages-index.js";
+import {importLibrary} from "./offline.js";
 import { engines, localFilter } from "./engines.js";
 import { db, save } from "./db.js";
 import { krDirectory, krLoad, isKr } from "./kr.js";
@@ -44,7 +46,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
    page === "comics"
      ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY</div><h1>今天想讀什麼？</h1>
  <form id="comicSearch">${icon("search")}<input aria-label="漫畫名稱" type="search" autocomplete="off" placeholder="搜尋漫畫名稱" maxlength="80" value="${esc(tab.search || "")}"><button type="submit">搜尋</button></form>
- <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">狂人漫畫</option></select><div class="libHints"><button data-query="王者天下">王者天下</button><button data-query="海賊王">海賊王</button><button data-query="名偵探柯南">名偵探柯南</button></div></div>`
+ <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">站內連讀目錄</option></select><div class="libHints"><button data-query="王者天下">王者天下</button></div></div>`
      : `<h1>${page === "bookmarks" ? "我的書籤" : "離線書庫"}</h1><input class="localQuery" type="search" placeholder="搜尋書名、卷數或頁碼" aria-label="搜尋本機漫畫">`
  }
  <div class="libResume"></div><div class="libResults" aria-live="polite"></div></div>`;
@@ -57,6 +59,17 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     );
   icons();
   const result = $(".libResults");
+  const upload = document.createElement('div');
+  upload.className="libHeading";
+  upload.innerHTML='<button type="button">匯入多卷資料夾</button><button type="button">選擇圖片</button><input hidden type="file" multiple accept="image/*"><small>每個子資料夾為一卷，按檔名排序，只存在本機。</small>';
+  result.before(upload);
+  const file=upload.querySelector("input");
+  upload.querySelectorAll("button").forEach((btn,i)=>btn.onclick=()=>{file.webkitdirectory=i===0;file.click()});
+  file.onchange=async()=>{
+    if(!file.files.length)return;
+    try{const url=await importLibrary(file.files);if(!signal.aborted)open(url)}
+    catch(e){toast(e.message)}finally{file.value=""}
+  };
   const note = (text) => '<div class="libNote">' + esc(text) + "</div>";
   const object = (blob) => {
     const u = URL.createObjectURL(blob);
@@ -139,39 +152,10 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     resume();
     result.innerHTML = note("正在讀取狂人漫畫…");
     try {
-      const url =
-        next ||
-        (query ? searchURL + "?k=" + encodeURIComponent(query) : popular);
-      const raw = await krLoad(url, false, s);
-      if (s.aborted) return;
-      const dom = extract(raw.html);
-      const books = [...dom.querySelectorAll(".night-grid a.night-card[href]")]
-        .map((el) => ({
-          url: resolve(el.getAttribute("href"), raw.url),
-          title: el.querySelector("strong")?.textContent.trim(),
-          category: el.querySelector("small")?.textContent.trim(),
-          cover:
-            el.querySelector("img") && media(el.querySelector("img"), raw.url),
-        }))
-        .filter(
-          (b) =>
-            b.title &&
-            /^https:\/\/(www\.)?krmanhua\.com\/zh-tw\/business\/comic\/manhua\/[^/?#]+\/$/.test(
-              b.url,
-            ),
-        );
-      const chapters = [...dom.querySelectorAll(".night-pagination a[href]")]
-        .map((el) => ({
-          url: resolve(el.getAttribute("href"), raw.url),
-          label: el.textContent.trim(),
-        }))
-        .filter(
-          (x) =>
-            x.url.startsWith(searchURL + "?") ||
-            x.url.startsWith(popular.split("?")[0] + "?"),
-        );
+      const books=indexedBook.title.includes(query)?[indexedBook]:[];
+      const chapters=[];
       result.innerHTML =
-        `<div class="libHeading"><h2>${query ? "搜尋結果" : "熱門漫畫"}</h2><small>狂人漫畫</small></div>` +
+        `<div class="libHeading"><h2>${query ? "搜尋結果" : "連續閱讀"}</h2><small>已收錄第 1、2 卷</small></div>` +
         (books.length
           ? '<div class="libCovers">' +
             books
@@ -181,7 +165,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
               )
               .join("") +
             "</div>"
-          : note("查無漫畫，請試試其他書名。")) +
+          : note("目前連讀目錄只收錄《王者天下》前兩卷，也可匯入本機圖片資料夾。")) +
         '<div class="libPages">' +
         chapters
           .map((x, i) => `<button data-pg="${i}">${esc(x.label)}</button>`)
@@ -247,7 +231,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     const [name, , target] = engines[db.engine] || engines[0];
     const outside = $(".searchOutside");
     outside.add(new Option(name + "（預設）", "web"));
-    if (db.engine != null) outside.value = "web";
+    outside.value="kr";
     const webSearch = () => {
       const term = input.value.trim();
       if (!term) {

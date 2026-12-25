@@ -87,7 +87,7 @@ const url = () => t.stack[t.i],
   host = () => new URL(t.raw?.url || url()).hostname;
 const modes = () =>
   '<div class="modes">' +
-  ["原始模式", "閱讀模式", "重構模式"]
+  ["站內瀏覽", "閱讀模式", "重構模式"]
     .map((v, i) =>
       btn(
         "mode" + i,
@@ -208,7 +208,7 @@ function home() {
     icon("plus") +
     '</span>新增捷徑</button></div></div><div class="privacy">' +
     icon("shield-check") +
-    "免登入版 · 原始模式由瀏覽器開啟，閱讀模式需原站允許跨來源讀取</div></div>";
+    "站內瀏覽 · 網站可限制嵌入及閱讀模式</div></div>";
   showShortcut($(".home"), icon);
   icons();
   waves($("canvas"));
@@ -269,10 +269,8 @@ function go(s) {
   }
   const entered = u;
   u = repairShelfAddress(u);
-  if (u && (t.mode === 0 || originalSite(u))) {
-    window.open(u, "_blank", "noopener,noreferrer");
-    return;
-  }
+  if (isKr(u)) t.mode = 1;
+  else if (u && originalSite(u)) t.mode = 0;
   if (u !== url()) {
     t.stack.splice(++t.i, Infinity, u);
     history.pushState({ id: t.id, i: t.i }, "");
@@ -309,6 +307,42 @@ function diagnostic(msg) {
   if (/ABORT|TIMEOUT/.test(msg)) return "連線逾時，請稍後重試。";
   return "請檢查網址與網路。動態網頁、驗證及登入內容請使用原始模式。";
 }
+function showEmbedded(u, reason="") {
+  const target=new URL(u);
+  if(!["https:","http:"].includes(target.protocol)||target.origin===location.origin||target.username||target.password){
+    main.textContent="請輸入外部網站的完整網址。";
+    return;
+  }
+  const shell=document.createElement("section");
+  if(/^(www\.)?krmanhua\.com$/.test(target.hostname)){
+    shell.className="paper";
+    shell.innerHTML="<h2>原站限制嵌入</h2><p>目前站內支援《王者天下》第 1、2 卷。其他卷可匯入本機圖片資料夾連讀。</p>"+btn("comics","library-big","漫畫首頁")+btn("externalOnly","external-link","外部開啟");
+    main.replaceChildren(shell);icons();return;
+  }
+  shell.className="embeddedSite";
+  const bar=document.createElement("div");
+  bar.className="embeddedBar";
+  const note=document.createElement("span");
+  note.textContent=reason || "站內瀏覽 · 網站可能限制嵌入";
+  bar.append(note);
+  bar.insertAdjacentHTML("beforeend",btn("mode1","book-open","閱讀")+btn("externalOnly","external-link","外部開啟"));
+  shell.append(bar);
+  const frame=document.createElement("iframe");
+  frame.title=target.hostname;
+  frame.referrerPolicy="no-referrer";
+  frame.setAttribute("sandbox","allow-scripts allow-forms");
+  frame.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'");
+  frame.src=target.href;
+  shell.append(frame);
+  main.replaceChildren(shell);
+  footer.replaceChildren();
+  icons();
+  const resize=()=>shell.style.height=Math.max(160,innerHeight-shell.getBoundingClientRect().top)+"px";
+  resize();
+  window.addEventListener("resize",resize,{signal:controller.signal});
+  remember(u,target.hostname);
+}
+
 async function openPage(reuse = false, device = false, imported = null) {
   reset();
   let u = url(),
@@ -329,6 +363,8 @@ async function openPage(reuse = false, device = false, imported = null) {
   if (!u) {
     return home();
   }
+  if(!imported && /^https:\/\/krmanhua\.com\/zh-tw\/business\/comic\/manhua\/wangzhetianxia\/?$/.test(u)){t.stack[t.i]=krKingdom;t.mode=1;return openPage();}
+  if(!imported && (t.mode===0 || biliChapter(u))) return showEmbedded(u);
   main.innerHTML = '<div class="paper">正在讀取公開網頁…</div>';
   if (shelf(u) && !reuse && !imported) {
     main.innerHTML =
@@ -446,6 +482,8 @@ async function openPage(reuse = false, device = false, imported = null) {
   } catch (e) {
     if (signal.aborted) return;
     t.error = e.message;
+    if(!imported && isKr(u) && !u.startsWith("https://offline.invalid/")) return showEmbedded(u);
+    if (!imported && !isKr(u) && !shelf(u) && t.mode!==2 && !t.raw) return showEmbedded(u,"無法解析，改用站內瀏覽");
     if (shelf(u)) {
       if (!device) t.lastGatewayError = e.message;
       else if (t.lastGatewayError)
@@ -1477,7 +1515,7 @@ function action(k) {
     return go(kingdom);
   }
   if (k === "biliDir" && t.page?.bili)
-    return window.open(t.page.bili.directory, "_blank", "noopener,noreferrer");
+    return go(t.page.bili.directory);
   if (k === "mgCopy")
     return navigator.clipboard
       .writeText(url())
@@ -1584,7 +1622,8 @@ function action(k) {
     t.i++;
     openPage();
   } else if (k === "reload") openPage();
-  else if (k === "original" || (k === "mode0" && url())) {
+  else if(k==="original"|| (k==="mode0" && url())){ t.mode=0;openPage(); }
+  else if (k === "externalOnly") {
     window.open(t.raw?.url || url(), "_blank", "noopener,noreferrer");
     dialog.close();
   } else if (k.startsWith("mode")) {

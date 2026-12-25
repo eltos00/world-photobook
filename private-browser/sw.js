@@ -1,8 +1,9 @@
 // Only the fixed UI is in Cache Storage. Never cache reader POSTs or
 // authentication redirects. Individual comic files live in IndexedDB.
-const version = "pb-pages-v1";
+const version = "pb-pages-v2";
 const assets = new Set([
   "/feed.js",
+  "/pages-index.js",
   "/",
   "/icons.js",
   "/app.js",

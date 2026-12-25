@@ -46,7 +46,7 @@ export function accountSettings(section, current) {
   const box = document.createElement("div");
   box.className = "accountSites";
   box.innerHTML =
-    "<p>用原站開啟，沿用這個瀏覽器仍有效的登入。只記住網站地址，不讀取密碼或 Cookie。</p>";
+    "<p>勾選後優先在站內嵌入原站。部分網站會限制嵌入或登入。</p>";
   const status = document.createElement("small");
   status.setAttribute("role", "status");
   function row(label, origins) {
@@ -58,7 +58,7 @@ export function accountSettings(section, current) {
       try {
         set(origins, input.checked);
         status.textContent = input.checked
-          ? "已記住。下次開啟會直接前往原站。"
+          ? "已記住。下次會在站內嘗試顯示原站。"
           : "已改回閱讀模式，原站仍保留自己的登入狀態。";
       } catch {
         input.checked = !input.checked;

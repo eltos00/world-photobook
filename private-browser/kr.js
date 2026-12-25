@@ -1,3 +1,5 @@
+import {chapters as indexedChapters,book as indexedBook} from "./pages-index.js";
+import {directoryAt} from "./offline.js";
 // Use the reader's public pagination, never derive image names from filenames.
 import { load, extract, resolve, media } from "./core.js";
 export const krKingdom =
@@ -161,10 +163,11 @@ export async function krLoad(url, image, signal) {
   }
 }
 export function isKr(url) {
-  return !!identify(url);
+  return !!identify(url)||/^https:\/\/offline\.invalid\/[a-f0-9-]+\/\d+$/.test(url);
 }
 export async function readKrImage(a, i, signal) {
   const panel = a.panels[i];
+  if(a.url.startsWith("https://offline.invalid/"))throw Error("請重新匯入此卷");
   for (let pass = 0; pass < 2; pass++) {
     try {
       if (!panel.src) {
@@ -192,6 +195,10 @@ export async function readKrImage(a, i, signal) {
   }
 }
 export async function krDirectory(a, signal, update) {
+  if(a.kr.book===indexedBook.url){update(indexedChapters,indexedChapters.length);return}
+  if(a.kr.book.startsWith("https://offline.invalid/")){
+    const items=await directoryAt(a.kr.book)||[];update(items,items.length);return;
+  }
   const book = a.kr.book,
     seen = new Set(),
     chapters = new Map();

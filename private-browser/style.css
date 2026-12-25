@@ -2764,3 +2764,12 @@ dialog:has(.showImages .photoEmpty:not([hidden])) section {
 .accountSites small{display:block;color:#4d48bf;margin-top:10px}
 .quick .row{flex-wrap:wrap}
 @media(max-width:365px){.quick .row b{flex-basis:100%}}
+
+.embeddedSite{display:flex;flex-direction:column;background:white;width:100%;overflow:hidden}
+.embeddedBar{display:flex;align-items:center;padding:4px 8px;background:#f4f5ff;gap:4px;font-size:12px;color:#535e76}
+.embeddedBar span{flex:1;min-width:0;overflow-wrap:anywhere}
+.embeddedBar button{font-size:13px;color:#5149c8;min-height:42px;padding:6px;gap:4px;white-space:nowrap}
+.embeddedBar svg{width:16px;height:16px}
+.embeddedSite iframe{flex:1;border:0;width:100%;min-height:0;background:white}
+
+.libHeading:has(input[type=file]){flex-wrap:wrap;gap:8px}.libHeading:has(input[type=file]) button{padding:10px 14px;background:#eeefff;color:#4545bf;border-radius:12px}.libHeading:has(input[type=file]) small{flex-basis:100%;font-size:13px;line-height:1.5}
