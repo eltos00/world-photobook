@@ -30,7 +30,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=15";
+import {topics} from "./pages-index.js?recover=16";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -123,29 +123,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=15";
-import { isWallImage } from "./taiwan-wall.js?recover=15";
-import { drawShelf } from "./album-shelf.js?recover=15";
-import { swim } from "./swim.js?recover=15";
-import { krContents } from "./kr-toc.js?recover=15";
-import { krKingdom, isKr } from "./kr.js?recover=15";
-import { chapterData, continuous } from "./kr-flow.js?recover=15";
-import { putDirectory, removeHost } from "./offline.js?recover=15";
-import { library } from "./library.js?recover=15";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=15";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=15";
-import { savedManga } from "./saved-manga.js?recover=15";
-import { catalog } from "./catalog.js?recover=15";
-import { fashion } from "./fashion.js?recover=15";
-import { localFilter } from "./engines.js?recover=15";
-import { autocomplete, searchSettings } from "./suggest.js?recover=15";
+} from "./account-sites.js?recover=16";
+import { isWallImage } from "./taiwan-wall.js?recover=16";
+import { drawShelf } from "./album-shelf.js?recover=16";
+import { swim } from "./swim.js?recover=16";
+import { krContents } from "./kr-toc.js?recover=16";
+import { krKingdom, isKr } from "./kr.js?recover=16";
+import { chapterData, continuous } from "./kr-flow.js?recover=16";
+import { putDirectory, removeHost } from "./offline.js?recover=16";
+import { library } from "./library.js?recover=16";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=16";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=16";
+import { savedManga } from "./saved-manga.js?recover=16";
+import { catalog } from "./catalog.js?recover=16";
+import { fashion } from "./fashion.js?recover=16";
+import { localFilter } from "./engines.js?recover=16";
+import { autocomplete, searchSettings } from "./suggest.js?recover=16";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=15";
-import { mountStrip } from "./strip.js?recover=15";
-import { install, showShortcut } from "./install.js?recover=15";
+} from "./paint.js?recover=16";
+import { mountStrip } from "./strip.js?recover=16";
+import { install, showShortcut } from "./install.js?recover=16";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -161,10 +161,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=15";
-import { sites } from "./sites.js?recover=15";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=15";
-import { waves } from "./waves.js?recover=15";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=16";
+import { sites } from "./sites.js?recover=16";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=16";
+import { waves } from "./waves.js?recover=16";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -252,7 +252,34 @@ function chrome() {
   );
   icons();
 }
+// Start the request during the tap, before async chapter loading consumes activation.
+let comicOwnsScreen=false, comicRequest=false, comicAttempted=false;
+function autoComicScreen(){
+  const root=document.documentElement;
+  if(comicAttempted||comicRequest||document.fullscreenElement||!document.fullscreenEnabled||
+    !root.requestFullscreen||navigator.userActivation?.isActive===false)return;
+  comicAttempted=true;
+  comicRequest=true;
+  root.requestFullscreen({navigationUI:"hide"}).then(()=>{
+    comicOwnsScreen=document.fullscreenElement===root;
+    if(!url()&&comicOwnsScreen) leaveComicScreen();
+  }).catch(()=>{}).finally(()=>comicRequest=false);
+}
+function leaveComicScreen(){
+  comicAttempted=false;
+  if(comicOwnsScreen&&document.fullscreenElement===document.documentElement)
+    document.exitFullscreen().catch(()=>{});
+  comicOwnsScreen=false;
+}
+document.addEventListener("fullscreenchange",()=>{
+  if(!document.fullscreenElement)comicOwnsScreen=false;
+});
+main.addEventListener("click",e=>{
+  if(strip&&e.isTrusted&&!dialog.open&&!e.target.closest("a,button,input,select"))autoComicScreen();
+},true);
+
 function home() {
+  leaveComicScreen();
   if (t.library) {
     const tab = t;
     document.body.classList.add("inLibrary");
@@ -265,6 +292,7 @@ function home() {
       tab,
       toast,
       open(url, page) {
+        comicAttempted=false;autoComicScreen();
         if (Number.isInteger(page)) t.pin = { chapter: url, page };
         t.mode = 1;
         go(url);
@@ -394,7 +422,7 @@ function go(s) {
   u = repairShelfAddress(u);
   if(u&&new URL(u).origin==="https://bingfong.com")t.mode=new URL(u).pathname.startsWith("/thread-")?1:0;
    else if(u&&new URL(u).origin==="https://18comic.vip")t.mode=0;
-   else if (isKr(u)) t.mode = 1;
+   else if (isKr(u)) {t.mode = 1;autoComicScreen();}
   else if (u && originalSite(u)) t.mode = 0;
   if (u !== url()) {
     t.stack.splice(++t.i, Infinity, u);
@@ -2144,7 +2172,7 @@ function drawComic(a) {
         ? btn("original", "external-link", "原站")
         : btn("chooseType", "book-open", "類型")) +
     btn("fit", "move-horizontal", "寬度") +
-    btn("full", "maximize", "全螢幕") +
+    btn("full", "maximize", "切換全螢幕") +
     btn("next", "chevron-right", "下一章") +
     "</div>";
   const stats = (a.paintStats = {
@@ -2446,6 +2474,7 @@ async function showToc() {
   }
 }
 async function fullscreen() {
+  comicAttempted=true;
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else
