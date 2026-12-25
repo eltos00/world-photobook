@@ -1,4 +1,4 @@
-import {topics} from "./pages-index.js?recover=8";
+import {topics} from "./pages-index.js?recover=9";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -90,29 +90,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=8";
-import { isWallImage } from "./taiwan-wall.js?recover=8";
-import { drawShelf } from "./album-shelf.js?recover=8";
-import { swim } from "./swim.js?recover=8";
-import { krContents } from "./kr-toc.js?recover=8";
-import { krKingdom, isKr } from "./kr.js?recover=8";
-import { chapterData, continuous } from "./kr-flow.js?recover=8";
-import { putDirectory, removeHost } from "./offline.js?recover=8";
-import { library } from "./library.js?recover=8";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=8";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=8";
-import { savedManga } from "./saved-manga.js?recover=8";
-import { catalog } from "./catalog.js?recover=8";
-import { fashion } from "./fashion.js?recover=8";
-import { localFilter } from "./engines.js?recover=8";
-import { autocomplete, searchSettings } from "./suggest.js?recover=8";
+} from "./account-sites.js?recover=9";
+import { isWallImage } from "./taiwan-wall.js?recover=9";
+import { drawShelf } from "./album-shelf.js?recover=9";
+import { swim } from "./swim.js?recover=9";
+import { krContents } from "./kr-toc.js?recover=9";
+import { krKingdom, isKr } from "./kr.js?recover=9";
+import { chapterData, continuous } from "./kr-flow.js?recover=9";
+import { putDirectory, removeHost } from "./offline.js?recover=9";
+import { library } from "./library.js?recover=9";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=9";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=9";
+import { savedManga } from "./saved-manga.js?recover=9";
+import { catalog } from "./catalog.js?recover=9";
+import { fashion } from "./fashion.js?recover=9";
+import { localFilter } from "./engines.js?recover=9";
+import { autocomplete, searchSettings } from "./suggest.js?recover=9";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=8";
-import { mountStrip } from "./strip.js?recover=8";
-import { install, showShortcut } from "./install.js?recover=8";
+} from "./paint.js?recover=9";
+import { mountStrip } from "./strip.js?recover=9";
+import { install, showShortcut } from "./install.js?recover=9";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -128,10 +128,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=8";
-import { sites } from "./sites.js?recover=8";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=8";
-import { waves } from "./waves.js?recover=8";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=9";
+import { sites } from "./sites.js?recover=9";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=9";
+import { waves } from "./waves.js?recover=9";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),

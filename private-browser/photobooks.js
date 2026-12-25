@@ -1,4 +1,4 @@
-import { load, extract } from "./core.js?recover=8";
+import { load, extract } from "./core.js?recover=9";
 
 // Bibliographic citations are separate from live preview links. Never infer
 // image addresses from an ISBN, a numbered filename or a cover.

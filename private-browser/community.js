@@ -1,13 +1,13 @@
-import { photoZoom } from "./zoom.js?recover=8";
-import { images, imageKeys } from "./engines.js?recover=8";
-import { describe, compare } from "./photo-similarity.js?recover=8";
+import { photoZoom } from "./zoom.js?recover=9";
+import { images, imageKeys } from "./engines.js?recover=9";
+import { describe, compare } from "./photo-similarity.js?recover=9";
 const $ = (s) => document.querySelector(s);
 const stream = $("#stream"),
   tail = $("#tail"),
   more = $("#more"),
   state = $("#state");
 const gallery = "https://tjswim.com/en-ae/pages/lookbook";
-import {portableSource,markup} from "./feed.js?recover=8";
+import {portableSource,markup} from "./feed.js?recover=9";
 const portable = ["jp","tw"].includes(new URLSearchParams(location.search).get("wall"))?null:portableSource(markup);
 const requested = new URLSearchParams(location.search).get("wall");
 const region =
@@ -15,7 +15,7 @@ const region =
 const asia = region !== "global";
 const sourceName = {
   jp: "WEAR · 日本日常穿搭",
-  tw: "PopDaily · 台灣泳裝穿搭",
+  tw: "台灣泳裝穿搭",
   global: "TJ SWIM · 國際 IG 泳裝",
 }[region];
 
@@ -24,7 +24,22 @@ $("#wallNote").textContent = sourceName + " · 近期優先";
 if (asia)
   $("#sourceInfo").textContent =
     sourceName + "，依公開頁面或文章日期排序。地區代表內容來源。";
-let queue = null;
+
+const yearOnly=region==="tw"&&new URLSearchParams(location.search).get("range")!=="all";
+if(region==="tw"){
+ const range=document.createElement("a");
+ range.href=yearOnly?"?wall=tw&range=all":"?wall=tw";
+ range.textContent=yearOnly?"全部年份":"只看近一年";
+ $("#wallNote").textContent=(yearOnly?"近一年":"全部年份")+" · 按報導日期排序　";
+ $("#wallNote").append(range);
+}
+function withinYear(card){
+ const now=new Date(),lo=new Date(now);
+ lo.setFullYear(now.getFullYear()-1);lo.setHours(0,0,0,0);
+ const stamp=timestamp(card);
+ return stamp>=lo.getTime()&&stamp<=now.getTime();
+}
+let queue=null;
 const timestamp = (card) => Date.parse(card.day) || 0;
 const historyKey = "pb-community-seen-1";
 const prefKey = "pb-community-remember";
@@ -101,7 +116,11 @@ $("#done").onclick = () => $("dialog").close();
 function valid(card) {
   try {
     const u = new URL(card.src);
-    if (asia)
+    if(region==="tw" && card.id.startsWith("tw:")){
+       const pairs={"https://hips.hearstapps.com":"https://www.cosmopolitan.com","https://woman-asset.tvbs.com.tw":"https://woman.tvbs.com.tw","https://findnewstoday.net":"https://findnewstoday.net"};
+       if(Object.hasOwn(pairs,u.origin))return !u.username&&!u.password&&pairs[u.origin]===new URL(card.reference).origin;
+     }
+     if (asia)
       return (
         card.id.startsWith(region + ":") &&
         u.protocol === "https:" &&
@@ -145,10 +164,10 @@ function close() {
 async function read(signal) {
   if (asia) {
     if (!queue) {
-      const { asiaCards } = await import("./asia-feed.js?recover=8");
+      const { asiaCards } = await import("./asia-feed.js?recover=9");
       const cards = await asiaCards(region, signal);
       signal.throwIfAborted();
-      queue = cards.sort((a, b) => timestamp(b) - timestamp(a));
+      queue = (yearOnly?cards.filter(withinYear):cards).sort((a, b) => timestamp(b) - timestamp(a));
     }
     return { cards: queue.splice(0, 6), end: !queue.length };
   }
@@ -326,6 +345,7 @@ function append(item) {
     date.textContent =
       card.day.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ||
       new Date(stamp).toLocaleDateString("zh-TW");
+    if(region==="tw")date.textContent+=" · "+({"www.cosmopolitan.com":"COSMO Taiwan","woman.tvbs.com.tw":"女人我最大","findnewstoday.net":"找新聞"}[new URL(card.reference).hostname]||"PopDaily");
     box.append(date);
   }
   const older = [...stream.children].find(
@@ -406,6 +426,9 @@ async function next() {
     if (run !== serial) return;
     paused = true;
     state.textContent = e.message;
+    if(portable){
+      const link=document.createElement("a");link.href="?wall=tw";link.textContent="改看近一年台灣穿搭";link.style.display="block";state.append(link);
+    }
     more.textContent = "重試";
     more.hidden = false;
     more.onclick = restart;
