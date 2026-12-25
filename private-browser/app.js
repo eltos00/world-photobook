@@ -30,7 +30,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=14";
+import {topics} from "./pages-index.js?recover=15";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -123,29 +123,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=14";
-import { isWallImage } from "./taiwan-wall.js?recover=14";
-import { drawShelf } from "./album-shelf.js?recover=14";
-import { swim } from "./swim.js?recover=14";
-import { krContents } from "./kr-toc.js?recover=14";
-import { krKingdom, isKr } from "./kr.js?recover=14";
-import { chapterData, continuous } from "./kr-flow.js?recover=14";
-import { putDirectory, removeHost } from "./offline.js?recover=14";
-import { library } from "./library.js?recover=14";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=14";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=14";
-import { savedManga } from "./saved-manga.js?recover=14";
-import { catalog } from "./catalog.js?recover=14";
-import { fashion } from "./fashion.js?recover=14";
-import { localFilter } from "./engines.js?recover=14";
-import { autocomplete, searchSettings } from "./suggest.js?recover=14";
+} from "./account-sites.js?recover=15";
+import { isWallImage } from "./taiwan-wall.js?recover=15";
+import { drawShelf } from "./album-shelf.js?recover=15";
+import { swim } from "./swim.js?recover=15";
+import { krContents } from "./kr-toc.js?recover=15";
+import { krKingdom, isKr } from "./kr.js?recover=15";
+import { chapterData, continuous } from "./kr-flow.js?recover=15";
+import { putDirectory, removeHost } from "./offline.js?recover=15";
+import { library } from "./library.js?recover=15";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=15";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=15";
+import { savedManga } from "./saved-manga.js?recover=15";
+import { catalog } from "./catalog.js?recover=15";
+import { fashion } from "./fashion.js?recover=15";
+import { localFilter } from "./engines.js?recover=15";
+import { autocomplete, searchSettings } from "./suggest.js?recover=15";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=14";
-import { mountStrip } from "./strip.js?recover=14";
-import { install, showShortcut } from "./install.js?recover=14";
+} from "./paint.js?recover=15";
+import { mountStrip } from "./strip.js?recover=15";
+import { install, showShortcut } from "./install.js?recover=15";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -161,10 +161,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=14";
-import { sites } from "./sites.js?recover=14";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=14";
-import { waves } from "./waves.js?recover=14";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=15";
+import { sites } from "./sites.js?recover=15";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=15";
+import { waves } from "./waves.js?recover=15";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -1566,9 +1566,9 @@ function settings() {
       btn(
         "volume",
         db.volume !== false ? "volume-2" : "volume-x",
-        "音量鍵翻頁 · " + (db.volume === false ? "關閉" : "開啟"),
+        "音量鍵翻頁（需裝置支援） · " + (db.volume === false ? "關閉" : "開啟"),
       ) +
-      "<small>漫畫音量＋上一頁，音量－下一頁。部分 Android 瀏覽器會保留音量鍵給系統。</small>" +
+      "<small>若手機只調整音量，請用右側 ‹ › 翻頁。外接鍵盤可用 PageUp、PageDown。部分 Android 瀏覽器會保留音量鍵給系統。</small>" +
       btn("auto", db.auto ? "check-square" : "square", "捲動時隱藏工具列") +
       "<p>收藏、紀錄、規則和進度存於此裝置。此版本直接連線到來源網站，閱讀模式僅支援允許跨來源讀取的網站。請勿輸入含有密碼或權杖的網址。</p>" +
       btn("export", "download", "下載備份") +
@@ -1994,11 +1994,12 @@ function turnPage(dir){
 function mountPageKeys(){
  const controls=document.createElement("div");
  controls.className="pageKeys";
- controls.innerHTML='<button type="button" aria-label="上一頁">‹</button><button type="button" aria-label="顯示或隱藏工具列">⋯</button>';
+ controls.innerHTML='<button type="button" aria-label="上一頁">‹</button><button type="button" aria-label="下一頁">›</button><button type="button" aria-label="顯示或隱藏工具列">⋯</button>';
  document.body.append(controls);
  const signal=controller.signal;
  signal.addEventListener("abort",()=>controls.remove(),{once:true});
  controls.firstChild.onclick=()=>turnPage("prev");
+ controls.children[1].onclick=()=>turnPage("next");
  controls.lastChild.onclick=()=>document.body.classList.toggle("hide");
 }
 let tap14;
@@ -2260,10 +2261,10 @@ function drawComic(a) {
     toast("僅辨識到一張圖。互動翻頁請開啟原站。");
   else if (a.needsNotice) toast("正在啟動原站繪圖，請稍候…");
   else if (a.kr && !localStorage.getItem("krTip")) {
-    toast("點一下下一頁 · ‹ 上一頁 · ⋯ 工具列");
+    toast("點圖下一頁 · 右側 ‹ › 翻頁 · ⋯ 工具列");
     localStorage.setItem("krTip", "1");
   } else if (!localStorage.getItem("readerTip")) {
-    toast("點一下下一頁 · ‹ 上一頁 · ⋯ 工具列");
+    toast("點圖下一頁 · 右側 ‹ › 翻頁 · ⋯ 工具列");
     localStorage.setItem("readerTip", "1");
   }
 }
