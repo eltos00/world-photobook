@@ -1,17 +1,17 @@
-import {playable,attach} from "./offline.js?recover=13";
-import {catalog} from "./pages-index.js?recover=13";
-import {importLibrary} from "./offline.js?recover=13";
-import { engines, localFilter } from "./engines.js?recover=13";
-import { db, save } from "./db.js?recover=13";
-import { krDirectory, krLoad, isKr } from "./kr.js?recover=13";
-import { extract, media, resolve, load } from "./core.js?recover=13";
+import {playable,attach} from "./offline.js?recover=14";
+import {catalog} from "./pages-index.js?recover=14";
+import {importLibrary} from "./offline.js?recover=14";
+import { engines, localFilter } from "./engines.js?recover=14";
+import { db, save } from "./db.js?recover=14";
+import { krDirectory, krLoad, isKr } from "./kr.js?recover=14";
+import { extract, media, resolve, load } from "./core.js?recover=14";
 import {
   inventory,
   removeVolume,
   imageAt,
   putDirectory,
   directoryAt,
-} from "./offline.js?recover=13";
+} from "./offline.js?recover=14";
 const searchURL = "https://krmanhua.com/zh-tw/business/comic/search/";
 const popular = "https://krmanhua.com/zh-tw/comic_list/?w=new";
 const tabs = {
@@ -45,7 +45,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
  <div class="libMain">${!navigator.onLine ? '<div class="libNote">目前離線 · 可閱讀已儲存的頁面</div>' : ""}
  ${
    page === "comics"
-     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V13</div><h1>狂人漫畫</h1>
+     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V14</div><h1>狂人漫畫</h1>
  <form id="comicSearch">${icon("search")}<input aria-label="漫畫名稱" type="search" autocomplete="off" placeholder="搜尋漫畫名稱" maxlength="80" value="${esc(tab.search || "")}"><button type="submit">搜尋</button></form>
  <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">狂人漫畫</option></select><div class="libHints"><button data-query="王者天下">王者天下</button><button data-query="鬼滅之刃">鬼滅之刃</button><button data-query="電鋸人">電鋸人</button></div></div>`
      : `<h1>${page === "bookmarks" ? "我的書籤" : "離線書庫"}</h1><input class="localQuery" type="search" placeholder="搜尋書名、卷數或頁碼" aria-label="搜尋本機漫畫">`

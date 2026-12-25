@@ -2796,6 +2796,14 @@ dialog:has(.showImages .photoEmpty:not([hidden])) section {
 .han5[hidden],main[hidden]{display:none!important}.han5 .embeddedBar label{margin-right:auto}.han5 small{padding:8px 15px;color:#535e76}.han5.wide5{position:fixed;inset:0;z-index:5000;height:100dvh!important}
 .rows5>div{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #dadcf4;font-size:14px}.rows5 b{flex:1}.rows5 button,#findChapter{color:#4f47bc;background:#eeefff;border-radius:10px;padding:10px;border:none}#findChapter{width:100%;margin:18px 0 8px}.rows5 a{color:#565b83}
 
+body.immersive>main{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body.immersive>main::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:#0c0e15;pointer-events:none;z-index:2}
+.pageKeys{position:fixed;right:max(4px,env(safe-area-inset-right));top:40%;z-index:3;display:grid;gap:6px}
+.pageKeys button{border-radius:50%;width:44px;height:44px;color:white;background:#171931;opacity:.2;font-size:25px;display:grid;place-content:center}
+.pageKeys button:active,.pageKeys button:focus-visible{opacity:1}
+body:not(.immersive) .pageKeys{display:none}
+.immersive .sheet img{touch-action:manipulation}
+
 .edgeExit{display:none!important}
 body:has(.edge11){overflow:hidden}
 body .edge11,body .edge11:fullscreen{

@@ -1,5 +1,5 @@
-import {tw} from "./pages-index.js?recover=13";
-import {load,extract} from "./core.js?recover=13";
+import {tw} from "./pages-index.js?recover=14";
+import {load,extract} from "./core.js?recover=14";
 
 // Only article URLs, never republish or cache third-party photos.
 const articles=["1512101","1509239","1285364","1278426","784819","727715"];

@@ -1,6 +1,7 @@
-import {playable} from "./offline.js?recover=13";
-import {catalog} from "./pages-index.js?recover=13";
-import { krLoad, krReader, readKrImage } from "./kr.js?recover=13";
+const topInset=()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)||0;
+import {playable} from "./offline.js?recover=14";
+import {catalog} from "./pages-index.js?recover=14";
+import { krLoad, krReader, readKrImage } from "./kr.js?recover=14";
 import {
   imageAt,
   putImage,
@@ -8,8 +9,8 @@ import {
   saveVolume,
   pagesAt,
   directoryAt,
-} from "./offline.js?recover=13";
-import { db } from "./db.js?recover=13";
+} from "./offline.js?recover=14";
+import { db } from "./db.js?recover=14";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];
@@ -93,20 +94,20 @@ export function continuous(
       hi = slots.length - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (slots[mid].box.getBoundingClientRect().bottom <= 1) lo = mid + 1;
+      if (slots[mid].box.getBoundingClientRect().bottom <= topInset()+1) lo = mid + 1;
       else hi = mid;
     }
     const slot = slots[lo],
       r = slot.box.getBoundingClientRect();
     return {
       slot,
-      ratio: Math.max(0, Math.min(0.999, -r.top / r.height || 0)),
+      ratio: Math.max(0, Math.min(0.999, (topInset()-r.top) / r.height || 0)),
     };
   }
   function at(slot, ratio = 0) {
     if (!slot) return;
     const r = slot.box.getBoundingClientRect();
-    scrollTo(0, scrollY + r.top + r.height * ratio);
+    scrollTo(0, scrollY + r.top - topInset() + r.height * ratio);
   }
   function position() {
     const { slot, ratio } = locate();
@@ -301,6 +302,10 @@ export function continuous(
         s.box.replaceChildren(image);
         s.box.className = "sheet";
       });
+      if(alignOpening&&s===slots[startPage]){
+        alignOpening=false;
+        if(locate().slot===s&&s.box.offsetHeight<=innerHeight-topInset())at(s);
+      }
       coverage(a);
       sync();
     } finally {
@@ -372,6 +377,8 @@ export function continuous(
     { rootMargin: "1300px 0px 3000px" },
   );
   currentVolume = append(first);
+  let alignOpening=!!resume?.ratio;
+  for(const type of ["pointerdown","wheel","keydown"])document.addEventListener(type,()=>alignOpening=false,{once:true,signal,passive:true});
   const startPage = Math.min(
     first.panels.length - 1,
     Math.max(0, resume?.page || 0),
@@ -413,7 +420,7 @@ export function continuous(
     jumpChapter(url, i) {
       const v = volumes.find((x) => x.a.url === url);
       if (!v) return false;
-      at(v.items[i] || v.items[0]);
+      at(i===-1?v.items.at(-1):v.items[i] || v.items[0]);
       sync();
       wake();
       return true;

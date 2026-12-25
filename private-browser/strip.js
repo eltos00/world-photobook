@@ -1,5 +1,6 @@
-import { painter } from "./paint.js?recover=13";
-import { load } from "./core.js?recover=13";
+const topInset=()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)||0;
+import { painter } from "./paint.js?recover=14";
+import { load } from "./core.js?recover=14";
 
 // Keep one flow box per page. Loading or discarding pixels never reorders the boxes.
 export function mountStrip(
@@ -75,7 +76,7 @@ export function mountStrip(
       r = Math.min(stopAt, count - 1);
     while (l < r) {
       const m = (l + r) >> 1;
-      if (slots[m].box.getBoundingClientRect().bottom <= 1) l = m + 1;
+      if (slots[m].box.getBoundingClientRect().bottom <= topInset()+1) l = m + 1;
       else r = m;
     }
     // Collapsing a failed page can move the preceding page partway down
@@ -89,14 +90,14 @@ export function mountStrip(
     )
       return { page: stopAt - 1, ratio: 0 };
     const rect = slots[l].box.getBoundingClientRect();
-    return { page: l, ratio: Math.max(0, -rect.top / rect.height) };
+    return { page: l, ratio: Math.max(0, (topInset()-rect.top) / rect.height) };
   }
   function jump(page, ratio = 0) {
     if (page > stopAt && page < count) resumeFlow();
     const el = slots[page]?.box;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    scrollTo(0, scrollY + rect.top + rect.height * ratio);
+    scrollTo(0, scrollY + rect.top - topInset() + rect.height * ratio);
     if (paged) endTarget = page;
   }
   function discard(slot) {
