@@ -1,11 +1,11 @@
-import {topics} from "./pages-index.js?recover=6";
+import {topics} from "./pages-index.js?recover=7";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
  if(u.origin!=="https://bingfong.com")return false;
  const id=u.pathname.match(/^\/thread-(\d+)-1-1\.html$/)?.[1]||u.searchParams.get("tid");
- const topic=topics.find(x=>x.id===id);
- const sections={"圖片牆":"forum.php?mod=pic","笑話分享":"forum-joke-1.html","星座占卜運勢":"forum-horoscopes-1.html","英雄聯盟":"forum-lol-1.html"};
+ const topic=topics.find(x=>x.id===id&&x.section===bfState.get(t)?.section)||topics.find(x=>x.id===id);
+ const sections={"圖片牆":"forum.php?mod=pic","笑話分享":"forum-joke-1.html","星座占卜運勢":"forum-horoscopes-1.html","表特正咩":"forum-121-1.html"};
  const selected=Object.keys(sections).find(k=>u.pathname==='/'+sections[k])||'圖片牆';
  if(!topic && !['/','/forum.php',...Object.values(sections).map(x=>'/'+x)].includes(u.pathname)&&!id)return false;
  footer.replaceChildren();
@@ -44,8 +44,8 @@ function forumPage(value){
    bar.innerHTML='<button data-delta="-1" '+(page===1?'disabled':'')+'>‹ 上一頁</button><b>第 '+page+' / '+total+' 頁</b><button data-delta="1" '+(page===total?'disabled':'')+'>下一頁 ›</button>';
    bar.onclick=e=>{if(!e.target.dataset.delta)return;state.page+=Number(e.target.dataset.delta);render();site.scrollIntoView({block:"start"})};
   }
-  grid.classList.toggle("bfList",section!=="圖片牆");
-  grid.innerHTML=items.slice((page-1)*size,page*size).map(x=>'<button data-topic="'+x.id+'">'+(section==="圖片牆"?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+host+'mplus/mobilepic.php?tid='+x.id+'">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
+  grid.classList.toggle("bfList",section!=="圖片牆"&&section!=="表特正咩");
+  grid.innerHTML=items.slice((page-1)*size,page*size).map(x=>'<button data-topic="'+x.id+'">'+(section==="圖片牆"||section==="表特正咩"?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+host+'mplus/mobilepic.php?tid='+x.id+'">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
  }
  refresh.onclick=async()=>{
   refresh.disabled=true;status.textContent="正在檢查本站收錄清單…";
@@ -55,7 +55,7 @@ function forumPage(value){
    const data=await response.json();
    if(!Array.isArray(data)||!data.length||!data.every(x=>typeof x.title==="string"&&/^\d+$/.test(x.id)&&Object.hasOwn(sections,x.section)&&Array.isArray(x.images)&&x.images.every(p=>/^data\/attachment\/forum\/[a-zA-Z0-9/_.-]+$/.test(p))))throw Error();
    if(!site.isConnected)return;
-   const ids=new Set(topics.map(x=>x.id));
+   const ids=new Set(topics.filter(x=>x.section===state.section).map(x=>x.id));
    const count=data.filter(x=>x.section===state.section&&!ids.has(x.id)).length;
    topics.splice(0,topics.length,...data);
    if(count)state.page=1;
@@ -74,29 +74,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=6";
-import { isWallImage } from "./taiwan-wall.js?recover=6";
-import { drawShelf } from "./album-shelf.js?recover=6";
-import { swim } from "./swim.js?recover=6";
-import { krContents } from "./kr-toc.js?recover=6";
-import { krKingdom, isKr } from "./kr.js?recover=6";
-import { chapterData, continuous } from "./kr-flow.js?recover=6";
-import { putDirectory, removeHost } from "./offline.js?recover=6";
-import { library } from "./library.js?recover=6";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=6";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=6";
-import { savedManga } from "./saved-manga.js?recover=6";
-import { catalog } from "./catalog.js?recover=6";
-import { fashion } from "./fashion.js?recover=6";
-import { localFilter } from "./engines.js?recover=6";
-import { autocomplete, searchSettings } from "./suggest.js?recover=6";
+} from "./account-sites.js?recover=7";
+import { isWallImage } from "./taiwan-wall.js?recover=7";
+import { drawShelf } from "./album-shelf.js?recover=7";
+import { swim } from "./swim.js?recover=7";
+import { krContents } from "./kr-toc.js?recover=7";
+import { krKingdom, isKr } from "./kr.js?recover=7";
+import { chapterData, continuous } from "./kr-flow.js?recover=7";
+import { putDirectory, removeHost } from "./offline.js?recover=7";
+import { library } from "./library.js?recover=7";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=7";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=7";
+import { savedManga } from "./saved-manga.js?recover=7";
+import { catalog } from "./catalog.js?recover=7";
+import { fashion } from "./fashion.js?recover=7";
+import { localFilter } from "./engines.js?recover=7";
+import { autocomplete, searchSettings } from "./suggest.js?recover=7";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=6";
-import { mountStrip } from "./strip.js?recover=6";
-import { install, showShortcut } from "./install.js?recover=6";
+} from "./paint.js?recover=7";
+import { mountStrip } from "./strip.js?recover=7";
+import { install, showShortcut } from "./install.js?recover=7";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -112,10 +112,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=6";
-import { sites } from "./sites.js?recover=6";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=6";
-import { waves } from "./waves.js?recover=6";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=7";
+import { sites } from "./sites.js?recover=7";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=7";
+import { waves } from "./waves.js?recover=7";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
