@@ -1,4 +1,31 @@
-import {topics} from "./pages-index.js?recover=10";
+function edgeReader(panel,button){
+ const exit=document.createElement('button');
+ exit.className='edgeExit';exit.type='button';exit.title='退出全螢幕';
+ exit.setAttribute('aria-label',exit.title);
+ exit.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6"/></svg>';
+ panel.append(exit);
+ let native=false;
+ function restore(){
+   native=false;
+   panel.classList.remove('edge11');
+   requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));
+ }
+ panel.addEventListener('fullscreenchange',()=>{
+   if(document.fullscreenElement===panel)native=true;
+   else if(panel.classList.contains("edge11"))restore();
+ });
+ exit.onclick=async()=>{
+   if(document.fullscreenElement===panel)await document.exitFullscreen().catch(()=>{});
+   restore();
+ };
+ button.onclick=async()=>{
+   panel.classList.add('edge11');
+   if(!document.fullscreenEnabled||!panel.requestFullscreen)return;
+   try{await panel.requestFullscreen({navigationUI:'hide'})}
+   catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
+ };
+}
+import {topics} from "./pages-index.js?recover=11";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -35,6 +62,7 @@ function forumPage(value){
  if(topic){
   site.innerHTML='<button id="bfReturn">‹ 返回'+topic.section+'</button><h2>'+esc(topic.title)+'</h2><p>'+esc(topic.excerpt||"")+'</p><p>首篇公開附圖 · '+topic.images.length+' 張　'+link('thread-'+id+'-1-1.html','全文與回覆')+'</p>'+topic.images.map(path=>'<img loading="lazy" referrerpolicy="no-referrer" alt="原站附圖" src="'+esc(host+path)+'">').join('');
   site.querySelector("button").onclick=()=>go(host+sections[topic.section]);
+ const expand=document.createElement("button");expand.textContent="全螢幕";expand.className="bfExpand";site.querySelector("h2").before(expand);edgeReader(site,expand);
   site.querySelectorAll('img').forEach(img=>img.onerror=()=>{img.alt='原站附圖無法載入，請查看原帖'});
   return true;
  }
@@ -90,29 +118,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=10";
-import { isWallImage } from "./taiwan-wall.js?recover=10";
-import { drawShelf } from "./album-shelf.js?recover=10";
-import { swim } from "./swim.js?recover=10";
-import { krContents } from "./kr-toc.js?recover=10";
-import { krKingdom, isKr } from "./kr.js?recover=10";
-import { chapterData, continuous } from "./kr-flow.js?recover=10";
-import { putDirectory, removeHost } from "./offline.js?recover=10";
-import { library } from "./library.js?recover=10";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=10";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=10";
-import { savedManga } from "./saved-manga.js?recover=10";
-import { catalog } from "./catalog.js?recover=10";
-import { fashion } from "./fashion.js?recover=10";
-import { localFilter } from "./engines.js?recover=10";
-import { autocomplete, searchSettings } from "./suggest.js?recover=10";
+} from "./account-sites.js?recover=11";
+import { isWallImage } from "./taiwan-wall.js?recover=11";
+import { drawShelf } from "./album-shelf.js?recover=11";
+import { swim } from "./swim.js?recover=11";
+import { krContents } from "./kr-toc.js?recover=11";
+import { krKingdom, isKr } from "./kr.js?recover=11";
+import { chapterData, continuous } from "./kr-flow.js?recover=11";
+import { putDirectory, removeHost } from "./offline.js?recover=11";
+import { library } from "./library.js?recover=11";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=11";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=11";
+import { savedManga } from "./saved-manga.js?recover=11";
+import { catalog } from "./catalog.js?recover=11";
+import { fashion } from "./fashion.js?recover=11";
+import { localFilter } from "./engines.js?recover=11";
+import { autocomplete, searchSettings } from "./suggest.js?recover=11";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=10";
-import { mountStrip } from "./strip.js?recover=10";
-import { install, showShortcut } from "./install.js?recover=10";
+} from "./paint.js?recover=11";
+import { mountStrip } from "./strip.js?recover=11";
+import { install, showShortcut } from "./install.js?recover=11";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -128,10 +156,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=10";
-import { sites } from "./sites.js?recover=10";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=10";
-import { waves } from "./waves.js?recover=10";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=11";
+import { sites } from "./sites.js?recover=11";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=11";
+import { waves } from "./waves.js?recover=11";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -422,13 +450,13 @@ function showHan(target){
  dropHan();
  const shell=document.createElement('section');
  shell.className='embeddedSite han5';shell.dataset.address=target.href;
- shell.innerHTML='<div class="embeddedBar"><label><input type="checkbox"> 保留頁面</label><button class="expand5">放大</button><button class="refresh5">重載</button><button class="info5">反覆確認？</button></div><small hidden>保留頁面只在切換分頁時有效，原頁會在背景保留 10 分鐘。原站可能無法在嵌入時儲存確認 Cookie。你可以在目前分頁直接進入原站，親自確認後繼續瀏覽。按返回鍵可回來。<br><button class="hanDirect">在此分頁前往原站 ↗</button></small>';
+ shell.innerHTML='<div class="embeddedBar"><label><input type="checkbox"> 保留頁面</label><button class="expand5">全螢幕</button><button class="refresh5">重載</button><button class="info5">反覆確認？</button></div><small hidden>保留頁面只在切換分頁時有效，原頁會在背景保留 10 分鐘。原站可能無法在嵌入時儲存確認 Cookie。你可以在目前分頁直接進入原站，親自確認後繼續瀏覽。按返回鍵可回來。<br><button class="hanDirect">在此分頁前往原站 ↗</button></small>';
  shell.querySelector('.hanDirect').onclick=()=>location.assign(target.href);
  const keep=shell.querySelector('input');
  keep.checked=localStorage.getItem(hanKey)!=="off";
  keep.onchange=()=>localStorage.setItem(hanKey,keep.checked?"on":"off");
  shell.querySelector('.info5').onclick=()=>{const note=shell.querySelector('small');note.hidden=!note.hidden};
- shell.querySelector('.expand5').onclick=e=>{e.currentTarget.textContent=shell.classList.toggle("wide5")?"縮小":"放大"};
+ edgeReader(shell,shell.querySelector(".expand5"));
  const frame=document.createElement('iframe');
  frame.title="韓漫站內瀏覽";frame.referrerPolicy="no-referrer";
  frame.setAttribute("sandbox","allow-scripts allow-forms allow-same-origin allow-storage-access-by-user-activation");
@@ -460,7 +488,8 @@ function showEmbedded(u, reason="") {
   note.textContent=reason || "站內瀏覽 · 網站可能限制嵌入";
   bar.append(note);
   bar.insertAdjacentHTML("beforeend",btn("mode1","book-open","閱讀")+btn("externalOnly","external-link","外部開啟"));
-  shell.append(bar);
+  const expand=document.createElement("button");
+  expand.textContent="全螢幕";bar.prepend(expand);shell.append(bar);edgeReader(shell,expand);
   const frame=document.createElement("iframe");
   frame.title=target.hostname;
   frame.referrerPolicy="no-referrer";

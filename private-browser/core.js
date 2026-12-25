@@ -1,12 +1,12 @@
-import {albumShelf} from "./album-shelf.js?recover=10";
+import {albumShelf} from "./album-shelf.js?recover=11";
 import {
   shelf,
   alternate,
   mangaDetails,
   sameBookChapter,
   deviceRead,
-} from "./manhuagui.js?recover=10";
-import { filterAds, classify, chapterLinks } from "./reading.js?recover=10";
+} from "./manhuagui.js?recover=11";
+import { filterAds, classify, chapterLinks } from "./reading.js?recover=11";
 export function resolve(s, base) {
   if (!s) return "";
   try {

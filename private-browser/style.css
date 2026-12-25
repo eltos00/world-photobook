@@ -2795,3 +2795,20 @@ dialog:has(.showImages .photoEmpty:not([hidden])) section {
 
 .han5[hidden],main[hidden]{display:none!important}.han5 .embeddedBar label{margin-right:auto}.han5 small{padding:8px 15px;color:#535e76}.han5.wide5{position:fixed;inset:0;z-index:5000;height:100dvh!important}
 .rows5>div{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #dadcf4;font-size:14px}.rows5 b{flex:1}.rows5 button,#findChapter{color:#4f47bc;background:#eeefff;border-radius:10px;padding:10px;border:none}#findChapter{width:100%;margin:18px 0 8px}.rows5 a{color:#565b83}
+
+.edgeExit{display:none!important}
+body:has(.edge11){overflow:hidden}
+body .edge11,body .edge11:fullscreen{
+ position:fixed!important;inset:0!important;width:100%!important;height:100vh!important;height:100dvh!important;
+ margin:0!important;padding:0!important;max-width:none!important;max-height:none!important;
+ z-index:10001;background:white;border:0!important;border-radius:0!important;
+}
+.edge11>.embeddedBar,.edge11.embeddedSite>small{display:none!important}
+.edge11.embeddedSite>iframe{display:block;position:absolute;inset:0;width:100%;height:100%;border:none;padding:0;margin:0}
+.bfForum.edge11{display:block;overflow:auto;overscroll-behavior:contain}
+.bfForum.edge11>img{width:100%;margin:0 auto;border-radius:0}
+.bfForum.edge11>button:not(.edgeExit),.bfForum.edge11>h2,.bfForum.edge11>p{display:none}
+body .edge11>.edgeExit{display:flex!important;align-items:center;justify-content:center;position:fixed;z-index:10002;right:max(6px,env(safe-area-inset-right));top:40%;width:44px;height:44px;border-radius:50%;background:#17193199;color:white;border:1px solid #ffffff75;padding:0}
+body .edge11>.edgeExit:focus-visible{outline:3px solid #927cff}
+.han5 .embeddedBar{flex-wrap:wrap}
+.han5 .embeddedBar button{padding-inline:5px}
