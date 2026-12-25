@@ -1,5 +1,5 @@
-import { krDirectory } from "./kr.js?recover=11";
-import { db, save } from "./db.js?recover=11";
+import { krDirectory } from "./kr.js?recover=12";
+import { db, save } from "./db.js?recover=12";
 
 // Entries belong to one work and refer to a chapter URL and a zero-based page.
 export function krContents({

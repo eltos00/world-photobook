@@ -1,6 +1,6 @@
-import {playable} from "./offline.js?recover=11";
-import {catalog} from "./pages-index.js?recover=11";
-import { krLoad, krReader, readKrImage } from "./kr.js?recover=11";
+import {playable} from "./offline.js?recover=12";
+import {catalog} from "./pages-index.js?recover=12";
+import { krLoad, krReader, readKrImage } from "./kr.js?recover=12";
 import {
   imageAt,
   putImage,
@@ -8,8 +8,8 @@ import {
   saveVolume,
   pagesAt,
   directoryAt,
-} from "./offline.js?recover=11";
-import { db } from "./db.js?recover=11";
+} from "./offline.js?recover=12";
+import { db } from "./db.js?recover=12";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];

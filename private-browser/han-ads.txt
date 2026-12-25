@@ -1,0 +1,13 @@
+[Adblock Plus 2.0]
+! Title: Private Browser - 18comic.vip 廣告過濾
+! Expires: 7 days
+! Only third-party ad hosts and promotional overlays on this site.
+||clickadu.tech^$third-party,domain=18comic.vip
+||clickadu.com^$third-party,domain=18comic.vip
+||exoclick.com^$third-party,domain=18comic.vip
+||exosrv.com^$third-party,domain=18comic.vip
+||juicyads.com^$third-party,domain=18comic.vip
+||chnsrv.com^$third-party,domain=18comic.vip
+18comic.vip##.float-right-image
+18comic.vip##iframe[src*="exosrv.com/"]
+18comic.vip##iframe[src*="juicyads.com/"]

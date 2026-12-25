@@ -2812,3 +2812,10 @@ body .edge11>.edgeExit{display:flex!important;align-items:center;justify-content
 body .edge11>.edgeExit:focus-visible{outline:3px solid #927cff}
 .han5 .embeddedBar{flex-wrap:wrap}
 .han5 .embeddedBar button{padding-inline:5px}
+.han5{position:relative;isolation:isolate}
+.han5>.expand5{position:absolute;z-index:2;top:40%;right:max(6px,env(safe-area-inset-right));width:44px;height:44px;border-radius:50%;background:#17193199;color:white;display:grid;place-items:center;padding:0;border:1px solid #ffffff75}
+.han5.edge11>.expand5{display:none}
+.han5.edge11{overflow:hidden}
+@media(max-width:767px){
+ .han5.edge11>iframe{top:-90px;height:calc(100% + 90px);bottom:auto;max-height:none}
+}
