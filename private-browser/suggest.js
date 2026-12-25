@@ -1,7 +1,7 @@
-import { queryBook } from "./catalog.js?recover=5";
-import { fashionIntent } from "./fashion.js?recover=5";
-import { save } from "./db.js?recover=5";
-import { engines } from "./engines.js?recover=5";
+import { queryBook } from "./catalog.js?recover=6";
+import { fashionIntent } from "./fashion.js?recover=6";
+import { save } from "./db.js?recover=6";
+import { engines } from "./engines.js?recover=6";
 const sources = {
   local: "僅本機",
 

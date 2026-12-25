@@ -1,4 +1,5 @@
-import {topics} from "./pages-index.js?recover=5";
+import {topics} from "./pages-index.js?recover=6";
+const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
  if(u.origin!=="https://bingfong.com")return false;
@@ -21,48 +22,81 @@ function forumPage(value){
   site.querySelectorAll('img').forEach(img=>img.onerror=()=>{img.alt='原站附圖無法載入，請查看原帖'});
   return true;
  }
- let section=selected;
- site.innerHTML='<h2>冰楓論壇</h2><nav></nav><input type="search" placeholder="搜尋收錄主題" aria-label="搜尋收錄主題"><p></p><div class="bfGrid"></div>';
- const nav=site.querySelector('nav'),input=site.querySelector('input'),grid=site.querySelector('.bfGrid');
- function render(){
-  const items=topics.filter(x=>x.section===section&&x.title.toLowerCase().includes(input.value.trim().toLowerCase()));
-  nav.innerHTML=Object.keys(sections).map(k=>'<button aria-pressed="'+(section===k)+'">'+k+'</button>').join('');
-  site.querySelector('p').innerHTML='收錄 '+items.length+' 篇 · 非即時　'+link(sections[section],'原站版面');
-  grid.classList.toggle("bfList",section!=="圖片牆");
-  grid.innerHTML=items.map(x=>'<button data-topic="'+x.id+'">'+(section==="圖片牆"?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+host+'mplus/mobilepic.php?tid='+x.id+'">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
+ const state=bfState.get(t)||{section:selected,page:1,query:""};
+ bfState.set(t,state);
+ if(state.section!==selected||u.searchParams.has('page')){
+   state.section=selected;state.query="";state.page=Math.max(1,parseInt(u.searchParams.get("page"))||1);
  }
- nav.onclick=e=>{if(e.target.tagName==='BUTTON'){section=e.target.textContent;input.value='';render()}};
+ const size=12;
+ site.innerHTML='<h2>冰楓論壇</h2><nav></nav><input type="search" placeholder="搜尋收錄主題" aria-label="搜尋收錄主題"><div class="bfInfo"><span></span><button class="bfUpdate">更新</button></div><small role="status"></small><div class="bfPager"></div><div class="bfGrid"></div><div class="bfPager"></div>';
+ const nav=site.querySelector('nav'),input=site.querySelector('input'),grid=site.querySelector('.bfGrid'),status=site.querySelector('[role=status]'),refresh=site.querySelector('.bfUpdate');
+ input.value=state.query;
+ function render(){
+  const {section,query}=state;
+  const items=topics.filter(x=>x.section===section&&x.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const total=Math.max(1,Math.ceil(items.length/size));
+  state.page=Math.min(total,Math.max(1,state.page));
+  const page=state.page;
+  nav.innerHTML=Object.keys(sections).map(k=>'<button aria-pressed="'+(section===k)+'">'+k+'</button>').join('');
+  site.querySelector('.bfInfo span').innerHTML=(query?'符合 ':'收錄 ')+items.length+' 篇 · '+link(sections[section],'原站版面');
+  for(const bar of site.querySelectorAll('.bfPager')){
+   bar.hidden=items.length<=size;
+   bar.innerHTML='<button data-delta="-1" '+(page===1?'disabled':'')+'>‹ 上一頁</button><b>第 '+page+' / '+total+' 頁</b><button data-delta="1" '+(page===total?'disabled':'')+'>下一頁 ›</button>';
+   bar.onclick=e=>{if(!e.target.dataset.delta)return;state.page+=Number(e.target.dataset.delta);render();site.scrollIntoView({block:"start"})};
+  }
+  grid.classList.toggle("bfList",section!=="圖片牆");
+  grid.innerHTML=items.slice((page-1)*size,page*size).map(x=>'<button data-topic="'+x.id+'">'+(section==="圖片牆"?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+host+'mplus/mobilepic.php?tid='+x.id+'">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
+ }
+ refresh.onclick=async()=>{
+  refresh.disabled=true;status.textContent="正在檢查本站收錄清單…";
+  try{
+   const response=await fetch('./forum.json',{cache:'no-store',credentials:'omit',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(!Array.isArray(data)||!data.length||!data.every(x=>typeof x.title==="string"&&/^\d+$/.test(x.id)&&Object.hasOwn(sections,x.section)&&Array.isArray(x.images)&&x.images.every(p=>/^data\/attachment\/forum\/[a-zA-Z0-9/_.-]+$/.test(p))))throw Error();
+   if(!site.isConnected)return;
+   const ids=new Set(topics.map(x=>x.id));
+   const count=data.filter(x=>x.section===state.section&&!ids.has(x.id)).length;
+   topics.splice(0,topics.length,...data);
+   if(count)state.page=1;
+   status.textContent=count?'本站新增 '+count+' 篇':'已檢查本站收錄清單，此版面沒有新增主題。';
+   render();
+  }catch{status.textContent="更新失敗，保留原有清單。請檢查網路後重試。"}
+  finally{refresh.disabled=false}
+ };
+ nav.onclick=e=>{if(e.target.tagName==='BUTTON'&&state.section!==e.target.textContent)go(host+sections[e.target.textContent])};
  grid.onclick=e=>{const el=e.target.closest('[data-topic]');if(el)go(host+'thread-'+el.dataset.topic+'-1-1.html')};
- input.oninput=render;
+ input.oninput=()=>{state.query=input.value;state.page=1;render()};
+ status.textContent="更新會檢查本站收錄清單，原站新帖可能延遲。";
  render();return true;
 }
 import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=5";
-import { isWallImage } from "./taiwan-wall.js?recover=5";
-import { drawShelf } from "./album-shelf.js?recover=5";
-import { swim } from "./swim.js?recover=5";
-import { krContents } from "./kr-toc.js?recover=5";
-import { krKingdom, isKr } from "./kr.js?recover=5";
-import { chapterData, continuous } from "./kr-flow.js?recover=5";
-import { putDirectory, removeHost } from "./offline.js?recover=5";
-import { library } from "./library.js?recover=5";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=5";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=5";
-import { savedManga } from "./saved-manga.js?recover=5";
-import { catalog } from "./catalog.js?recover=5";
-import { fashion } from "./fashion.js?recover=5";
-import { localFilter } from "./engines.js?recover=5";
-import { autocomplete, searchSettings } from "./suggest.js?recover=5";
+} from "./account-sites.js?recover=6";
+import { isWallImage } from "./taiwan-wall.js?recover=6";
+import { drawShelf } from "./album-shelf.js?recover=6";
+import { swim } from "./swim.js?recover=6";
+import { krContents } from "./kr-toc.js?recover=6";
+import { krKingdom, isKr } from "./kr.js?recover=6";
+import { chapterData, continuous } from "./kr-flow.js?recover=6";
+import { putDirectory, removeHost } from "./offline.js?recover=6";
+import { library } from "./library.js?recover=6";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=6";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=6";
+import { savedManga } from "./saved-manga.js?recover=6";
+import { catalog } from "./catalog.js?recover=6";
+import { fashion } from "./fashion.js?recover=6";
+import { localFilter } from "./engines.js?recover=6";
+import { autocomplete, searchSettings } from "./suggest.js?recover=6";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=5";
-import { mountStrip } from "./strip.js?recover=5";
-import { install, showShortcut } from "./install.js?recover=5";
+} from "./paint.js?recover=6";
+import { mountStrip } from "./strip.js?recover=6";
+import { install, showShortcut } from "./install.js?recover=6";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -78,10 +112,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=5";
-import { sites } from "./sites.js?recover=5";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=5";
-import { waves } from "./waves.js?recover=5";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=6";
+import { sites } from "./sites.js?recover=6";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=6";
+import { waves } from "./waves.js?recover=6";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),

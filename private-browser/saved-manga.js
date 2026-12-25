@@ -1,4 +1,4 @@
-import { shelf } from "./manhuagui.js?recover=5";
+import { shelf } from "./manhuagui.js?recover=6";
 // A local document is parsed as inert data. Only embedded bitmap parts
 // corresponding to a reader image may be displayed. No external subrequests.
 const bitmaps = /^image\/(?:png|gif|jpeg|webp|avif|bmp)$/i;
