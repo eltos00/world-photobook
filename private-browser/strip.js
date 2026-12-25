@@ -1,5 +1,5 @@
-import { painter } from "./paint.js?recover=3";
-import { load } from "./core.js?recover=3";
+import { painter } from "./paint.js?recover=4";
+import { load } from "./core.js?recover=4";
 
 // Keep one flow box per page. Loading or discarding pixels never reorders the boxes.
 export function mountStrip(

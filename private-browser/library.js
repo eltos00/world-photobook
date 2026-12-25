@@ -1,16 +1,16 @@
-import {book as indexedBook} from "./pages-index.js?recover=3";
-import {importLibrary} from "./offline.js?recover=3";
-import { engines, localFilter } from "./engines.js?recover=3";
-import { db, save } from "./db.js?recover=3";
-import { krDirectory, krLoad, isKr } from "./kr.js?recover=3";
-import { extract, media, resolve, load } from "./core.js?recover=3";
+import {catalog} from "./pages-index.js?recover=4";
+import {importLibrary} from "./offline.js?recover=4";
+import { engines, localFilter } from "./engines.js?recover=4";
+import { db, save } from "./db.js?recover=4";
+import { krDirectory, krLoad, isKr } from "./kr.js?recover=4";
+import { extract, media, resolve, load } from "./core.js?recover=4";
 import {
   inventory,
   removeVolume,
   imageAt,
   putDirectory,
   directoryAt,
-} from "./offline.js?recover=3";
+} from "./offline.js?recover=4";
 const searchURL = "https://krmanhua.com/zh-tw/business/comic/search/";
 const popular = "https://krmanhua.com/zh-tw/comic_list/?w=new";
 const tabs = {
@@ -44,9 +44,9 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
  <div class="libMain">${!navigator.onLine ? '<div class="libNote">目前離線 · 可閱讀已儲存的頁面</div>' : ""}
  ${
    page === "comics"
-     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V3</div><h1>今天想讀什麼？</h1>
+     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V4</div><h1>狂人漫畫</h1>
  <form id="comicSearch">${icon("search")}<input aria-label="漫畫名稱" type="search" autocomplete="off" placeholder="搜尋漫畫名稱" maxlength="80" value="${esc(tab.search || "")}"><button type="submit">搜尋</button></form>
- <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">站內連讀目錄</option></select><div class="libHints"><button data-query="王者天下">王者天下</button></div></div>`
+ <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">狂人漫畫</option></select><div class="libHints"><button data-query="王者天下">王者天下</button><button data-query="鬼滅之刃">鬼滅之刃</button><button data-query="電鋸人">電鋸人</button></div></div>`
      : `<h1>${page === "bookmarks" ? "我的書籤" : "離線書庫"}</h1><input class="localQuery" type="search" placeholder="搜尋書名、卷數或頁碼" aria-label="搜尋本機漫畫">`
  }
  <div class="libResume"></div><div class="libResults" aria-live="polite"></div></div>`;
@@ -62,7 +62,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
   const upload = document.createElement('div');
   upload.className="libHeading";
   upload.innerHTML='<button type="button">匯入多卷資料夾</button><button type="button">選擇圖片</button><input hidden type="file" multiple accept="image/*"><small>每個子資料夾為一卷，按檔名排序，只存在本機。</small>';
-  result.before(upload);
+  result.after(upload);
   const file=upload.querySelector("input");
   upload.querySelectorAll("button").forEach((btn,i)=>btn.onclick=()=>{file.webkitdirectory=i===0;file.click()});
   file.onchange=async()=>{
@@ -101,129 +101,39 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     request = new AbortController();
     return AbortSignal.any([request.signal, signal]);
   }
-  async function details(book) {
-    const s = begin();
-    const last = history.find((x) => x.url.startsWith(book.url));
-    result.innerHTML = `<div class="libTop"><button id="backList">${icon("chevron-left")}返回</button><h2>${esc(book.title)}</h2></div>
-   <div class="libHeading"><button id="startBook" disabled>選擇章節</button><small id="catalogStatus">讀取目錄中…</small></div><div class="libEpisodes"></div>`;
-    icons();
-    $("#backList").onclick = () => list(tab.search || "");
-    const render = (items, n) => {
-      if (s.aborted || !items?.length) return;
-      $("#catalogStatus").textContent =
-        items.length + " / " + (n || items.length) + " 章";
-      const btn = $("#startBook");
-      btn.disabled = false;
-      btn.textContent = last
-        ? "繼續閱讀 · 第 " + (pageOf(last.url) + 1) + " 頁"
-        : "從" + items[0].label + "開始";
-      btn.onclick = () => open(last?.url || items[0].url);
-      $(".libEpisodes").innerHTML = items
-        .map(
-          (item, i) =>
-            `<button data-episode="${i}">${esc(item.label)}<small>${db.progress[item.url] ? "第 " + (pageOf(item.url) + 1) + " 頁" : esc(item.access)}</small></button>`,
-        )
-        .join("");
-      $(".libEpisodes").onclick = (e) => {
-        const el = e.target.closest("[data-episode]");
-        if (el) open(items[el.dataset.episode].url);
-      };
-    };
-    const old = await directoryAt(book.url);
-    if (s.aborted) return;
-    if (old) render(old);
-    try {
-      let rows, total;
-      await krDirectory({ kr: { book: book.url } }, s, (v, n) => {
-        rows = v;
-        total = n;
-        render(v, n);
-      });
-      if (!s.aborted && rows.length >= total)
-        await putDirectory(book.url, rows);
-    } catch (e) {
-      if (!s.aborted)
-        $("#catalogStatus").textContent = old ? "已儲存的目錄" : e.message;
-    }
+  let current=0,category="";
+  function outsideLink(url,text){
+    return '<a rel="noopener noreferrer" target="_blank" href="'+esc(url)+'">'+esc(text)+' ↗</a>';
   }
-  async function list(query = "", next) {
-    const s = begin();
-    tab.search = query;
-    resume();
-    result.innerHTML = note("正在讀取站內目錄…");
-    try {
-      const books=indexedBook.title.includes(query)?[indexedBook]:[];
-      const chapters=[];
-      result.innerHTML =
-        `<div class="libHeading"><h2>${query ? "搜尋結果" : "連續閱讀"}</h2><small>已收錄第 1、2 卷</small></div>` +
-        (books.length
-          ? '<div class="libCovers">' +
-            books
-              .map(
-                (b, i) =>
-                  `<button data-book="${i}"><div><span>${esc(b.title)}</span><img hidden alt=""></div><b>${esc(b.title)}</b><small>${esc(b.category)}</small></button>`,
-              )
-              .join("") +
-            "</div>"
-          : note("目前連讀目錄只收錄《王者天下》前兩卷，也可匯入本機圖片資料夾。")) +
-        '<div class="libPages">' +
-        chapters
-          .map((x, i) => `<button data-pg="${i}">${esc(x.label)}</button>`)
-          .join("") +
-        "</div>";
-      result.querySelectorAll("[data-pg]").forEach(
-        (x) =>
-          (x.onclick = () => {
-            list(query, chapters[x.dataset.pg].url);
-            scrollTo(0, 0);
-          }),
-      );
-      const queue = [];
-      let running = 0;
-      function covers() {
-        while (running < 3 && queue.length && !s.aborted) {
-          const el = queue.shift(),
-            cover = books[el.dataset.book].cover;
-          if (!cover) continue;
-          running++;
-          load(cover, true, s)
-            .then((blob) => {
-              if (s.aborted) return;
-              const img = el.querySelector("img");
-              img.onload = () => {
-                img.hidden = false;
-              };
-              img.src = object(blob);
-            })
-            .catch(() => {})
-            .finally(() => {
-              running--;
-              covers();
-            });
-        }
-      }
-      const observer = new IntersectionObserver((entries) => {
-        for (const e of entries)
-          if (e.isIntersecting) {
-            observer.unobserve(e.target);
-            queue.push(e.target);
-          }
-        covers();
-      });
-      s.addEventListener("abort", () => observer.disconnect(), { once: true });
-      result.querySelectorAll("[data-book]").forEach((el) => {
-        el.onclick = () => {
-          details(books[el.dataset.book]);
-          scrollTo(0, 0);
-        };
-        observer.observe(el);
-      });
-    } catch (e) {
-      if (!s.aborted)
-        result.innerHTML =
-          note(e.message) +
-          '<button data-act="offlineLibrary">前往離線書庫</button>';
-    }
+  result.addEventListener('click',e=>{if(e.target.closest('a'))e.stopPropagation()});
+  function details(book){
+    begin();
+    const available=book.episodes.filter(x=>x.images?.length);
+    const last=history.find(h=>available.some(c=>h.url.split(/[?#]/)[0]===c.url));
+    result.innerHTML=`<div class="libTop"><button id="backList">‹ 返回書單</button><h2>${esc(book.title)}</h2></div>
+    <div class="libHeading">${available.length?'<button id="startBook">'+(last?'繼續閱讀':'從'+esc(available[0].label)+'開始')+'</button>':'<small>本站僅收錄書目，可匯入本機圖片連讀。</small>'}
+    ${outsideLink(book.url,'原站完整目錄')}</div><div class="libEpisodes">${available.map((c,i)=>'<button data-episode="'+i+'">'+esc(c.label)+' · 站內閱讀</button>').join('')}</div>
+    <div class="krLinks">${book.episodes.filter(x=>!x.images).map(c=>outsideLink(c.url,c.label+' · 原站')).join('')}</div>`;
+    $('#backList').onclick=()=>list(tab.search,current);
+    if(available.length)$('#startBook').onclick=()=>open(last?.url||available[0].url);
+    result.querySelectorAll('[data-episode]').forEach(el=>el.onclick=()=>open(available[el.dataset.episode].url));
+    result.scrollIntoView({block:'start'});
+  }
+  function list(query='',page=0){
+    begin();tab.search=query;resume();current=page;
+    const norm=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
+    const found=catalog.filter(b=>(!category||b.category===category)&&norm(b.title).includes(norm(query)));
+    const books=found.slice(page*18,page*18+18);
+    const count=Math.ceil(found.length/18);
+    result.innerHTML=`<div class="libHeading"><strong>狂人漫畫 · ${found.length} 部</strong>
+    <select aria-label="漫畫分類"><option value="">全部分類</option>${[...new Set(catalog.map(b=>b.category))].map(c=>'<option '+(category===c?'selected':'')+'>'+esc(c)+'</option>').join('')}</select></div>
+    <p>收錄 ${catalog.length} 部作品，標示「站內閱讀」可直接看。↗ 會開啟原站。</p>
+    <div class="libCovers">${books.map((b,i)=>`<button data-book="${i}"><div>${esc(b.title)}<img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(b.cover)}"></div><b>${esc(b.title)}</b><small>${b.episodes.some(c=>c.images)?'站內閱讀':esc(b.category)+' · 書目'}</small></button>`).join('')}</div>
+    ${!count?'<p>收錄清單沒有符合的書籍，請換個關鍵字或分類。</p>':''}
+    <div class="libPages">${page?'<button id="prevList">上一頁</button>':''}${count?page+1+' / '+count:''}${page+1<count?'<button id="nextList">下一頁</button>':''}</div>`;
+    result.querySelector('select').onchange=e=>{category=e.target.value;list(query)};
+    result.querySelectorAll('[data-book]').forEach(el=>el.onclick=()=>details(books[el.dataset.book]));
+    for(const [id,d] of [['#prevList',-1],['#nextList',1]])if($(id))$(id).onclick=()=>{list(query,page+d);result.scrollIntoView()};
   }
   if (page === "comics") {
     const form = $("#comicSearch"),
@@ -250,7 +160,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
       e.stopPropagation();
       input.blur();
       if (outside.value === "web") return webSearch();
-      list(input.value.trim());
+      category="";list(input.value.trim());
     };
     root.querySelectorAll("[data-query]").forEach(
       (x) =>
@@ -259,13 +169,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
           form.requestSubmit();
         }),
     );
-    if (navigator.onLine) list(tab.search || "");
-    else {
-      resume();
-      result.innerHTML =
-        '<button data-act="offlineLibrary">開啟離線書庫</button>';
-    }
-    return;
+    list(tab.search || "");return;
   }
   async function local() {
     const marks = page === "bookmarks";

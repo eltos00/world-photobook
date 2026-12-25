@@ -1,30 +1,68 @@
+import {topics} from "./pages-index.js?recover=4";
+function forumPage(value){
+ const u=new URL(value);
+ if(u.origin!=="https://bingfong.com")return false;
+ const id=u.pathname.match(/^\/thread-(\d+)-1-1\.html$/)?.[1]||u.searchParams.get("tid");
+ const topic=topics.find(x=>x.id===id);
+ const sections={"圖片牆":"forum.php?mod=pic","笑話分享":"forum-joke-1.html","星座占卜運勢":"forum-horoscopes-1.html","英雄聯盟":"forum-lol-1.html"};
+ const selected=Object.keys(sections).find(k=>u.pathname==='/'+sections[k])||'圖片牆';
+ if(!topic && !['/','/forum.php',...Object.values(sections).map(x=>'/'+x)].includes(u.pathname)&&!id)return false;
+ footer.replaceChildren();
+ const host='https://bingfong.com/';
+ const site=document.createElement('section');
+ site.className='paper bfForum';
+ main.replaceChildren(site);
+ remember(value,topic?.title||"冰楓論壇");
+ function link(path,label){return '<a target="_blank" rel="noopener noreferrer" href="'+esc(host+path)+'">'+label+' ↗</a>'}
+ site.addEventListener("click",e=>{if(e.target.closest("a"))e.stopPropagation()});
+ if(topic){
+  site.innerHTML='<button id="bfReturn">‹ 返回'+topic.section+'</button><h2>'+esc(topic.title)+'</h2><p>'+esc(topic.excerpt||"")+'</p><p>首篇公開附圖 · '+topic.images.length+' 張　'+link('thread-'+id+'-1-1.html','全文與回覆')+'</p>'+topic.images.map(path=>'<img loading="lazy" referrerpolicy="no-referrer" alt="原站附圖" src="'+esc(host+path)+'">').join('');
+  site.querySelector("button").onclick=()=>go(host+sections[topic.section]);
+  site.querySelectorAll('img').forEach(img=>img.onerror=()=>{img.alt='原站附圖無法載入，請查看原帖'});
+  return true;
+ }
+ let section=selected;
+ site.innerHTML='<h2>冰楓論壇</h2><nav></nav><input type="search" placeholder="搜尋收錄主題" aria-label="搜尋收錄主題"><p></p><div class="bfGrid"></div>';
+ const nav=site.querySelector('nav'),input=site.querySelector('input'),grid=site.querySelector('.bfGrid');
+ function render(){
+  const items=topics.filter(x=>x.section===section&&x.title.toLowerCase().includes(input.value.trim().toLowerCase()));
+  nav.innerHTML=Object.keys(sections).map(k=>'<button aria-pressed="'+(section===k)+'">'+k+'</button>').join('');
+  site.querySelector('p').innerHTML='收錄 '+items.length+' 篇 · 非即時　'+link(sections[section],'原站版面');
+  grid.classList.toggle("bfList",section!=="圖片牆");
+  grid.innerHTML=items.map(x=>'<button data-topic="'+x.id+'">'+(section==="圖片牆"?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+host+'mplus/mobilepic.php?tid='+x.id+'">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
+ }
+ nav.onclick=e=>{if(e.target.tagName==='BUTTON'){section=e.target.textContent;input.value='';render()}};
+ grid.onclick=e=>{const el=e.target.closest('[data-topic]');if(el)go(host+'thread-'+el.dataset.topic+'-1-1.html')};
+ input.oninput=render;
+ render();return true;
+}
 import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=3";
-import { isWallImage } from "./taiwan-wall.js?recover=3";
-import { drawShelf } from "./album-shelf.js?recover=3";
-import { swim } from "./swim.js?recover=3";
-import { krContents } from "./kr-toc.js?recover=3";
-import { krKingdom, isKr } from "./kr.js?recover=3";
-import { chapterData, continuous } from "./kr-flow.js?recover=3";
-import { putDirectory, removeHost } from "./offline.js?recover=3";
-import { library } from "./library.js?recover=3";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=3";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=3";
-import { savedManga } from "./saved-manga.js?recover=3";
-import { catalog } from "./catalog.js?recover=3";
-import { fashion } from "./fashion.js?recover=3";
-import { localFilter } from "./engines.js?recover=3";
-import { autocomplete, searchSettings } from "./suggest.js?recover=3";
+} from "./account-sites.js?recover=4";
+import { isWallImage } from "./taiwan-wall.js?recover=4";
+import { drawShelf } from "./album-shelf.js?recover=4";
+import { swim } from "./swim.js?recover=4";
+import { krContents } from "./kr-toc.js?recover=4";
+import { krKingdom, isKr } from "./kr.js?recover=4";
+import { chapterData, continuous } from "./kr-flow.js?recover=4";
+import { putDirectory, removeHost } from "./offline.js?recover=4";
+import { library } from "./library.js?recover=4";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=4";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=4";
+import { savedManga } from "./saved-manga.js?recover=4";
+import { catalog } from "./catalog.js?recover=4";
+import { fashion } from "./fashion.js?recover=4";
+import { localFilter } from "./engines.js?recover=4";
+import { autocomplete, searchSettings } from "./suggest.js?recover=4";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=3";
-import { mountStrip } from "./strip.js?recover=3";
-import { install, showShortcut } from "./install.js?recover=3";
+} from "./paint.js?recover=4";
+import { mountStrip } from "./strip.js?recover=4";
+import { install, showShortcut } from "./install.js?recover=4";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -40,10 +78,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=3";
-import { sites } from "./sites.js?recover=3";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=3";
-import { waves } from "./waves.js?recover=3";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=4";
+import { sites } from "./sites.js?recover=4";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=4";
+import { waves } from "./waves.js?recover=4";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -168,7 +206,7 @@ function home() {
     modes() +
     '<div class="libSwitch">' +
     btn("comics", "library-big", "漫畫首頁") +
-    btn("comicMarks", "bookmark", "漫畫書籤") +
+    btn("comicMarks", "bookmark", "漫畫書籤") + '</div><div class="libSwitch">' + btn("hanList","library","韓漫選書") + btn("bfList","messages-square","冰楓論壇") +
     "</div>" +
     (recent
       ? '<button class="resumeRow" data-act="resume">' +
@@ -269,7 +307,9 @@ function go(s) {
   }
   const entered = u;
   u = repairShelfAddress(u);
-  if (isKr(u)) t.mode = 1;
+  if(u&&new URL(u).origin==="https://bingfong.com")t.mode=new URL(u).pathname.startsWith("/thread-")?1:0;
+   else if(u&&new URL(u).origin==="https://18comic.vip")t.mode=0;
+   else if (isKr(u)) t.mode = 1;
   else if (u && originalSite(u)) t.mode = 0;
   if (u !== url()) {
     t.stack.splice(++t.i, Infinity, u);
@@ -316,7 +356,7 @@ function showEmbedded(u, reason="") {
   const shell=document.createElement("section");
   if(/^(www\.)?krmanhua\.com$/.test(target.hostname)){
     shell.className="paper";
-    shell.innerHTML="<h2>原站限制嵌入</h2><p>目前站內支援《王者天下》第 1、2 卷。其他卷可匯入本機圖片資料夾連讀。</p>"+btn("comics","library-big","漫畫首頁")+btn("externalOnly","external-link","外部開啟");
+    shell.innerHTML="<h2>原站限制嵌入</h2><p>請在漫畫首頁選擇標示「站內閱讀」的作品。其他卷可匯入本機圖片資料夾連讀。</p>"+btn("comics","library-big","漫畫首頁")+btn("externalOnly","external-link","外部開啟");
     main.replaceChildren(shell);icons();return;
   }
   shell.className="embeddedSite";
@@ -330,7 +370,7 @@ function showEmbedded(u, reason="") {
   const frame=document.createElement("iframe");
   frame.title=target.hostname;
   frame.referrerPolicy="no-referrer";
-  frame.setAttribute("sandbox","allow-scripts allow-forms");
+  frame.setAttribute("sandbox","allow-scripts allow-forms"+(target.origin==="https://18comic.vip"?" allow-same-origin":""));
   frame.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'");
   frame.src=target.href;
   shell.append(frame);
@@ -364,7 +404,8 @@ async function openPage(reuse = false, device = false, imported = null) {
     return home();
   }
   if(!imported && /^https:\/\/krmanhua\.com\/zh-tw\/business\/comic\/manhua\/wangzhetianxia\/?$/.test(u)){t.stack[t.i]=krKingdom;t.mode=1;return openPage();}
-  if(!imported && (t.mode===0 || biliChapter(u))) return showEmbedded(u);
+  if(!imported && forumPage(u))return;
+  if(!imported && (new URL(u).origin==="https://18comic.vip"||t.mode===0 || biliChapter(u))) return showEmbedded(u);
   main.innerHTML = '<div class="paper">正在讀取公開網頁…</div>';
   if (shelf(u) && !reuse && !imported) {
     main.innerHTML =
@@ -1467,6 +1508,8 @@ function explore(kind, preset) {
   else catalog(popup, db, save, preset);
 }
 function action(k) {
+     if(k==="hanList")return go("https://18comic.vip/albums/hanman/sub/chinese");
+     if(k==="bfList")return go("https://bingfong.com/forum.php?mod=pic");
   if (k === "igWall") return location.assign("./community.html?start=1");
   if (k === "accounts") {
     popup("帳號與登入設定", "");

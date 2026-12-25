@@ -2773,3 +2773,14 @@ dialog:has(.showImages .photoEmpty:not([hidden])) section {
 .embeddedSite iframe{flex:1;border:0;width:100%;min-height:0;background:white}
 
 .libHeading:has(input[type=file]){flex-wrap:wrap;gap:8px}.libHeading:has(input[type=file]) button{padding:10px 14px;background:#eeefff;color:#4545bf;border-radius:12px}.libHeading:has(input[type=file]) small{flex-basis:100%;font-size:13px;line-height:1.5}
+.krLinks,.bfForum nav{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.krLinks a,.bfForum button,.bfForum input,.libResults select{border:0;padding:10px;border-radius:12px;color:#444092;background:#efefff;white-space:normal}
+.bfForum input,.bfForum>img{display:block;width:100%;margin:8px auto}
+.bfForum button[aria-pressed=true]{color:white;background:#5952e3}
+.bfGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(138px,46%),1fr));gap:12px}
+.bfGrid.bfList{grid-template-columns:1fr}
+.bfGrid button{display:block;text-align:left;overflow-wrap:anywhere;line-height:1.5;font-size:14px}
+.bfGrid small{display:block;margin-top:5px;color:#615db1}
+.bfGrid img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px}
+.libResults p{font-size:13px;line-height:1.6;color:#666781;margin-bottom:18px}
+.libResults{scroll-margin-top:85px}

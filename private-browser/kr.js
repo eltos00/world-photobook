@@ -1,7 +1,7 @@
-import {chapters as indexedChapters,book as indexedBook} from "./pages-index.js?recover=3";
-import {directoryAt} from "./offline.js?recover=3";
+import {catalog} from "./pages-index.js?recover=4";
+import {directoryAt} from "./offline.js?recover=4";
 // Use the reader's public pagination, never derive image names from filenames.
-import { load, extract, resolve, media } from "./core.js?recover=3";
+import { load, extract, resolve, media } from "./core.js?recover=4";
 export const krKingdom =
   "https://krmanhua.com/zh-tw/business/comic/manhua/wangzhetianxia/16492.html";
 function identify(value) {
@@ -195,7 +195,7 @@ export async function readKrImage(a, i, signal) {
   }
 }
 export async function krDirectory(a, signal, update) {
-  if(a.kr.book===indexedBook.url){update(indexedChapters,indexedChapters.length);return}
+  const indexedChapters=catalog.find(b=>b.url===a.kr.book)?.episodes.filter(c=>c.images);if(indexedChapters?.length){update(indexedChapters,indexedChapters.length);return}
   if(a.kr.book.startsWith("https://offline.invalid/")){
     const items=await directoryAt(a.kr.book)||[];update(items,items.length);return;
   }

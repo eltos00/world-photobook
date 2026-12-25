@@ -1,5 +1,5 @@
-import {book,chapters} from "./pages-index.js?recover=3";
-import { krLoad, krReader, readKrImage } from "./kr.js?recover=3";
+import {catalog} from "./pages-index.js?recover=4";
+import { krLoad, krReader, readKrImage } from "./kr.js?recover=4";
 import {
   imageAt,
   putImage,
@@ -7,12 +7,12 @@ import {
   saveVolume,
   pagesAt,
   directoryAt,
-} from "./offline.js?recover=3";
-import { db } from "./db.js?recover=3";
+} from "./offline.js?recover=4";
+import { db } from "./db.js?recover=4";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];
-  const idx=chapters.findIndex(x=>x.url===base);
+  const book=catalog.find(b=>b.episodes.some(c=>c.url===base&&c.images));const chapters=book?.episodes.filter(c=>c.images)||[];const idx=chapters.findIndex(x=>x.url===base);
   if(idx>=0){
     const {id,label,images}=chapters[idx];
     return {kr:{book:book.url,chapter:base,label,number:1,id,loaded:true,total:chapters.length},url:base,directory:book.url,title:book.title+" · "+label,
