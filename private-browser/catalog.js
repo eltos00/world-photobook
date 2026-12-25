@@ -1,6 +1,6 @@
-import { artistIndex } from "./artists.js?recover=7";
-import { sourcePicker } from "./social.js?recover=7";
-import { imageSearch } from "./photo-grid.js?recover=7";
+import { artistIndex } from "./artists.js?recover=8";
+import { sourcePicker } from "./social.js?recover=8";
+import { imageSearch } from "./photo-grid.js?recover=8";
 const regions = {
   tw: "台灣",
   jp: "日本",

@@ -1,4 +1,4 @@
-import {topics} from "./pages-index.js?recover=7";
+import {topics} from "./pages-index.js?recover=8";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -13,6 +13,22 @@ function forumPage(value){
  const site=document.createElement('section');
  site.className='paper bfForum';
  main.replaceChildren(site);
+ let anchor=scrollY;
+ const header=document.querySelector('body>header');
+ function reveal(){document.body.classList.remove('hide');anchor=scrollY}
+ const events={signal:controller.signal,passive:true};
+ header.addEventListener("focusin",reveal,events);
+ window.addEventListener('scroll',()=>{
+   const y=Math.max(0,scrollY);
+   if(y<55||header.querySelector('input:focus')||dialog.open){reveal();return}
+   if(document.body.classList.contains("hide")){
+     anchor=Math.max(anchor,y);
+     if(anchor-y>=12)reveal();
+   }else{
+     anchor=Math.min(anchor,y);
+     if(y>header.offsetHeight&&y-anchor>=26){document.body.classList.add('hide');anchor=y}
+   }
+ },events);
  remember(value,topic?.title||"冰楓論壇");
  function link(path,label){return '<a target="_blank" rel="noopener noreferrer" href="'+esc(host+path)+'">'+label+' ↗</a>'}
  site.addEventListener("click",e=>{if(e.target.closest("a"))e.stopPropagation()});
@@ -74,29 +90,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=7";
-import { isWallImage } from "./taiwan-wall.js?recover=7";
-import { drawShelf } from "./album-shelf.js?recover=7";
-import { swim } from "./swim.js?recover=7";
-import { krContents } from "./kr-toc.js?recover=7";
-import { krKingdom, isKr } from "./kr.js?recover=7";
-import { chapterData, continuous } from "./kr-flow.js?recover=7";
-import { putDirectory, removeHost } from "./offline.js?recover=7";
-import { library } from "./library.js?recover=7";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=7";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=7";
-import { savedManga } from "./saved-manga.js?recover=7";
-import { catalog } from "./catalog.js?recover=7";
-import { fashion } from "./fashion.js?recover=7";
-import { localFilter } from "./engines.js?recover=7";
-import { autocomplete, searchSettings } from "./suggest.js?recover=7";
+} from "./account-sites.js?recover=8";
+import { isWallImage } from "./taiwan-wall.js?recover=8";
+import { drawShelf } from "./album-shelf.js?recover=8";
+import { swim } from "./swim.js?recover=8";
+import { krContents } from "./kr-toc.js?recover=8";
+import { krKingdom, isKr } from "./kr.js?recover=8";
+import { chapterData, continuous } from "./kr-flow.js?recover=8";
+import { putDirectory, removeHost } from "./offline.js?recover=8";
+import { library } from "./library.js?recover=8";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=8";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=8";
+import { savedManga } from "./saved-manga.js?recover=8";
+import { catalog } from "./catalog.js?recover=8";
+import { fashion } from "./fashion.js?recover=8";
+import { localFilter } from "./engines.js?recover=8";
+import { autocomplete, searchSettings } from "./suggest.js?recover=8";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=7";
-import { mountStrip } from "./strip.js?recover=7";
-import { install, showShortcut } from "./install.js?recover=7";
+} from "./paint.js?recover=8";
+import { mountStrip } from "./strip.js?recover=8";
+import { install, showShortcut } from "./install.js?recover=8";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -112,10 +128,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=7";
-import { sites } from "./sites.js?recover=7";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=7";
-import { waves } from "./waves.js?recover=7";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=8";
+import { sites } from "./sites.js?recover=8";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=8";
+import { waves } from "./waves.js?recover=8";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
