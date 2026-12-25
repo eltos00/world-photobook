@@ -1,4 +1,4 @@
-import {topics} from "./pages-index.js?recover=9";
+import {topics} from "./pages-index.js?recover=10";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -90,29 +90,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=9";
-import { isWallImage } from "./taiwan-wall.js?recover=9";
-import { drawShelf } from "./album-shelf.js?recover=9";
-import { swim } from "./swim.js?recover=9";
-import { krContents } from "./kr-toc.js?recover=9";
-import { krKingdom, isKr } from "./kr.js?recover=9";
-import { chapterData, continuous } from "./kr-flow.js?recover=9";
-import { putDirectory, removeHost } from "./offline.js?recover=9";
-import { library } from "./library.js?recover=9";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=9";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=9";
-import { savedManga } from "./saved-manga.js?recover=9";
-import { catalog } from "./catalog.js?recover=9";
-import { fashion } from "./fashion.js?recover=9";
-import { localFilter } from "./engines.js?recover=9";
-import { autocomplete, searchSettings } from "./suggest.js?recover=9";
+} from "./account-sites.js?recover=10";
+import { isWallImage } from "./taiwan-wall.js?recover=10";
+import { drawShelf } from "./album-shelf.js?recover=10";
+import { swim } from "./swim.js?recover=10";
+import { krContents } from "./kr-toc.js?recover=10";
+import { krKingdom, isKr } from "./kr.js?recover=10";
+import { chapterData, continuous } from "./kr-flow.js?recover=10";
+import { putDirectory, removeHost } from "./offline.js?recover=10";
+import { library } from "./library.js?recover=10";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=10";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=10";
+import { savedManga } from "./saved-manga.js?recover=10";
+import { catalog } from "./catalog.js?recover=10";
+import { fashion } from "./fashion.js?recover=10";
+import { localFilter } from "./engines.js?recover=10";
+import { autocomplete, searchSettings } from "./suggest.js?recover=10";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=9";
-import { mountStrip } from "./strip.js?recover=9";
-import { install, showShortcut } from "./install.js?recover=9";
+} from "./paint.js?recover=10";
+import { mountStrip } from "./strip.js?recover=10";
+import { install, showShortcut } from "./install.js?recover=10";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -128,10 +128,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=9";
-import { sites } from "./sites.js?recover=9";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=9";
-import { waves } from "./waves.js?recover=9";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=10";
+import { sites } from "./sites.js?recover=10";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=10";
+import { waves } from "./waves.js?recover=10";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -422,7 +422,8 @@ function showHan(target){
  dropHan();
  const shell=document.createElement('section');
  shell.className='embeddedSite han5';shell.dataset.address=target.href;
- shell.innerHTML='<div class="embeddedBar"><label><input type="checkbox"> 保留 10 分鐘</label><button class="expand5">放大</button><button class="refresh5">重載</button><button class="info5">說明</button></div><small hidden>切換站內分頁後保留原頁 10 分鐘，期間原頁仍在執行。年齡須本人確認，若瀏覽器封鎖第三方 Cookie，重開仍可能詢問。</small>';
+ shell.innerHTML='<div class="embeddedBar"><label><input type="checkbox"> 保留頁面</label><button class="expand5">放大</button><button class="refresh5">重載</button><button class="info5">反覆確認？</button></div><small hidden>保留頁面只在切換分頁時有效，原頁會在背景保留 10 分鐘。原站可能無法在嵌入時儲存確認 Cookie。你可以在目前分頁直接進入原站，親自確認後繼續瀏覽。按返回鍵可回來。<br><button class="hanDirect">在此分頁前往原站 ↗</button></small>';
+ shell.querySelector('.hanDirect').onclick=()=>location.assign(target.href);
  const keep=shell.querySelector('input');
  keep.checked=localStorage.getItem(hanKey)!=="off";
  keep.onchange=()=>localStorage.setItem(hanKey,keep.checked?"on":"off");

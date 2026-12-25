@@ -1,13 +1,14 @@
-import { photoZoom } from "./zoom.js?recover=9";
-import { images, imageKeys } from "./engines.js?recover=9";
-import { describe, compare } from "./photo-similarity.js?recover=9";
+import {tw as twCards} from "./pages-index.js?recover=10";
+import { photoZoom } from "./zoom.js?recover=10";
+import { images, imageKeys } from "./engines.js?recover=10";
+import { describe, compare } from "./photo-similarity.js?recover=10";
 const $ = (s) => document.querySelector(s);
 const stream = $("#stream"),
   tail = $("#tail"),
   more = $("#more"),
   state = $("#state");
 const gallery = "https://tjswim.com/en-ae/pages/lookbook";
-import {portableSource,markup} from "./feed.js?recover=9";
+import {portableSource,markup} from "./feed.js?recover=10";
 const portable = ["jp","tw"].includes(new URLSearchParams(location.search).get("wall"))?null:portableSource(markup);
 const requested = new URLSearchParams(location.search).get("wall");
 const region =
@@ -25,10 +26,22 @@ if (asia)
   $("#sourceInfo").textContent =
     sourceName + "，依公開頁面或文章日期排序。地區代表內容來源。";
 
-const yearOnly=region==="tw"&&new URLSearchParams(location.search).get("range")!=="all";
+const filter=new URLSearchParams(location.search).get("topic");
+ const topic=region==="tw"&&["比基尼","海邊"].includes(filter)?filter:"";
+ const yearOnly=region==="tw"&&new URLSearchParams(location.search).get("range")!=="all";
 if(region==="tw"){
  const range=document.createElement("a");
  range.href=yearOnly?"?wall=tw&range=all":"?wall=tw";
+ if(topic)range.href+="&topic="+encodeURIComponent(topic);
+ const topics=document.createElement("nav");topics.className="twTopics";
+ for(const label of ["全部","比基尼","海邊"]){
+  const a=document.createElement("a");
+  a.textContent=label;
+  a.href="?wall=tw"+(yearOnly?"":"&range=all")+(label==="全部"?"":"&topic="+encodeURIComponent(label));
+  if((topic||"全部")===label)a.setAttribute("aria-current","page");
+  topics.append(a);
+ }
+ $("#wallNote").after(topics);
  range.textContent=yearOnly?"全部年份":"只看近一年";
  $("#wallNote").textContent=(yearOnly?"近一年":"全部年份")+" · 按報導日期排序　";
  $("#wallNote").append(range);
@@ -117,7 +130,7 @@ function valid(card) {
   try {
     const u = new URL(card.src);
     if(region==="tw" && card.id.startsWith("tw:")){
-       const pairs={"https://hips.hearstapps.com":"https://www.cosmopolitan.com","https://woman-asset.tvbs.com.tw":"https://woman.tvbs.com.tw","https://findnewstoday.net":"https://findnewstoday.net"};
+       if(twCards.some(x=>x.publisher&&x.src===card.src&&x.reference===card.reference))return true;const pairs={"https://hips.hearstapps.com":"https://www.cosmopolitan.com","https://woman-asset.tvbs.com.tw":"https://woman.tvbs.com.tw","https://findnewstoday.net":"https://findnewstoday.net"};
        if(Object.hasOwn(pairs,u.origin))return !u.username&&!u.password&&pairs[u.origin]===new URL(card.reference).origin;
      }
      if (asia)
@@ -164,10 +177,10 @@ function close() {
 async function read(signal) {
   if (asia) {
     if (!queue) {
-      const { asiaCards } = await import("./asia-feed.js?recover=9");
+      const { asiaCards } = await import("./asia-feed.js?recover=10");
       const cards = await asiaCards(region, signal);
       signal.throwIfAborted();
-      queue = (yearOnly?cards.filter(withinYear):cards).sort((a, b) => timestamp(b) - timestamp(a));
+      queue = (yearOnly?cards.filter(withinYear):cards).filter(c=>!topic||c.topic?.includes(topic)).sort((a, b) => timestamp(b) - timestamp(a));
     }
     return { cards: queue.splice(0, 6), end: !queue.length };
   }
@@ -201,11 +214,11 @@ function identifiers(card) {
 }
 async function decode(card, signal) {
   if (!valid(card)) return null;
-  if (identifiers(card).some((k) => seen.has(k))) return { duplicate: true };
+  if (identifiers(card).some((k) => (region==="tw"?currentKeys:seen).has(k))) return { duplicate: true };
   const img = new Image();
   img.referrerPolicy = "no-referrer";
   img.decoding = "async";
-  img.alt = sourceName;
+  img.alt = card.publisher?card.publisher+" · "+card.topic:sourceName;
   img.loading = "eager";
   const timeout = AbortSignal.timeout(19000);
   let blob;
@@ -269,7 +282,7 @@ function append(item) {
         Math.round(v * 36).toString(36),
       ).join("."),
   );
-  const matching = keys.find((k) => seen.has(k));
+  const matching = keys.find((k) => (region==="tw"?currentKeys:seen).has(k));
   const near = !sig || matching
     ? null
     : recent.find(({ sig: other }) => compare(other, sig) > 0.885);
@@ -294,7 +307,7 @@ function append(item) {
   if(sig) recent.push({ sig, keys });
   if (recent.length > 80) recent.shift();
   keys.forEach((k) => currentKeys.add(k));
-  remember(keys);
+  if(region!=="tw")remember(keys);
   const box = document.createElement("figure");
   box.style.setProperty("--ratio", img.naturalWidth + "/" + img.naturalHeight);
   const caption = document.createElement("figcaption");
@@ -345,7 +358,7 @@ function append(item) {
     date.textContent =
       card.day.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ||
       new Date(stamp).toLocaleDateString("zh-TW");
-    if(region==="tw")date.textContent+=" · "+({"www.cosmopolitan.com":"COSMO Taiwan","woman.tvbs.com.tw":"女人我最大","findnewstoday.net":"找新聞"}[new URL(card.reference).hostname]||"PopDaily");
+    if(region==="tw")date.textContent+=" · "+(card.publisher||{"www.cosmopolitan.com":"COSMO Taiwan","woman.tvbs.com.tw":"女人我最大","findnewstoday.net":"找新聞"}[new URL(card.reference).hostname]||"PopDaily");
     box.append(date);
   }
   const older = [...stream.children].find(

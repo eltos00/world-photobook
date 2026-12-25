@@ -1,6 +1,6 @@
 // Only the fixed UI is in Cache Storage. Never cache reader POSTs or
 // authentication redirects. Individual comic files live in IndexedDB.
-const version = "pb-pages-v9-88a49c23acb6";
+const version = "pb-pages-v10-e064d1b696d1";
 const assets = new Set([
   "/feed.js",
   "/pages-index.js",
@@ -57,7 +57,7 @@ self.addEventListener("install", (event) =>
       const cache = await caches.open(version);
       await Promise.all(
         [...assets].map(async (path) => {
-          const response = await fetch(path + "?recover=9", {
+          const response = await fetch(path + "?recover=10", {
             cache: "reload",
             credentials: "same-origin",
           });
@@ -108,7 +108,7 @@ self.addEventListener("fetch", (event) => {
         new URL(request.referrer || self.location.href).searchParams.has(
           "recover",
         );
-      if (cached && (!repair || (request.mode !== "navigate" && u.searchParams.get("recover") === "9")) && (launch || request.mode !== "navigate"))
+      if (cached && (!repair || (request.mode !== "navigate" && u.searchParams.get("recover") === "10")) && (launch || request.mode !== "navigate"))
         return cached;
       try {
         const response = await fetch(request, {
