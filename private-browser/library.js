@@ -1,16 +1,17 @@
-import {catalog} from "./pages-index.js?recover=4";
-import {importLibrary} from "./offline.js?recover=4";
-import { engines, localFilter } from "./engines.js?recover=4";
-import { db, save } from "./db.js?recover=4";
-import { krDirectory, krLoad, isKr } from "./kr.js?recover=4";
-import { extract, media, resolve, load } from "./core.js?recover=4";
+import {playable,attach} from "./offline.js?recover=5";
+import {catalog} from "./pages-index.js?recover=5";
+import {importLibrary} from "./offline.js?recover=5";
+import { engines, localFilter } from "./engines.js?recover=5";
+import { db, save } from "./db.js?recover=5";
+import { krDirectory, krLoad, isKr } from "./kr.js?recover=5";
+import { extract, media, resolve, load } from "./core.js?recover=5";
 import {
   inventory,
   removeVolume,
   imageAt,
   putDirectory,
   directoryAt,
-} from "./offline.js?recover=4";
+} from "./offline.js?recover=5";
 const searchURL = "https://krmanhua.com/zh-tw/business/comic/search/";
 const popular = "https://krmanhua.com/zh-tw/comic_list/?w=new";
 const tabs = {
@@ -44,7 +45,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
  <div class="libMain">${!navigator.onLine ? '<div class="libNote">目前離線 · 可閱讀已儲存的頁面</div>' : ""}
  ${
    page === "comics"
-     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V4</div><h1>狂人漫畫</h1>
+     ? `<div class="libHero"><div class="libKicker">PRIVATE LIBRARY · V5</div><h1>狂人漫畫</h1>
  <form id="comicSearch">${icon("search")}<input aria-label="漫畫名稱" type="search" autocomplete="off" placeholder="搜尋漫畫名稱" maxlength="80" value="${esc(tab.search || "")}"><button type="submit">搜尋</button></form>
  <select class="searchOutside" aria-label="漫畫搜尋來源"><option value="kr">狂人漫畫</option></select><div class="libHints"><button data-query="王者天下">王者天下</button><button data-query="鬼滅之刃">鬼滅之刃</button><button data-query="電鋸人">電鋸人</button></div></div>`
      : `<h1>${page === "bookmarks" ? "我的書籤" : "離線書庫"}</h1><input class="localQuery" type="search" placeholder="搜尋書名、卷數或頁碼" aria-label="搜尋本機漫畫">`
@@ -106,17 +107,36 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     return '<a rel="noopener noreferrer" target="_blank" href="'+esc(url)+'">'+esc(text)+' ↗</a>';
   }
   result.addEventListener('click',e=>{if(e.target.closest('a'))e.stopPropagation()});
-  function details(book){
-    begin();
-    const available=book.episodes.filter(x=>x.images?.length);
+  async function details(book){
+    const s=begin();
+    const available=await playable(book);
+    if(s.aborted)return;
     const last=history.find(h=>available.some(c=>h.url.split(/[?#]/)[0]===c.url));
     result.innerHTML=`<div class="libTop"><button id="backList">‹ 返回書單</button><h2>${esc(book.title)}</h2></div>
-    <div class="libHeading">${available.length?'<button id="startBook">'+(last?'繼續閱讀':'從'+esc(available[0].label)+'開始')+'</button>':'<small>本站僅收錄書目，可匯入本機圖片連讀。</small>'}
-    ${outsideLink(book.url,'原站完整目錄')}</div><div class="libEpisodes">${available.map((c,i)=>'<button data-episode="'+i+'">'+esc(c.label)+' · 站內閱讀</button>').join('')}</div>
-    <div class="krLinks">${book.episodes.filter(x=>!x.images).map(c=>outsideLink(c.url,c.label+' · 原站')).join('')}</div>`;
+    <div class="libHeading">${available.length?'<button id="startBook">'+(last?'繼續閱讀':'從'+esc(available[0].label)+'開始')+'</button>':''}
+    ${outsideLink(book.url,'原站完整目錄')}</div>
+    <p>已收錄 ${book.episodes.length} 章 · 可站內閱讀 ${available.length} 章。匯入該章所有圖片後，會依檔名排序並接續相鄰章節。</p>
+    <div class="libEpisodes">${available.map((c,i)=>'<button data-episode="'+i+'">'+esc(c.label)+(c.images?' · 站內閱讀':' · 本機閱讀')+'</button>').join('')}</div>
+    <input id="findChapter" type="search" placeholder="搜尋卷數或話數" aria-label="搜尋卷數或話數"><input id="chapterFiles" hidden type="file" multiple accept="image/*"><div class="rows5"></div>`;
     $('#backList').onclick=()=>list(tab.search,current);
     if(available.length)$('#startBook').onclick=()=>open(last?.url||available[0].url);
     result.querySelectorAll('[data-episode]').forEach(el=>el.onclick=()=>open(available[el.dataset.episode].url));
+    const rows=$('.rows5'),file=$('#chapterFiles');
+    function render(){
+     const term=$('#findChapter').value.trim();
+     rows.innerHTML=book.episodes.map((c,i)=>!c.label.includes(term)?'':`<div><b>${esc(c.label)}</b>${available.includes(c)?'<button data-read="'+i+'">閱讀</button>':'<button data-add="'+i+'">匯入圖片</button>'}${outsideLink(c.url,'原站')}</div>`).join('')||'沒有符合的已收錄章節';
+    }
+    $('#findChapter').oninput=render;render();
+    rows.onclick=e=>{
+      const a=e.target.dataset;
+      if(a.read)open(book.episodes[a.read].url);
+      if(a.add){file.dataset.id=a.add;file.click()}
+    };
+    file.onchange=async()=>{
+      if(!file.files.length)return;
+      const row=book.episodes[file.dataset.id];
+      try{await attach(book,row,file.files);if(!s.aborted){await details(book);toast(row.label+' 已匯入')}}catch(e){toast(e.message)}
+    };
     result.scrollIntoView({block:'start'});
   }
   function list(query='',page=0){
@@ -127,7 +147,7 @@ export function library({ main, icon, icons, esc, signal, tab, toast, open }) {
     const count=Math.ceil(found.length/18);
     result.innerHTML=`<div class="libHeading"><strong>狂人漫畫 · ${found.length} 部</strong>
     <select aria-label="漫畫分類"><option value="">全部分類</option>${[...new Set(catalog.map(b=>b.category))].map(c=>'<option '+(category===c?'selected':'')+'>'+esc(c)+'</option>').join('')}</select></div>
-    <p>收錄 ${catalog.length} 部作品，標示「站內閱讀」可直接看。↗ 會開啟原站。</p>
+    <p>收錄 ${catalog.length} 部作品，標示「站內閱讀」可直接看。↗ 會開啟原站。開啟期間每 6 小時檢查本站新版本。</p>
     <div class="libCovers">${books.map((b,i)=>`<button data-book="${i}"><div>${esc(b.title)}<img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(b.cover)}"></div><b>${esc(b.title)}</b><small>${b.episodes.some(c=>c.images)?'站內閱讀':esc(b.category)+' · 書目'}</small></button>`).join('')}</div>
     ${!count?'<p>收錄清單沒有符合的書籍，請換個關鍵字或分類。</p>':''}
     <div class="libPages">${page?'<button id="prevList">上一頁</button>':''}${count?page+1+' / '+count:''}${page+1<count?'<button id="nextList">下一頁</button>':''}</div>`;

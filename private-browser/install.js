@@ -108,3 +108,12 @@ export function install(popup, guide = false) {
   };
   refresh();
 }
+
+if("serviceWorker" in navigator){
+ let checked=Date.now();
+ const check=async()=>{
+   if(document.hidden||!navigator.onLine||Date.now()-checked<21600000)return;
+   try{const r=await navigator.serviceWorker.getRegistration();if(r){await r.update();checked=Date.now()}}catch{}
+ };
+ setInterval(check,60000);document.addEventListener("visibilitychange",check);window.addEventListener("online",check);
+}

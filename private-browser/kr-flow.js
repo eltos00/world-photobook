@@ -1,5 +1,6 @@
-import {catalog} from "./pages-index.js?recover=4";
-import { krLoad, krReader, readKrImage } from "./kr.js?recover=4";
+import {playable} from "./offline.js?recover=5";
+import {catalog} from "./pages-index.js?recover=5";
+import { krLoad, krReader, readKrImage } from "./kr.js?recover=5";
 import {
   imageAt,
   putImage,
@@ -7,17 +8,24 @@ import {
   saveVolume,
   pagesAt,
   directoryAt,
-} from "./offline.js?recover=4";
-import { db } from "./db.js?recover=4";
+} from "./offline.js?recover=5";
+import { db } from "./db.js?recover=5";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];
-  const book=catalog.find(b=>b.episodes.some(c=>c.url===base&&c.images));const chapters=book?.episodes.filter(c=>c.images)||[];const idx=chapters.findIndex(x=>x.url===base);
-  if(idx>=0){
-    const {id,label,images}=chapters[idx];
-    return {kr:{book:book.url,chapter:base,label,number:1,id,loaded:true,total:chapters.length},url:base,directory:book.url,title:book.title+" · "+label,
-      next:chapters[idx+1]?.url||"",prev:chapters[idx-1]?.url||"",type:"漫畫",paint:false,
-      panels:images.map(src=>({src})),chapters:[...chapters],links:[],headings:[],warnings:[],images:[]};
+  const book=catalog.find(b=>base.startsWith(b.url));
+  if(book){
+    const chapters=await playable(book);
+    const idx=chapters.findIndex(x=>x.url===base);
+    if(idx>=0){
+      const {id,label,images}=chapters[idx];
+      const data=images?{url:base,directory:book.url,title:book.title+" · "+label,type:"漫畫",paint:false,panels:images.map(src=>({src})),links:[],headings:[],warnings:[],images:[]}:await volumeAt(base);
+      if(!data)throw Error("本機章節已移除");
+      const i=book.episodes.findIndex(c=>c.url===base);
+      return {...data,kr:{book:book.url,chapter:base,label,number:1,id,loaded:true,total:chapters.length},chapters,
+        next:chapters[idx+1]?.url===book.episodes[i+1]?.url?chapters[idx+1]?.url||"":"",
+        prev:chapters[idx-1]?.url===book.episodes[i-1]?.url?chapters[idx-1]?.url||"":"",};
+    }
   }
   const cached = await volumeAt(base);
   if(base.startsWith("https://offline.invalid/")){
@@ -143,7 +151,7 @@ export function continuous(
     container.append(el);
     for (const slot of v.items) observer.observe(slot.box);
     v.ready = Promise.all([
-      saveVolume(a).catch(warn),
+      a.attached?null:saveVolume(a).catch(warn),
       pagesAt(a.url),
       directoryAt(a.kr.book),
     ]).then(([, saved, chapters]) => {

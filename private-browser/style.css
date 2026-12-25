@@ -2784,3 +2784,6 @@ dialog:has(.showImages .photoEmpty:not([hidden])) section {
 .bfGrid img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px}
 .libResults p{font-size:13px;line-height:1.6;color:#666781;margin-bottom:18px}
 .libResults{scroll-margin-top:85px}
+
+.han5[hidden],main[hidden]{display:none!important}.han5 .embeddedBar label{margin-right:auto}.han5 small{padding:8px 15px;color:#535e76}.han5.wide5{position:fixed;inset:0;z-index:5000;height:100dvh!important}
+.rows5>div{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #dadcf4;font-size:14px}.rows5 b{flex:1}.rows5 button,#findChapter{color:#4f47bc;background:#eeefff;border-radius:10px;padding:10px;border:none}#findChapter{width:100%;margin:18px 0 8px}.rows5 a{color:#565b83}

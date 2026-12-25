@@ -1,4 +1,4 @@
-import {topics} from "./pages-index.js?recover=4";
+import {topics} from "./pages-index.js?recover=5";
 function forumPage(value){
  const u=new URL(value);
  if(u.origin!=="https://bingfong.com")return false;
@@ -40,29 +40,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=4";
-import { isWallImage } from "./taiwan-wall.js?recover=4";
-import { drawShelf } from "./album-shelf.js?recover=4";
-import { swim } from "./swim.js?recover=4";
-import { krContents } from "./kr-toc.js?recover=4";
-import { krKingdom, isKr } from "./kr.js?recover=4";
-import { chapterData, continuous } from "./kr-flow.js?recover=4";
-import { putDirectory, removeHost } from "./offline.js?recover=4";
-import { library } from "./library.js?recover=4";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=4";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=4";
-import { savedManga } from "./saved-manga.js?recover=4";
-import { catalog } from "./catalog.js?recover=4";
-import { fashion } from "./fashion.js?recover=4";
-import { localFilter } from "./engines.js?recover=4";
-import { autocomplete, searchSettings } from "./suggest.js?recover=4";
+} from "./account-sites.js?recover=5";
+import { isWallImage } from "./taiwan-wall.js?recover=5";
+import { drawShelf } from "./album-shelf.js?recover=5";
+import { swim } from "./swim.js?recover=5";
+import { krContents } from "./kr-toc.js?recover=5";
+import { krKingdom, isKr } from "./kr.js?recover=5";
+import { chapterData, continuous } from "./kr-flow.js?recover=5";
+import { putDirectory, removeHost } from "./offline.js?recover=5";
+import { library } from "./library.js?recover=5";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=5";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=5";
+import { savedManga } from "./saved-manga.js?recover=5";
+import { catalog } from "./catalog.js?recover=5";
+import { fashion } from "./fashion.js?recover=5";
+import { localFilter } from "./engines.js?recover=5";
+import { autocomplete, searchSettings } from "./suggest.js?recover=5";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=4";
-import { mountStrip } from "./strip.js?recover=4";
-import { install, showShortcut } from "./install.js?recover=4";
+} from "./paint.js?recover=5";
+import { mountStrip } from "./strip.js?recover=5";
+import { install, showShortcut } from "./install.js?recover=5";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -78,10 +78,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=4";
-import { sites } from "./sites.js?recover=4";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=4";
-import { waves } from "./waves.js?recover=4";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=5";
+import { sites } from "./sites.js?recover=5";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=5";
+import { waves } from "./waves.js?recover=5";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -272,6 +272,7 @@ function popup(title, html) {
   dialog.scrollTop = 0;
 }
 function reset() {
+  hideHan();
   suggestions.hide();
   controller?.abort();
   if (strip) save();
@@ -347,12 +348,54 @@ function diagnostic(msg) {
   if (/ABORT|TIMEOUT/.test(msg)) return "連線逾時，請稍後重試。";
   return "請檢查網址與網路。動態網頁、驗證及登入內容請使用原始模式。";
 }
+const hanKey="pb-keep-han",hanHome="https://18comic.vip/albums/hanman/sub/chinese";
+let hanPanel,hanExpiry;
+function dropHan(){clearTimeout(hanExpiry);hanPanel?.remove();hanPanel=null}
+function hideHan(){
+ if(!hanPanel)return;
+ if(!hanPanel.hidden){if(localStorage.getItem(hanKey)==="off"){main.hidden=false;dropHan();return}hanPanel.hidden=true;main.hidden=false;hanExpiry=setTimeout(dropHan,600000)}
+}
+function presentHan(shell){
+ clearTimeout(hanExpiry);
+ hanPanel=shell;
+ shell.hidden=false;
+ main.replaceChildren();
+ main.hidden=true;
+ if(!shell.isConnected)main.after(shell);
+ const resize=()=>shell.style.height=Math.max(160,innerHeight-shell.getBoundingClientRect().top)+"px";
+ resize();window.addEventListener("resize",resize,{signal:controller.signal});
+}
+function showHan(target){
+ if(hanPanel&&hanPanel.dataset.address===target.href&&localStorage.getItem(hanKey)!=="off"){
+  presentHan(hanPanel);return;
+ }
+ dropHan();
+ const shell=document.createElement('section');
+ shell.className='embeddedSite han5';shell.dataset.address=target.href;
+ shell.innerHTML='<div class="embeddedBar"><label><input type="checkbox"> 保留 10 分鐘</label><button class="expand5">放大</button><button class="refresh5">重載</button><button class="info5">說明</button></div><small hidden>切換站內分頁後保留原頁 10 分鐘，期間原頁仍在執行。年齡須本人確認，若瀏覽器封鎖第三方 Cookie，重開仍可能詢問。</small>';
+ const keep=shell.querySelector('input');
+ keep.checked=localStorage.getItem(hanKey)!=="off";
+ keep.onchange=()=>localStorage.setItem(hanKey,keep.checked?"on":"off");
+ shell.querySelector('.info5').onclick=()=>{const note=shell.querySelector('small');note.hidden=!note.hidden};
+ shell.querySelector('.expand5').onclick=e=>{e.currentTarget.textContent=shell.classList.toggle("wide5")?"縮小":"放大"};
+ const frame=document.createElement('iframe');
+ frame.title="韓漫站內瀏覽";frame.referrerPolicy="no-referrer";
+ frame.setAttribute("sandbox","allow-scripts allow-forms allow-same-origin allow-storage-access-by-user-activation");
+ frame.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'");
+ frame.src=target.href;
+ shell.querySelector('.refresh5').onclick=()=>{frame.src=target.href};
+ shell.append(frame);
+ presentHan(shell);
+ remember(target.href,target.hostname);
+}
+
 function showEmbedded(u, reason="") {
   const target=new URL(u);
   if(!["https:","http:"].includes(target.protocol)||target.origin===location.origin||target.username||target.password){
     main.textContent="請輸入外部網站的完整網址。";
     return;
   }
+  if(target.origin==="https://18comic.vip")return showHan(target);
   const shell=document.createElement("section");
   if(/^(www\.)?krmanhua\.com$/.test(target.hostname)){
     shell.className="paper";
@@ -1820,7 +1863,7 @@ function action(k) {
           " 的紀錄、收藏、捷徑、進度、書籤、離線圖片和規則，並關閉相關分頁？",
       )
     ) {
-      if (h === "18comic.vip") void forgetChapterSession();
+      if(h==="18comic.vip"){dropHan();main.hidden=false;localStorage.removeItem(hanKey);void forgetChapterSession()}
       forgetOriginal(h);
       clearHost(h);
       removeHost(h).catch(() =>

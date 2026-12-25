@@ -129,3 +129,27 @@ export async function importLibrary(files) {
  });
  return rows[0].url;
 }
+export async function playable(book){
+ const db=await open();
+ const saved=await new Promise((resolve,reject)=>{
+   const tx=db.transaction("volumes"),store=tx.objectStore("volumes"),ids=new Set();
+   const req=store.openCursor(IDBKeyRange.bound(book.url,book.url+"\uffff"));
+   req.onsuccess=()=>{const cur=req.result;if(cur){if(cur.value.attached)ids.add(cur.key);cur.continue()}};
+   tx.oncomplete=()=>resolve(ids);
+   tx.onabort=()=>reject(tx.error);
+ }).catch(()=>new Set());
+ return book.episodes.filter(c=>c.images||saved.has(c.url));
+}
+export async function attach(book,row,files){
+ const pages=[...files].filter(f=>/^image\/(jpeg|png|webp|gif|avif)$/.test(f.type)).sort((a,b)=>a.name.localeCompare(b.name,"zh-TW",{numeric:true}));
+ if(!pages.length)throw Error("請選擇本章圖片");
+ const db=await open(),url=row.url;
+ await new Promise((ok,no)=>{
+  const tx=db.transaction(["volumes","images"],"readwrite");
+  tx.oncomplete=ok;tx.onabort=()=>no(tx.error);
+  const images=tx.objectStore("images");
+  images.delete(range(url));
+  pages.forEach((file,i)=>images.put({blob:file.slice(0,file.size,file.type),local:true},[url,i]));
+  tx.objectStore("volumes").put({attached:true,url,title:book.title+" · "+row.label,kr:{chapter:url,book:book.url,id:row.id,label:row.label,number:1},directory:book.url,panels:pages.map(()=>({})),type:"漫畫",paint:false,chapters:[],links:[],headings:[],warnings:[],images:[]},url);
+ });
+}
