@@ -1,0 +1,2299 @@
+import {
+  originalSite,
+  accountSettings,
+  forgetOriginal,
+} from "./account-sites.js";
+import { isWallImage } from "./taiwan-wall.js";
+import { drawShelf } from "./album-shelf.js";
+import { swim } from "./swim.js";
+import { krContents } from "./kr-toc.js";
+import { krKingdom, isKr } from "./kr.js";
+import { chapterData, continuous } from "./kr-flow.js";
+import { putDirectory, removeHost } from "./offline.js";
+import { library } from "./library.js";
+import { biliChapter, openBili, pageFormat } from "./bili.js";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js";
+import { savedManga } from "./saved-manga.js";
+import { catalog } from "./catalog.js";
+import { fashion } from "./fashion.js";
+import { localFilter } from "./engines.js";
+import { autocomplete, searchSettings } from "./suggest.js";
+import {
+  blockerName,
+  hasChapterSession,
+  forgetChapterSession,
+} from "./paint.js";
+import { mountStrip } from "./strip.js";
+import { install, showShortcut } from "./install.js";
+let strip = null,
+  progressTimer;
+const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
+function otherReader(value) {
+  const site = shelf(value);
+  if (site?.book !== "4841" || site.part) return "";
+  return btn(
+    "kingdom",
+    "book-open",
+    "改讀嗶哩嗶哩《王者天下》第 1 話",
+    "mgDirect readerSwitch",
+  );
+}
+const sample =
+  "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
+import { load, resolve, parse, render, selector, extract } from "./core.js";
+import { sites } from "./sites.js";
+import { db, save, remember, restore, clearHost } from "./db.js";
+import { waves } from "./waves.js";
+const $ = (s) => document.querySelector(s),
+  main = $("main"),
+  footer = $("footer"),
+  dialog = $("dialog"),
+  section = $("dialog section"),
+  address = $("#address input"),
+  progress = $("progress");
+const esc = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll(">", "&gt;");
+const icon = (i) => '<i data-lucide="' + i + '"></i>',
+  icons = () => lucide.createIcons();
+const btn = (k, i, t = "", cl = "") =>
+  '<button class="' +
+  cl +
+  '" data-act="' +
+  k +
+  '">' +
+  (i ? icon(i) : "") +
+  esc(t) +
+  "</button>";
+let timer;
+function toast(s) {
+  $("output").textContent = s;
+  $("output").hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($("output").hidden = true), 3000);
+}
+const blank = () => ({ stack: [""], i: 0, mode: 0, id: crypto.randomUUID() });
+let t = blank(),
+  tabs = [t],
+  controller,
+  objects = [],
+  draft = {},
+  observer,
+  rendering = false;
+const url = () => t.stack[t.i],
+  host = () => new URL(t.raw?.url || url()).hostname;
+const modes = () =>
+  '<div class="modes">' +
+  ["原始模式", "閱讀模式", "重構模式"]
+    .map((v, i) =>
+      btn(
+        "mode" + i,
+        ["globe", "book-open", "layers"][i],
+        v,
+        t.mode === i ? "on" : "",
+      ),
+    )
+    .join("") +
+  "</div>";
+function chrome() {
+  $("#tabs").innerHTML = tabs
+    .map(
+      (a, i) =>
+        '<button data-act="tab' +
+        i +
+        '" class="' +
+        (t === a ? "on" : "") +
+        '">' +
+        icon(a.stack[a.i] ? "globe" : "house") +
+        "<span>" +
+        esc(a.page?.title || a.stack[a.i] || "新分頁") +
+        '</span><i class="closeTab" data-lucide="x" data-act="remove' +
+        i +
+        '"></i></button>',
+    )
+    .join("");
+  const active = $("#tabs .on");
+  if (
+    active.offsetLeft + active.offsetWidth > $("#tabs").clientWidth ||
+    $("#tabs").scrollLeft
+  )
+    $("#tabs").scrollLeft = active.offsetLeft - $("#tabs").offsetLeft;
+  address.value = url();
+  $("[data-act=back]").disabled = !t.i;
+  $("[data-act=forward]").disabled = t.i === t.stack.length - 1;
+  $("[data-act=reload]").disabled = !url();
+  $("[data-act=star]").classList.toggle(
+    "on",
+    !!url() && db.marks.some((x) => x.url === url()),
+  );
+  icons();
+}
+function home() {
+  if (t.library) {
+    const tab = t;
+    document.body.classList.add("inLibrary");
+    return library({
+      main,
+      icon,
+      icons,
+      esc,
+      signal: controller.signal,
+      tab,
+      toast,
+      open(url, page) {
+        if (Number.isInteger(page)) t.pin = { chapter: url, page };
+        t.mode = 1;
+        go(url);
+      },
+    });
+  }
+  const recent = db.history.find((x) => x.reading);
+
+  const logos = [
+    "W",
+    "NASA",
+    icon("book-open"),
+    icon("trees"),
+    '<svg width="34" height="34" viewBox="0 0 36 36"><path id="py" fill="#3377a9" d="M9 10V6Q9 1 18 1T27 6V13Q27 17 22 17H14Q8 17 8 24H5Q1 24 1 17T6 11H18V10Z"/><circle cx="14" cy="6" r="1.7" fill="white"/><use href="#py" transform="rotate(180 18 18)" style="filter:hue-rotate(196deg) brightness(1.7)"/><circle cx="22" cy="30" r="1.7" fill="white"/></svg>',
+  ];
+  main.innerHTML =
+    '<div class="home"><canvas></canvas><img class="planet" src="planet.svg" alt=""><h1>Private <span>Browser</span></h1><p>私密瀏覽，自在閱讀</p><form id="hero">' +
+    icon("globe") +
+    '<input aria-label="輸入網站網址" required autocomplete="off" placeholder="輸入網址、網站名稱或關鍵字" autocapitalize="off" spellcheck="false" enterkeyhint="go"><button class="primary"><span>開啟或搜尋</span>' +
+    icon("arrow-right") +
+    "</button></form>" +
+    modes() +
+    '<div class="libSwitch">' +
+    btn("comics", "library-big", "漫畫首頁") +
+    btn("comicMarks", "bookmark", "漫畫書籤") +
+    "</div>" +
+    (recent
+      ? '<button class="resumeRow" data-act="resume">' +
+        icon("bookmark-check") +
+        "<span>繼續閱讀 · " +
+        esc(recent.title) +
+        "</span>" +
+        (Number.isInteger(db.progress[recent.url]?.page)
+          ? "第 " + (db.progress[recent.url].page + 1) + " 頁"
+          : "") +
+        "</button>"
+      : "") +
+    '<div class="quick"><div class="row"><b>快速存取</b>' +
+    '<div class="spacer"></div>' +
+    btn("catalog", "book-image", "寫真集", "explore") +
+    btn("igWall", "images", "公開 IG", "explore") +
+    btn("fashion", "shirt", "品牌穿搭", "explore") +
+    btn("edit", "sliders-horizontal", "管理") +
+    '</div><div class="grid">' +
+    shortcuts()
+      .map(({ title, url }, i) => {
+        const j = sites.findIndex((x) => x[2] === url);
+        return (
+          '<button data-act="site' +
+          i +
+          '"><span class="logo l' +
+          j +
+          '">' +
+          (logos[j] || icon("globe")) +
+          "</span>" +
+          esc(title) +
+          "</button>"
+        );
+      })
+      .join("") +
+    '<button data-act="shortcut"><span class="logo l5">' +
+    icon("plus") +
+    '</span>新增捷徑</button></div></div><div class="privacy">' +
+    icon("shield-check") +
+    "免登入版 · 原始模式由瀏覽器開啟，閱讀模式需原站允許跨來源讀取</div></div>";
+  showShortcut($(".home"), icon);
+  icons();
+  waves($("canvas"));
+}
+function shortcuts() {
+  return [
+    ...sites.map(([title, , url]) => ({ title, url })),
+    ...db.quick,
+  ].filter((x) => !db.hidden?.includes(x.url));
+}
+window.onresize = () => {
+  if (strip && !t.page?.local) {
+    const pos = db.progress[url()];
+    if (pos) strip.jump(pos.page, pos.ratio);
+  }
+  if ($("canvas")) waves($("canvas"));
+};
+function popup(title, html) {
+  $(".dialogTop b").textContent = title;
+  section.innerHTML = html;
+  icons();
+  dialog.showModal();
+  dialog.scrollTop = 0;
+}
+function reset() {
+  suggestions.hide();
+  controller?.abort();
+  if (strip) save();
+  clearTimeout(progressTimer);
+  strip = null;
+  rendering = false;
+  document.body.classList.remove("immersive", "fit", "krWaiting", "inLibrary");
+  $("output").hidden = true;
+
+  controller = new AbortController();
+  observer?.disconnect();
+  objects.forEach((u) => URL.revokeObjectURL(u));
+  objects = [];
+  dialog.close();
+  document.body.classList.remove("hide");
+  footer.innerHTML = "";
+  progress.hidden = true;
+}
+function normalize(s) {
+  s = s.trim();
+  const u = resolve(/^[a-z]+:/i.test(s) ? s : "https://" + s);
+  if (!u || !new URL(u).hostname.includes("."))
+    throw Error("請輸入完整公開網址，例如 https://example.org");
+  return u;
+}
+function go(s) {
+  let u;
+  try {
+    u = s ? normalize(s) : "";
+  } catch (e) {
+    popup("網址格式錯誤", esc(e.message));
+    return;
+  }
+  const entered = u;
+  u = repairShelfAddress(u);
+  if (u && (t.mode === 0 || originalSite(u))) {
+    window.open(u, "_blank", "noopener,noreferrer");
+    return;
+  }
+  if (u !== url()) {
+    t.stack.splice(++t.i, Infinity, u);
+    history.pushState({ id: t.id, i: t.i }, "");
+  }
+  t.corrected = entered === u ? "" : u;
+  openPage();
+  if (t.corrected) toast("已移除漫畫櫃網址中多餘的空格");
+}
+history.replaceState({ id: t.id, i: 0 }, "");
+history.scrollRestoration = "manual";
+window.onpopstate = (e) => {
+  if (location.hash.startsWith("#address=")) {
+    suggestions.hide();
+    t.stack.splice(++t.i, Infinity, "");
+    history.replaceState({ id: t.id, i: t.i }, "");
+    t.mode = 1;
+    openPage();
+    prefill();
+    return;
+  }
+  if (dialog.open) {
+    dialog.close();
+    history.pushState({ id: t.id, i: t.i }, "");
+    return;
+  }
+  if (e.state?.id === t.id && t.stack[e.state.i] != null) t.i = e.state.i;
+  else if (t.i) t.i--;
+  openPage();
+};
+function diagnostic(msg) {
+  if (/ENOTFOUND|EAI_AGAIN/.test(msg)) return "DNS 無法解析網域，請確認拼字。";
+  if (/CERT|TLS/.test(msg)) return "TLS 憑證驗證失敗，連線已中止。";
+  if (/401|403|429/.test(msg)) return "網站限制存取，可能需要登入或稍後重試。";
+  if (/ABORT|TIMEOUT/.test(msg)) return "連線逾時，請稍後重試。";
+  return "請檢查網址與網路。動態網頁、驗證及登入內容請使用原始模式。";
+}
+async function openPage(reuse = false, device = false, imported = null) {
+  reset();
+  let u = url(),
+    signal = controller.signal;
+  if (!reuse) {
+    t.raw = null;
+    t.page = null;
+    t.type = "";
+    t.generic = false;
+  }
+  t.anchors = [];
+  t.loadedDirectory = null;
+  if (!device) t.lastGatewayError = "";
+  t.error = "";
+  t.fail = 0;
+  chrome();
+  window.scrollTo(0, 0);
+  if (!u) {
+    return home();
+  }
+  main.innerHTML = '<div class="paper">正在讀取公開網頁…</div>';
+  if (shelf(u) && !reuse && !imported) {
+    main.innerHTML =
+      '<section class="paper"><div class="mgMark">' +
+      icon("library-big") +
+      "漫畫櫃</div><h2>" +
+      (device ? "正在用裝置直連…" : "正在連線原站…") +
+      "</h2><small>連線可能需要幾秒鐘，也可以直接選擇其他讀取方式。</small>" +
+      otherReader(u) +
+      (device
+        ? ""
+        : btn(
+            "mgDevice",
+            "smartphone",
+            "用這台裝置直接讀取",
+            "primary mgDirect",
+          )) +
+      '<div class="mgTools">' +
+      btn("original", "external-link", "開啟原站") +
+      btn("mgFile", "folder-open", "讀取本機檔案") +
+      "</div></section>";
+    icons();
+  }
+  progress.hidden = false;
+  progress.value = 1;
+  try {
+    if (!imported && biliChapter(u)) {
+      t.raw = null;
+      t.page = null;
+      t.type = "";
+      main.innerHTML =
+        '<section class="paper"><div class="mgMark">' +
+        icon("book-open") +
+        "嗶哩嗶哩漫畫</div><h2>" +
+        (biliChapter(u).source === kingdom
+          ? "正在開啟《王者天下》第 1 話…"
+          : "正在開啟原站閱讀器…") +
+        "</h2><p>正在載入原站首圖。僅讀取未登入時可見的頁面。</p>" +
+        btn("original", "external-link", "開啟原站") +
+        "</section>";
+      icons();
+      progress.value = 2;
+      const page = await openBili(u, signal, db.smart !== false);
+      if (signal.aborted) return;
+      t.raw = { url: u, source: "嗶哩嗶哩漫畫" };
+      t.page = page;
+      progress.value = 3;
+      draw();
+      return;
+    }
+    let source =
+      !imported && !t.generic && isKr(u)
+        ? await chapterData(u, signal, !!t.refresh)
+        : null;
+    t.refresh = false;
+    if (signal.aborted) return;
+    if (source?.kr) {
+      if (t.krDirectory?.book === source.kr.book) {
+        source.chapters = t.krDirectory.items.slice();
+        source.kr.total = source.chapters.length;
+        source.kr.loaded = true;
+      }
+      t.stack[t.i] = source.url;
+      t.raw = { url: source.url };
+      t.page = source;
+      t.type = "";
+      draw();
+      return;
+    }
+    let raw =
+      imported ||
+      source?.raw ||
+      (t.raw?.html ? t.raw : await load(u, false, signal, device));
+    if (signal.aborted) return;
+    t.raw = raw;
+    progress.value = 2;
+    await new Promise((r) => requestAnimationFrame(r));
+    if (signal.aborted) return;
+    const local = !!(raw.local || raw.images);
+    let page = parse(
+      raw,
+      t.generic || local ? {} : db.rules[host()],
+      db.ads !== false,
+    );
+    if (raw.rendered && page.mg && page.panels.length) page.paint = true;
+    if (local) {
+      if (raw.local) {
+        page.index = false;
+        page.type = "漫畫";
+        page.panels = raw.local.map((blob) => ({ blob }));
+      } else {
+        const originalCount = page.panels.length;
+        page.panels = page.panels
+          .filter((panel) => raw.images.has(panel.src))
+          .map((panel) => ({ ...panel, blob: raw.images.get(panel.src) }));
+        if (page.panels.length !== originalCount)
+          toast("此檔僅包含 " + page.panels.length + " 張可讀圖片");
+      }
+      page.local = true;
+      page.paint = false;
+    }
+    if (!t.type && !reuse)
+      t.type = db.history.find((x) => x.url === u)?.override || "";
+
+    if (page.shelfView) t.type = "";
+    t.page = page;
+    progress.value = 3;
+    draw();
+    if (
+      !page.needsNotice &&
+      !page.local &&
+      !(page.mg && !page.panels.length && !page.index)
+    )
+      remember(u, readingTitle(u), isReading(), t.type);
+  } catch (e) {
+    if (signal.aborted) return;
+    t.error = e.message;
+    if (shelf(u)) {
+      if (!device) t.lastGatewayError = e.message;
+      else if (t.lastGatewayError)
+        t.error = e.message + "。" + t.lastGatewayError;
+      t.page = null;
+      return mangaView(null);
+    }
+    main.innerHTML =
+      '<div class="paper"><h2>無法開啟網頁</h2><p>' +
+      esc(diagnostic(e.message)) +
+      "</p><small>" +
+      esc(e.message) +
+      '</small><div class="row">' +
+      btn("reload", "refresh-cw", "重試") +
+      btn("original", "external-link", "原始模式") +
+      btn("info", "scan-line", "診斷資訊") +
+      (t.raw ? btn("generic", "book-open", "通用解析") : "") +
+      "</div></div>";
+    icons();
+  } finally {
+    if (!signal.aborted) progress.hidden = true;
+  }
+}
+function anchor() {
+  const hash = new URL(url()).hash;
+  if (hash)
+    try {
+      let e = document.getElementById(
+        "doc-" + decodeURIComponent(hash.slice(1)),
+      );
+      if (e) {
+        e.scrollIntoView();
+        return true;
+      }
+    } catch {}
+  return false;
+}
+function readingTitle(u) {
+  const label = t.anchors?.find((x) => x.url === u)?.label;
+  return label ? t.page.title + " · " + label : t.page.title;
+}
+function recordAnchor(u) {
+  if (u !== url()) {
+    t.stack[t.i] = u;
+    if (document.activeElement !== address) address.value = u;
+  }
+  remember(u, readingTitle(u), true, t.type);
+}
+function follow(u) {
+  if (!u) return;
+  if (t.raw && u.includes("#") && u.split("#")[0] === t.raw.url.split("#")[0]) {
+    dialog.close();
+    t.stack.splice(++t.i, Infinity, u);
+    history.pushState({ id: t.id, i: t.i }, "");
+    chrome();
+    if (isReading()) recordAnchor(u);
+    if (!anchor()) {
+      t.mode = 1;
+      openPage(true);
+    }
+  } else go(u);
+}
+const types = ["一般", "小說", "漫畫", "寫真", "新聞"];
+const linkList = (a, cl = "list") =>
+  '<div class="' +
+  cl +
+  '">' +
+  a
+    .map((l) => '<a href="' + esc(l.url) + '">' + esc(l.label) + "</a>")
+    .join("") +
+  "</div>";
+async function mangaDOM() {
+  const signal = controller.signal;
+  const target = t.raw?.url;
+  if (!shelf(target) || t.page?.local) return;
+  const btn = document.querySelector("[data-act=mgDOM]");
+  btn.disabled = true;
+  btn.textContent = "正在等原站載入…";
+  try {
+    const r = await fetch("/paint", {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json", "X-Reader": "1" },
+      body: JSON.stringify({ action: "bookDOM", url: target }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error || "無法載入動態網頁");
+    if (!signal.aborted) await openPage(false, false, data);
+  } catch (e) {
+    if (signal.aborted) return;
+    btn.disabled = false;
+    btn.textContent = "重試動態載入";
+    toast(e.message);
+  }
+}
+function mangaTools(failedDirect = false) {
+  return (
+    '<div class="mgTools">' +
+    (failedDirect
+      ? btn("mgCopy", "copy", "複製網址")
+      : btn("original", "external-link", "開啟原站")) +
+    btn("reload", "refresh-cw", "重新讀取") +
+    btn("mgFile", "folder-open", "讀取本機檔案") +
+    btn("info", "scan-line", "診斷") +
+    "</div>"
+  );
+}
+function mangaView(p) {
+  const here = shelf(url()) || shelf(p?.url);
+  const error = !p;
+  const failedDirect = error && /^裝置/.test(t.error);
+  const entries = p?.chapters || [];
+  const heading = error
+    ? /閘道連線逾時/.test(t.error)
+      ? "暫時連不上漫畫櫃"
+      : "無法讀取漫畫櫃"
+    : p.title;
+  const isIndex = p ? p.index : !here.part;
+  const resume = db.history.find(
+    (x) =>
+      x.reading &&
+      sameBookChapter(url(), x.url) &&
+      entries.some((l) => l.url === x.url),
+  );
+  const explanation = failedDirect
+    ? "這台裝置未取得可解析的網頁。可直接前往原站，若原站能開啟，也可將已儲存的網頁或圖片帶回閱讀。"
+    : error
+      ? /手機版/.test(t.error) &&
+        /桌面版/.test(t.error) &&
+        t.error.match(/503/g)?.length === 2
+        ? "手機版與桌面版都未回傳網頁（HTTP 503）。請試試裝置直連，或稍後再讀取。"
+        : esc(t.error)
+      : p.index
+        ? "這個作品頁沒有提供可直接讀取的章節連結。"
+        : "未找到可連續閱讀的漫畫圖片。原站可能使用互動翻頁，或需要在原站完成操作。";
+  main.innerHTML =
+    '<article class="paper mgView"><div class="mgMark">' +
+    icon(isIndex ? "library-big" : "book-open") +
+    "漫畫櫃<span>／</span>" +
+    (isIndex ? "作品目錄" : "章節閱讀") +
+    "</div><h1>" +
+    esc(heading) +
+    "</h1>" +
+    (t.corrected === url()
+      ? '<small class="mgFixed">已移除網址空格 · ' +
+        esc(new URL(url()).pathname) +
+        "</small>"
+      : "") +
+    (error
+      ? ""
+      : "<small>" +
+        esc(t.raw.source || "私人預覽") +
+        " · " +
+        esc(new URL(p.url).hostname) +
+        "</small>") +
+    (entries.length && p.index
+      ? (resume
+          ? '<a class="mgContinue" href="' +
+            esc(resume.url) +
+            '">' +
+            icon("bookmark-check") +
+            "繼續閱讀 · " +
+            esc(entries.find((l) => l.url === resume.url).label) +
+            "</a>"
+          : "") +
+        '<div class="mgFind"><b>' +
+        entries.length +
+        " 個章節</b>" +
+        btn("mgSort", "arrow-down-up", "反轉順序") +
+        '</div><input type="search" class="mgQuery" aria-label="搜尋章節" placeholder="輸入話數或章節名稱"><div class="mgChapters"></div>'
+      : '<p class="mgReason">' +
+        explanation +
+        "</p>" +
+        (error ? otherReader(url()) : "") +
+        (failedDirect
+          ? btn("original", "external-link", "開啟原站", "primary mgDirect")
+          : error
+            ? btn(
+                "mgDevice",
+                "smartphone",
+                "用這台裝置直接讀取",
+                "primary mgDirect",
+              ) +
+              "<small>直接連線原站，不附帶 Cookie。原站須允許跨來源讀取。</small>"
+            : "") +
+        (p && !p.local && !t.raw.rendered
+          ? btn(
+              "mgDOM",
+              "loader-circle",
+              "載入原站動態內容",
+              "primary mgDirect",
+            )
+          : "") +
+        (p?.directory
+          ? '<a class="mgContinue" href="' +
+            esc(p.directory) +
+            '">' +
+            icon("list") +
+            "回作品目錄</a>"
+          : "")) +
+    mangaTools(failedDirect) +
+    "<small>可選擇已儲存的 HTML、MHTML 或多張圖片。檔案只在本機開啟。</small></article>";
+  if (p?.index && entries.length) {
+    let reverse = false;
+    const query = $(".mgQuery"),
+      area = $(".mgChapters");
+    const update = () => {
+      const rows = entries.filter((l) =>
+        l.label.toLowerCase().includes(query.value.trim().toLowerCase()),
+      );
+      if (reverse) rows.reverse();
+      area.innerHTML =
+        rows
+          .map(
+            (l) =>
+              '<a href="' +
+              esc(l.url) +
+              '">' +
+              esc(l.label) +
+              (db.progress[l.url] ? "<small>讀過</small>" : "") +
+              "</a>",
+          )
+          .join("") || "<p>找不到符合的章節</p>";
+    };
+    query.oninput = update;
+    $("[data-act=mgSort]").onclick = (e) => {
+      e.stopPropagation();
+      reverse = !reverse;
+      update();
+    };
+    update();
+  }
+  footer.innerHTML = modes() + btn("info", "scan-line");
+  chrome();
+  icons();
+  rendering = false;
+  window.scrollTo(0, 0);
+}
+function localManga(imagesOnly = false, missing = null) {
+  const input = document.createElement("input"),
+    address = url(),
+    signal = controller.signal;
+  input.type = "file";
+  input.multiple = !t.page?.kr;
+  input.accept =
+    (imagesOnly ? "" : ".mhtml,.mht,.html,.htm,") +
+    "image/png,image/jpeg,image/webp,image/avif,image/gif";
+  input.onchange = async () => {
+    try {
+      if (
+        imagesOnly &&
+        Array.from(input.files).some((file) => !file.type.startsWith("image/"))
+      )
+        throw Error("請選擇要連續閱讀的本機圖片");
+      const raw = await savedManga(Array.from(input.files), address);
+      if (!raw || signal.aborted) return;
+      if (
+        Number.isInteger(missing) &&
+        raw.local &&
+        (t.page?.bili || t.page?.kr) &&
+        strip
+      ) {
+        const count = strip.count,
+          full = raw.local.length === count;
+        const files = full ? raw.local.slice(missing) : raw.local;
+        if (!files.length || files.length > count - missing)
+          throw Error(
+            "剩餘 " +
+              (count - missing) +
+              " 頁，請選擇缺頁開始的連續圖片或整章 " +
+              count +
+              " 張。",
+          );
+        popup(
+          "補入本機頁面",
+          "<p>" +
+            esc(t.page.title) +
+            "</p><p>" +
+            (files.length === 1
+              ? "補入第 " + (missing + 1) + " 頁。"
+              : "按檔名順序接到第 " +
+                (missing + 1) +
+                " 至 " +
+                (missing + files.length) +
+                " 頁，共 " +
+                files.length +
+                " 張。") +
+            "</p><small>" +
+            esc(files[0].name) +
+            (files.length > 1 ? " 至 " + esc(files.at(-1).name) : "") +
+            (t.page.kr
+              ? "</small><p>圖片會保存在這台裝置，可於離線書庫刪除。</p>"
+              : "</small><p>請確認頁序與本章相同。圖片只在這台裝置使用，離開本章就會清除。</p>") +
+            btn("applyFiles", "images", "確認接續", "primary") +
+            btn("close", "x", "取消"),
+        );
+        const ok = $('[data-act="applyFiles"]');
+        ok.onclick = (e) => {
+          e.stopPropagation();
+          if (signal.aborted) return;
+          dialog.close();
+          strip.supplement(missing, files);
+        };
+        return;
+      }
+      if (raw.url !== address) {
+        t.stack.splice(++t.i, Infinity, raw.url);
+        history.pushState({ id: t.id, i: t.i }, "");
+      }
+      await openPage(false, false, raw);
+    } catch (e) {
+      if (!signal.aborted) toast(e.message);
+    }
+  };
+  input.click();
+}
+
+function draw() {
+  const a = t.page,
+    type = t.type || a.type,
+    re = t.mode === 2;
+  rendering = true;
+  const chapters = a.chapters.length
+    ? a.chapters
+    : a.links.filter((l) =>
+        /chapter|第.{1,8}[章話回]|chap\d/i.test(l.label + l.url),
+      );
+  const headings = a.headings.map((h) => ({
+    url: a.url.split("#")[0] + "#" + encodeURIComponent(h.id),
+    label: h.label,
+  }));
+  t.toc = a.mg ? a.chapters : chapters.length ? chapters : headings;
+  if (isReading() && !chapters.length && type === "漫畫") t.toc = [];
+  if (a.bili || a.kr) t.toc = a.chapters;
+  if (a.shelfView) {
+    t.toc = a.chapters;
+    drawShelf(main, a, esc, localFilter, follow);
+    footer.innerHTML = modes() + btn("info", "scan-line");
+    chrome();
+    images();
+    progress.value = 4;
+    requestAnimationFrame(() => {
+      if (t.page !== a) return;
+      scrollTo(0, Number(db.progress[url()]) || 0);
+      rendering = false;
+    });
+    return;
+  }
+  if (a.mg && (a.index || !a.panels.length)) return mangaView(a);
+  if ((type === "漫畫" || a.needsNotice || a.local) && a.panels.length) {
+    drawComic(a);
+    return;
+  }
+  if (type === "漫畫")
+    a.warnings.push("找不到可讀的靜態漫畫圖，請檢查圖片規則或開啟原站。");
+
+  let layout = "";
+  if (re) {
+    const cards = a.links
+      .filter((l) => l.label.length >= 4 && !l.url.includes("#"))
+      .slice(0, 12);
+    layout =
+      '<select id="type">' +
+      types
+        .map(
+          (v) =>
+            "<option " + (type === v ? "selected" : "") + ">" + v + "</option>",
+        )
+        .join("") +
+      "</select>";
+    if (type === "寫真")
+      layout +=
+        '<div class="' +
+        "gallery" +
+        '">' +
+        [...new Set([a.cover, ...a.images].filter(Boolean))]
+          .map((src) => '<img data-src="' + esc(src) + '" alt="圖片">')
+          .join("") +
+        "</div>";
+    if (type === "小說")
+      layout +=
+        "<h3>我的書架</h3>" +
+        linkList(
+          [
+            ...db.marks.map((x) => ({ label: x.title, url: x.url })),
+            { label: a.title, url: url() },
+          ],
+          "cards",
+        ) +
+        "<details open><summary>章節目錄</summary>" +
+        linkList(t.toc) +
+        "</details>";
+    if (type === "一般" || type === "新聞")
+      layout +=
+        "<details open><summary>" +
+        (type === "新聞" ? "新聞列表" : "頁面導覽") +
+        "</summary>" +
+        linkList(
+          headings.length ? headings.slice(0, 8) : cards,
+          type === "新聞" ? "list" : "cards",
+        ) +
+        "</details><details><summary>網站連結（" +
+        a.links.length +
+        "）</summary>" +
+        linkList(a.links) +
+        "</details>";
+  }
+  const nav =
+    '<div class="row">' +
+    (a.prev ? btn("prev", "chevron-left", "上一章") : "") +
+    (t.toc.length || isReading() ? btn("toc", "list", "目錄") : "") +
+    (a.next ? btn("next", "chevron-right", "下一章") : "") +
+    "</div>";
+  main.innerHTML =
+    '<article class="paper"><div class="row"><small>' +
+    esc(host()) +
+    '</small><div class="spacer"></div>' +
+    btn("chooseType", "book-open", type) +
+    btn("info", "scan-line", "解析結果") +
+    btn("rules", "mouse-pointer-2", "閱讀區域") +
+    "</div><h1>" +
+    esc(a.title) +
+    "</h1>" +
+    (/^(www\.)?google\.com$/.test(host())
+      ? '<form class="googleAction" id="googleQuery"><input aria-label="Google 搜尋" required placeholder="輸入搜尋字詞"><button class="primary">Google 搜尋 ↗</button></form>'
+      : "") +
+    (type === "漫畫"
+      ? "<p>未找到靜態漫畫圖片，請調整閱讀區域或開啟原站。</p>" +
+        btn("original", "external-link", "開啟原站")
+      : "") +
+    "<small>" +
+    esc([a.author, a.date].filter(Boolean).join(" · ")) +
+    "</small>" +
+    nav +
+    layout +
+    '<div id="body"></div>' +
+    nav +
+    "</article>";
+  const body = $("#body");
+  body.append(render(a.tree));
+  if (type === "小說") {
+    t.anchors = t.toc
+      .map((l) => {
+        try {
+          const target = new URL(l.url);
+          if (!target.hash || l.url.split("#")[0] !== a.url.split("#")[0])
+            return null;
+          const el = document.getElementById(
+            "doc-" + decodeURIComponent(target.hash.slice(1)),
+          );
+          return el ? { ...l, el } : null;
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((x, y) =>
+        x.el.compareDocumentPosition(y.el) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? -1
+          : 1,
+      );
+  }
+  if (re && type === "寫真")
+    body.querySelectorAll("img").forEach((n) => n.remove());
+  footer.innerHTML =
+    modes() +
+    btn("settings", "type") +
+    (isReading() ? btn("toc", "list") : btn("info", "scan-line"));
+  chrome();
+  images();
+  progress.value = 4;
+  requestAnimationFrame(() => {
+    if (t.page !== a) return;
+    const position = db.progress[url()];
+    const chapter = t.anchors?.find((l) => l.url === url());
+    if (chapter && Number.isFinite(position?.chapterTop))
+      scrollTo(
+        0,
+        scrollY + chapter.el.getBoundingClientRect().top - position.chapterTop,
+      );
+    else if (Number(position) > 0 || !anchor())
+      window.scrollTo(0, Number(position) || 0);
+    rendering = false;
+  });
+}
+function images() {
+  let signal = controller.signal;
+  observer = new IntersectionObserver(
+    (entries) =>
+      entries.forEach(async ({ target: n, isIntersecting }) => {
+        if (!isIntersecting || signal.aborted) return;
+        observer.unobserve(n);
+        try {
+          const blob = await load(n.dataset.src, true, signal);
+          if (signal.aborted) return;
+          const src = URL.createObjectURL(blob);
+          objects.push(src);
+          n.src = src;
+          await n.decode();
+          n.alt = n.dataset.caption;
+        } catch (e) {
+          if (!signal.aborted) {
+            n.alt = "圖片無法載入 · " + e.message;
+            t.fail++;
+          }
+        }
+      }),
+    { rootMargin: "450px" },
+  );
+  main.querySelectorAll("img[data-src]").forEach((n) => observer.observe(n));
+}
+let last = 0;
+window.onscroll = () => {
+  if (!t.page || rendering || t.error || (t.page.local && !strip)) return;
+  if (strip) {
+    if (
+      !strip.isCorrection?.() &&
+      db.auto &&
+      Math.abs(scrollY - last) > 4 &&
+      !$("#jump")?.matches(":active")
+    )
+      document.body.classList.add("hide");
+    last = scrollY;
+    syncStrip();
+    return;
+  }
+  if (db.auto && Math.abs(scrollY - last) > 6)
+    document.body.classList.toggle("hide", scrollY > 160 && scrollY > last);
+  last = scrollY;
+  if (t.anchors?.length) {
+    let lo = 0,
+      hi = t.anchors.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (t.anchors[mid].el.getBoundingClientRect().top <= 150) lo = mid + 1;
+      else hi = mid;
+    }
+    const active = t.anchors[lo - 1];
+    if (active && active.url !== url()) recordAnchor(active.url);
+  }
+  const chapter = t.anchors?.find((l) => l.url === url());
+  db.progress[url()] = chapter
+    ? { chapterTop: chapter.el.getBoundingClientRect().top }
+    : scrollY;
+  save();
+};
+const fields = {
+  body: "正文",
+  title: "標題",
+  cover: "封面",
+  images: "圖片",
+  chapters: "章節列表",
+  directory: "目錄連結",
+  prev: "上一章",
+  next: "下一章",
+  exclude: "排除區域",
+};
+function rules() {
+  popup(
+    "網站規則 · " + host(),
+    "<p>輸入 CSS 選擇器或從原頁面結構選取元素。儲存後自動套用至相同網域。</p>" +
+      Object.entries(fields)
+        .map(
+          ([k, v]) =>
+            "<label>" +
+            v +
+            '</label><div class="row"><input data-rule="' +
+            k +
+            '" placeholder="自動辨識" value="' +
+            esc(draft[k]) +
+            '">' +
+            btn("pick-" + k, "crosshair", "選取") +
+            "</div>",
+        )
+        .join("") +
+      btn("save", "check", "儲存並套用", "primary") +
+      btn("generic", "refresh-cw", "本次使用通用解析"),
+  );
+}
+function collect() {
+  for (let n of section.querySelectorAll("[data-rule]"))
+    draft[n.dataset.rule] = n.value.trim();
+}
+let elements = [],
+  key,
+  visible = [];
+function picker(k) {
+  collect();
+  key = k;
+  const d = extract(t.raw.html);
+  elements = [...d.querySelectorAll("*")]
+    .filter((n) => n.localName === "img" || n.textContent.trim())
+    .map((n) => ({
+      selector: selector(n),
+      info:
+        n.localName +
+        " " +
+        (n.id ? "#" + n.id : "") +
+        " " +
+        n.className +
+        " · " +
+        (n.alt || n.textContent.trim().slice(0, 90) || n.getAttribute("src")),
+    }));
+  popup(
+    "選取" + fields[k],
+    btn("rulesBack", "arrow-left", "返回規則") +
+      '<input id="filter" placeholder="搜尋文字、標籤或 class"><div id="options"></div>',
+  );
+  function filter() {
+    const q = $("#filter").value.toLowerCase();
+    visible = elements
+      .filter((x) => x.info.toLowerCase().includes(q))
+      .slice(0, 150);
+    $("#options").innerHTML = visible
+      .map((x, i) => btn("choose" + i, "", x.info))
+      .join("");
+  }
+  $("#filter").oninput = filter;
+  filter();
+}
+function smartToggle() {
+  return btn(
+    "smart",
+    "scan-eye",
+    "智慧相容模式 · " + (db.smart === false ? "關閉" : "開啟"),
+  );
+}
+function paintInfo(p) {
+  const diag = p.paintStats;
+  if (!diag) return "";
+  const names = {
+    transparent: "已辨識透明操作層",
+    settled: "畫面穩定後已載入",
+    unfinished: "繪圖未完成，請查看該頁提示",
+    blank: "原站畫面為單色，未載入此頁",
+    clear: "正常顯示",
+    position: "繪圖區位置不穩定",
+    prompt: "原站視窗或驗證尚未完成",
+    overlay: "其他內容遮住繪圖區",
+  };
+  const layers = [...diag.pages].sort(([a], [b]) => a - b);
+  const issues = layers.filter(([, v]) =>
+    ["prompt", "overlay", "position", "unfinished", "blank"].includes(v),
+  );
+  const list = issues.length ? issues : layers.filter(([, v]) => v !== "clear");
+  const summary = list
+    .slice(0, 3)
+    .map(
+      ([i, v]) =>
+        "第 " +
+        (i + 1) +
+        " 頁 · " +
+        (blockerName(diag.blockers.get(i)) || names[v]),
+    )
+    .join("<br>");
+  return (
+    '<div class="paintStats"><b>原站繪圖診斷</b><br>已攔截 ' +
+    diag.ads +
+    " 次廣告或追蹤請求<br>" +
+    (diag.continuity === "reused" && hasChapterSession()
+      ? "已沿用同站確認<br>"
+      : diag.continuity === "saved" && hasChapterSession()
+        ? "已記住同站確認<br>"
+        : "") +
+    (diag.promo ? "已關閉第三步付款推廣視窗<br>" : "") +
+    "原站已繪製 " +
+    (layers.length - issues.length) +
+    " 頁 · 待處理 " +
+    issues.length +
+    " 頁" +
+    (summary ? "<br>" + summary : "") +
+    "</div>" +
+    smartToggle() +
+    "<small>切換會重新載入本頁。廣告與追蹤網域仍會攔截。</small>"
+  );
+}
+function formatPrefs() {
+  const options = [
+    ["auto", "自動依網速"],
+    ["webp", "WebP 省流量"],
+    ["webp-hq", "WebP 高畫質"],
+    ["jpeg", "JPEG 快速編碼"],
+  ];
+  return (
+    '<label class="readerPref">嗶哩嗶哩圖像<select id="pageCodec">' +
+    options
+      .map(
+        ([value, text]) =>
+          '<option value="' +
+          value +
+          '"' +
+          (db.pageCodec === value ? " selected" : "") +
+          ">" +
+          text +
+          "</option>",
+      )
+      .join("") +
+    "</select></label><small>從下一張新載入的圖片生效。自動模式會在低速連線或省流量模式使用 WebP。</small>"
+  );
+}
+function chapterStatus(page) {
+  const decoded = page.paintStats.decoded;
+  const formats = new Map();
+  let size = 0;
+  for (const image of decoded.values()) {
+    formats.set(image.name, (formats.get(image.name) || 0) + 1);
+    size += image.bytes;
+  }
+  let first = 0;
+  while (first < page.panels.length && decoded.has(first)) first++;
+  return (
+    '<div class="coverage"><b>已顯示 ' +
+    decoded.size +
+    " / " +
+    page.panels.length +
+    ' 頁</b><progress max="' +
+    page.panels.length +
+    '" value="' +
+    decoded.size +
+    '"></progress><small>' +
+    [...formats].map(([name, n]) => name + " " + n + " 頁").join(" · ") +
+    "　" +
+    Math.round(size / 1000) +
+    " KB</small><div>" +
+    (first === page.panels.length
+      ? "全章已逐頁顯示"
+      : "首張未顯示為第 " + (first + 1) + " 頁") +
+    "</div></div>"
+  );
+}
+function storedText(a) {
+  return (
+    "本機已存 " +
+    (a.stored?.size || 0) +
+    " / " +
+    a.panels.length +
+    " 頁" +
+    (strip?.storageFailed ? " · 裝置儲存失敗" : "")
+  );
+}
+function info() {
+  let p = t.page;
+  if (p?.kr && p.paintStats)
+    return popup(
+      "本卷載入狀態",
+      "<h3>" +
+        esc(p.title) +
+        "</h3>" +
+        chapterStatus(p) +
+        '<p id="savedCount">' +
+        storedText(p) +
+        "</p><small>預載會使用網路流量與裝置空間。切至背景或停止操作 90 秒後暫停，繼續閱讀時恢復。</small>" +
+        btn(
+          "preload",
+          db.preload === false ? "play" : "pause",
+          db.preload === false ? "開啟持續預載" : "暫停持續預載",
+        ) +
+        btn("offlineLibrary", "hard-drive", "離線書庫與空間管理") +
+        btn("toc", "list", "章節與我的目錄") +
+        btn("original", "external-link", "開啟原站"),
+    );
+  if (p?.bili)
+    return popup(
+      "嗶哩嗶哩漫畫 · 閱讀診斷",
+      "<small>" +
+        esc(url()) +
+        "</small><h3>" +
+        esc(p.title) +
+        "</h3><p>原站閱讀器 · " +
+        p.panels.length +
+        " 頁 · 目錄連結 " +
+        p.chapters.length +
+        " 個</p>" +
+        chapterStatus(p) +
+        formatPrefs() +
+        paintInfo(p) +
+        "<p>私人雲端 Chromium 以未登入狀態載入原站。頁數來自原站閱讀器，只有實際顯示的頁面才會計入完成。</p>" +
+        btn("original", "external-link", "開啟原站"),
+    );
+  popup(
+    "網頁解析與診斷",
+    (t.corrected && t.corrected === url()
+      ? "<p>已移除漫畫櫃網址中多餘的空格。</p>"
+      : "") +
+      (url() ? "<small>" + esc(url()) + "</small>" : "<p>尚未載入網站</p>") +
+      (t.error
+        ? "<p>" +
+          esc(t.error) +
+          " " +
+          (shelf(url()) ? "" : esc(diagnostic(t.error))) +
+          "</p>"
+        : "") +
+      (p
+        ? "<h3>" +
+          esc(p.title) +
+          "</h3>" +
+          esc(t.raw.source || "HTTP 200") +
+          " · " +
+          t.raw.size +
+          " bytes<br>辨識類型　" +
+          p.type +
+          (t.type ? "（手動選擇 " + esc(t.type) + "）" : "") +
+          "<br>廣告過濾　" +
+          (db.ads === false ? "關閉" : "已攔截 " + p.blocked + " 個項目") +
+          (p.paint
+            ? "<br>原站繪圖已開啟。私人雲端 Chromium 會在隔離分頁載入公開頁面及其繪圖資源。" +
+              paintInfo(p)
+            : "") +
+          "<br>漫畫候選　" +
+          p.panels.length +
+          " 張" +
+          (p.needsNotice
+            ? "<p>這個章節會由原站繪圖。原站若再次要求確認，會顯示提示。</p>" +
+              btn("original", "external-link", "開啟原站")
+            : btn("chooseType", "book-open", "切換閱讀類型") +
+              (strip
+                ? "<p>遇到橫條錯位可試用原站繪圖。若來源需登入或驗證，請使用原始模式。</p>" +
+                  btn(
+                    "paint",
+                    "paintbrush",
+                    p.paint ? "停用原站繪圖" : "啟用原站繪圖",
+                  ) +
+                  btn("original", "external-link", "開啟原站")
+                : "")) +
+          "<br>正文　" +
+          p.chars +
+          " 字元<br>圖片　" +
+          p.images.length +
+          " 張（載入失敗 " +
+          t.fail +
+          "）<br>標題　" +
+          p.headings.length +
+          " 個<br>連結　" +
+          p.links.length +
+          " 個<p>" +
+          esc(p.warnings.join(" / ")) +
+          "</p>" +
+          btn("rules", "crosshair", "自訂閱讀區域") +
+          "<details><summary>全部連結</summary>" +
+          linkList(p.links) +
+          "</details>"
+        : "") +
+      "<p>此版本不提供雲端繪圖。若原站不允許直接讀取，請使用原始模式。</p>",
+  );
+}
+function listing(k) {
+  popup(
+    k === "marks" ? "我的收藏" : "瀏覽紀錄",
+    (k === "marks" && url()
+      ? btn("siteStar", "globe", "收藏網站首頁") +
+        btn("star", "star", "切換本頁收藏")
+      : "") +
+      '<input type="search" class="localQuery" placeholder="搜尋名稱或網址" aria-label="搜尋名稱或網址">' +
+      (db[k]
+        .map(
+          (x, i) =>
+            '<div class="savedResult"><div class="row">' +
+            btn(k + i, "", x.title) +
+            btn("del-" + k + "-" + i, "x") +
+            "</div><small>" +
+            esc(x.url) +
+            "</small></div>",
+        )
+        .join("") || "<p>目前沒有項目</p>"),
+  );
+  localFilter(dialog.querySelector(".localQuery"), dialog, ".savedResult");
+}
+function settings() {
+  const hosts = [
+    ...new Set(
+      [...db.marks, ...db.quick, ...db.history]
+        .map((x) => new URL(x.url).hostname)
+        .concat(
+          Object.keys(db.rules),
+          Object.keys(db.contents || {}).map((u) => new URL(u).hostname),
+          Object.keys(db.progress).map((u) => new URL(u).hostname),
+        ),
+    ),
+  ];
+  popup(
+    "閱讀與隱私設定",
+    btn("accounts", "user-round", "帳號與登入設定") +
+      '<div id="searchPrefs"></div><small>預設只在裝置上補全。若啟用線上建議，輸入的關鍵字會傳至選定來源。用 yt、wiki、bing 加空格即可指定搜尋網站。</small><p>文字大小</p><input id="font" type="range" min="14" max="32" value="' +
+      db.font +
+      '">閱讀寬度<input id="width" type="range" min="420" max="1280" step="20" value="' +
+      db.width +
+      '">' +
+      formatPrefs() +
+      btn("install", "smartphone", "桌面啟動設定") +
+      btn(
+        "ads",
+        db.ads !== false ? "shield-check" : "shield-off",
+        "過濾廣告 · " + (db.ads === false ? "關閉" : "開啟"),
+      ) +
+      smartToggle() +
+      "<small>原站繪圖會辨識透明操作層，等畫面穩定再載入。遇到確認視窗時會暫停，廣告防護保持啟用。</small>" +
+      (hasChapterSession()
+        ? btn("forgetChapter", "eraser", "清除同站確認") +
+          "<small>清除後，下一章會重新詢問。保留閱讀進度和收藏。</small>"
+        : "") +
+      btn(
+        "volume",
+        db.volume !== false ? "volume-2" : "volume-x",
+        "音量鍵切章 · " + (db.volume === false ? "關閉" : "開啟"),
+      ) +
+      "<small>左側或音量＋回上一章，右側或音量－到下一章。部分 Android 瀏覽器會保留音量鍵給系統。</small>" +
+      btn("auto", db.auto ? "check-square" : "square", "捲動時隱藏工具列") +
+      "<p>收藏、紀錄、規則和進度存於此裝置。此版本直接連線到來源網站，閱讀模式僅支援允許跨來源讀取的網站。請勿輸入含有密碼或權杖的網址。</p>" +
+      btn("export", "download", "下載備份") +
+      btn("import", "upload", "從備份還原") +
+      '<input type="file" hidden accept=".json" id="file">' +
+      (hosts.length
+        ? '<select id="domain">' +
+          hosts.map((h) => "<option>" + esc(h) + "</option>").join("") +
+          "</select>" +
+          btn("clear", "trash-2", "清除此網域的本機資料")
+        : ""),
+  );
+  searchSettings($("#searchPrefs"), db);
+  for (let k of ["font", "width"])
+    $("#" + k).oninput = (e) => {
+      db[k] = +e.target.value;
+      apply();
+      save();
+    };
+  $("#file").onchange = async (e) => {
+    try {
+      const data = JSON.parse(await e.target.files[0].text());
+      if (confirm("覆蓋本機資料？")) restore(data);
+    } catch {
+      alert("備份格式錯誤");
+    }
+  };
+}
+function apply() {
+  document.documentElement.style.setProperty("--font", db.font + "px");
+  document.documentElement.style.setProperty("--width", db.width + "px");
+}
+function mark(u, title) {
+  let i = db.marks.findIndex((x) => x.url === u);
+  if (i < 0) db.marks.unshift({ url: u, title });
+  else db.marks.splice(i, 1);
+  save();
+  chrome();
+  dialog.close();
+  toast(i < 0 ? "已收藏" : "已取消收藏");
+}
+function switchTab(a) {
+  t = a;
+  history.replaceState({ id: t.id, i: t.i }, "");
+  openPage(!!t.raw);
+}
+function viewer(i) {
+  const arr = [...main.querySelectorAll("img[data-src]")];
+  const n = arr[(i + arr.length) % arr.length];
+  popup(
+    "圖片瀏覽",
+    '<div class="large"><img alt="載入中"><div class="row">' +
+      btn("view" + (arr.indexOf(n) - 1), "arrow-left", "上一張") +
+      " " +
+      (arr.indexOf(n) + 1) +
+      " / " +
+      arr.length +
+      btn("view" + (arr.indexOf(n) + 1), "arrow-right", "下一張") +
+      "</div></div>",
+  );
+  const img = $(".large img");
+  if (n.src) img.src = n.src;
+  else
+    load(n.dataset.src, true, controller.signal)
+      .then((blob) => {
+        if (img.isConnected) {
+          img.src = URL.createObjectURL(blob);
+          objects.push(img.src);
+        }
+      })
+      .catch((e) => (img.alt = e.message));
+}
+function explore(kind, preset) {
+  if (kind === "fashion") fashion(popup, db, save, preset);
+  else catalog(popup, db, save, preset);
+}
+function action(k) {
+  if (k === "igWall") return location.assign("./community.html?start=1");
+  if (k === "accounts") {
+    popup("帳號與登入設定", "");
+    accountSettings(section, url());
+    return;
+  }
+  if (k === "comics" || k === "comicMarks" || k === "offlineLibrary") {
+    location.assign(
+      "./?" +
+        {
+          comics: "comics",
+          comicMarks: "bookmarks",
+          offlineLibrary: "offline",
+        }[k],
+    );
+    return;
+  }
+  if (k === "preload") {
+    db.preload = db.preload === false;
+    save();
+    strip?.resume?.();
+    return info();
+  }
+  if (k === "markPage" && t.page?.kr) {
+    const page = strip.current().page,
+      a = t.page;
+    const marks = ((db.contents ??= {})[a.kr.book] ??= []);
+    if (!marks.some((m) => m.url === a.url && m.page === page)) {
+      marks.push({
+        name: a.kr.label + " · 第 " + (page + 1) + " 頁",
+        page,
+        url: a.url,
+        count: a.panels.length,
+        label: a.kr.label,
+      });
+      save();
+      toast("已加入書籤 · " + a.kr.label + " 第 " + (page + 1) + " 頁");
+    } else toast("這一頁已有書籤");
+    syncStrip();
+    return;
+  }
+  if (k === "reload" && t.page?.kr) t.refresh = true;
+
+  if (k === "kingdom") {
+    t.mode = 1;
+    return go(kingdom);
+  }
+  if (k === "biliDir" && t.page?.bili)
+    return window.open(t.page.bili.directory, "_blank", "noopener,noreferrer");
+  if (k === "mgCopy")
+    return navigator.clipboard
+      .writeText(url())
+      .then(() => toast("已複製網址"))
+      .catch(() => {
+        address.focus();
+        address.select();
+      });
+  if (k === "mgDOM") return mangaDOM();
+  if (k === "mgDevice" && shelf(url())) return openPage(false, true);
+  if (k === "localPages" && t.page?.bili) return localManga(true);
+  if (k.startsWith("fillPage") && (t.page?.bili || t.page?.kr))
+    return localManga(true, Number(k.slice(8)));
+  if (k.startsWith("nextPage") && t.page?.bili) {
+    strip.jump(Number(k.slice(8)));
+    return;
+  }
+  if (k === "mgFile" && shelf(url())) return localManga();
+  if (["fashion", "catalog"].includes(k)) return explore(k);
+
+  const i = Number(k.match(/-?\d+$/)?.[0]);
+  if (k === "resume") {
+    t.mode = 1;
+    return go(db.history.find((x) => x.reading).url);
+  }
+  if (k === "sample") {
+    dialog.close();
+    t.mode = 1;
+    return go(sample);
+  }
+  if (k === "windowMode") {
+    dialog.close();
+    const task = document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    task.catch(() => toast("目前瀏覽器不允許全螢幕"));
+    return;
+  }
+  if (k === "paint") {
+    if (t.page.kr || t.page.bili || t.page.needsNotice || t.page.local)
+      return info();
+    const rules = (db.rules[host()] ??= {});
+    rules.paint = t.page.paint ? "off" : "on";
+    save();
+    openPage(true);
+    return;
+  }
+  if (k === "install") return install(popup);
+  if (k === "dismissInstall") {
+    localStorage.setItem("skipInstall", "1");
+    $(".installCard")?.remove();
+    return;
+  }
+  if (k === "forgetChapter") {
+    const removing = forgetChapterSession();
+    settings();
+    removing.then((ok) =>
+      toast(ok ? "已清除換章確認" : "已清除本機連結，雲端暫存會自動到期"),
+    );
+    return;
+  }
+  if (k === "smart") {
+    db.smart = db.smart === false;
+    save();
+    if (t.page?.paint && strip) openPage(true);
+    else settings();
+    return;
+  }
+  if (k === "ads" || k === "volume") {
+    db[k] = db[k] === false;
+    save();
+    if (k === "ads" && t.raw) openPage(true);
+    else settings();
+    return;
+  }
+  if (k === "chooseType")
+    return t.page?.bili || t.page?.needsNotice ? info() : chooseType();
+  if (k === "full") return fullscreen();
+  if (k === "fit") {
+    const pos = strip.current();
+    db.fit = !db.fit;
+    save();
+    document.body.classList.toggle("fit", db.fit);
+    strip.jump(pos.page, pos.ratio);
+    return;
+  }
+  if (k.startsWith("retry")) return strip?.retry(i);
+  if (k === "add") {
+    tabs.push(blank());
+    switchTab(tabs.at(-1));
+    address.focus();
+  } else if (k.startsWith("remove")) {
+    tabs.splice(i, 1);
+    if (!tabs.length) tabs.push(blank());
+    if (!tabs.includes(t)) switchTab(tabs.at(-1));
+    else chrome();
+  } else if (k.startsWith("tab")) switchTab(tabs[i]);
+  else if (k === "close") dialog.close();
+  else if (k === "home") go("");
+  else if (k === "back" && t.i) {
+    t.i--;
+    openPage();
+  } else if (k === "forward" && t.i < t.stack.length - 1) {
+    t.i++;
+    openPage();
+  } else if (k === "reload") openPage();
+  else if (k === "original" || (k === "mode0" && url())) {
+    window.open(t.raw?.url || url(), "_blank", "noopener,noreferrer");
+    dialog.close();
+  } else if (k.startsWith("mode")) {
+    t.mode = i;
+    if (url()) openPage(true);
+    else home();
+  } else if (k === "settings") settings();
+  else if (k === "auto") {
+    db.auto = !db.auto;
+    save();
+    settings();
+  } else if (k === "star")
+    url() ? mark(url(), t.page?.title || url()) : listing("marks");
+  else if (k === "siteStar") mark(new URL(url()).origin + "/", host());
+  else if (k === "history" || k === "bookmarks")
+    listing(k === "history" ? k : "marks");
+  else if (k.startsWith("del-")) {
+    const [, list, index] = k.split("-");
+    db[list].splice(+index, 1);
+    save();
+    listing(list);
+    chrome();
+  } else if (k.startsWith("marks") || k.startsWith("history")) {
+    const entry = db[k.replace(/\d+$/, "")][i];
+    if (
+      entry.image &&
+      (isWallImage(entry.url) ||
+        entry.url.startsWith("https://imgs.search.brave.com/") ||
+        /^https:\/\/(?:[a-z0-9-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\//i.test(
+          entry.url,
+        ) ||
+        swim.some((x) => x.src === entry.url))
+    ) {
+      popup(
+        "收藏圖片",
+        '<div class="large"><img alt="載入中"></div>' +
+          btn("bookmarks", "arrow-left", "回到收藏"),
+      );
+      const img = $(".large img");
+      load(entry.url, true, controller.signal)
+        .then((blob) => {
+          if (img.isConnected) {
+            img.src = URL.createObjectURL(blob);
+            objects.push(img.src);
+          }
+        })
+        .catch(() => (img.alt = "圖片已失效或無法載入"));
+    } else go(entry.url);
+  } else if (k === "info") info();
+  else if (k === "rules") {
+    draft = { ...db.rules[host()] };
+    rules();
+  } else if (k === "rulesBack") rules();
+  else if (k.startsWith("pick-")) picker(k.slice(5));
+  else if (k.startsWith("choose")) {
+    draft[key] = visible[i].selector;
+    rules();
+  } else if (k === "save") {
+    collect();
+    db.rules[host()] = { ...db.rules[host()], ...draft };
+    t.generic = false;
+    save();
+    openPage(true);
+  } else if (k === "generic") {
+    t.generic = true;
+    openPage(true);
+  } else if (k === "toc") showToc();
+  else if (k === "prev" || k === "next") changeChapter(k);
+  else if (k.startsWith("view")) viewer(i);
+  else if (k === "menu")
+    popup(
+      "更多功能",
+      btn("home", "house", "首頁") +
+        btn("accounts", "user-round", "帳號與登入設定") +
+        btn("catalog", "book-image", "寫真集探索") +
+        btn("fashion", "shirt", "品牌與穿搭探索") +
+        btn("sample", "images", "試讀公開漫畫") +
+        btn("install", "smartphone", "桌面啟動設定") +
+        (t.page
+          ? btn("chooseType", "book-open", "閱讀類型") +
+            btn("toc", "list", "目錄")
+          : "") +
+        btn("add", "plus", "新增分頁") +
+        btn("comics", "library-big", "漫畫首頁") +
+        btn("comicMarks", "bookmark-check", "漫畫書籤") +
+        btn("bookmarks", "bookmark", "收藏") +
+        btn("history", "history", "瀏覽紀錄") +
+        btn("info", "scan-line", "網頁解析") +
+        btn("settings", "settings", "設定") +
+        tabs
+          .map((a, i) => btn("tab" + i, "layers", a.page?.title || "新分頁"))
+          .join(""),
+    );
+  else if (k.startsWith("site")) go(shortcuts()[i].url);
+  else if (k === "shortcut")
+    popup(
+      "新增捷徑",
+      '名稱<input id="name" maxlength="16">網址<input id="link" placeholder="https://">' +
+        btn("create", "plus", "新增", "primary"),
+    );
+  else if (k === "create") {
+    try {
+      let u = normalize($("#link").value);
+      db.quick.push({
+        url: u,
+        title: $("#name").value.trim() || new URL(u).hostname,
+      });
+      db.hidden = db.hidden?.filter((x) => x !== u);
+      save();
+      dialog.close();
+      home();
+    } catch (e) {
+      alert(e.message);
+    }
+  } else if (k === "edit")
+    popup(
+      "管理快速存取",
+      shortcuts()
+        .map((x, i) => btn("hide" + i, "minus-circle", "移除 " + x.title))
+        .join("") +
+        btn("defaults", "refresh-cw", "恢復預設捷徑") +
+        btn("shortcut", "plus", "新增捷徑"),
+    );
+  else if (k.startsWith("hide")) {
+    let u = shortcuts()[i].url;
+    db.quick = db.quick.filter((x) => x.url !== u);
+    if (sites.some((s) => s[2] === u)) (db.hidden ??= []).push(u);
+    save();
+    home();
+    action("edit");
+  } else if (k === "defaults") {
+    db.hidden = [];
+    save();
+    dialog.close();
+    home();
+  } else if (k === "export") {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(db)], { type: "application/json" }),
+    );
+    a.download = "PrivateBrowser.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } else if (k === "import") $("#file").click();
+  else if (k === "clear") {
+    let h = $("#domain").value;
+    if (
+      confirm(
+        "清除 " +
+          h +
+          " 的紀錄、收藏、捷徑、進度、書籤、離線圖片和規則，並關閉相關分頁？",
+      )
+    ) {
+      if (h === "18comic.vip") void forgetChapterSession();
+      forgetOriginal(h);
+      clearHost(h);
+      removeHost(h).catch(() =>
+        toast("無法清除離線圖片，請檢查瀏覽器的網站資料設定"),
+      );
+      tabs = tabs.filter(
+        (a) => !a.stack.some((u) => u && new URL(u).hostname === h),
+      );
+      if (!tabs.length) tabs.push(blank());
+      switchTab(tabs.includes(t) ? t : tabs[0]);
+    }
+  }
+}
+document.onclick = (e) => {
+  const k = e.target.closest("[data-act]")?.dataset.act;
+  if (k) return action(k);
+  if (
+    isReading() &&
+    main.contains(e.target) &&
+    !e.target.closest("a,button,select,summary,input") &&
+    !getSelection().toString() &&
+    e.detail > 0
+  ) {
+    const x = e.clientX / innerWidth;
+    if (x < 0.2 || x > 0.8) {
+      changeChapter(x < 0.2 ? "prev" : "next");
+      return;
+    }
+    if (strip) {
+      $("output").hidden = true;
+      document.body.classList.toggle("hide");
+      return;
+    }
+  }
+  if (
+    e.target.matches("main img[data-src]") &&
+    !e.target.closest(".albumItem")
+  ) {
+    e.preventDefault();
+    return viewer(
+      [...main.querySelectorAll("img[data-src]")].indexOf(e.target),
+    );
+  }
+  if (e.target.closest(".sourceNotice")) return;
+  const a = e.target.closest("a");
+  if (a) {
+    e.preventDefault();
+    if (a.href) follow(a.href);
+    return;
+  }
+
+  if (e.target === dialog) dialog.close();
+  if (
+    t.page &&
+    main.contains(e.target) &&
+    !e.target.closest("select,summary,input") &&
+    !getSelection().toString()
+  )
+    document.body.classList.toggle("hide");
+};
+document.onchange = (e) => {
+  if (e.target.id === "pageCodec") {
+    db.pageCodec = e.target.value;
+    save();
+    return;
+  }
+  if (e.target.id === "type") {
+    t.type = e.target.value;
+    openPage(true);
+  }
+};
+const suggestions = autocomplete({ go, db, shortcuts, explore });
+document.onsubmit = (e) => {
+  e.preventDefault();
+  const input = e.target.querySelector("input");
+  if (e.target.id === "googleQuery")
+    return window.open(
+      "https://www.google.com/search?q=" + encodeURIComponent(input.value),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  suggestions.submit(input);
+};
+function isReading() {
+  return !!t.page && ["漫畫", "小說"].includes(t.type || t.page.type);
+}
+function chooseType() {
+  popup(
+    "閱讀類型",
+    '<label class="readerPref">目前頁面<select id="type"><option value="">自動辨識 · ' +
+      esc(t.page.type) +
+      "</option>" +
+      types
+        .map(
+          (v) =>
+            "<option " +
+            (t.type === v ? "selected" : "") +
+            ">" +
+            v +
+            "</option>",
+        )
+        .join("") +
+      "</select></label><p>漫畫只顯示連續圖片，小說保留文字。點按畫面左、右側切章，中央顯示工具列。</p>" +
+      btn("rules", "mouse-pointer-2", "設定圖片與目錄規則") +
+      btn("original", "external-link", "開啟原站"),
+  );
+}
+function drawComic(a) {
+  document.body.classList.add("immersive", "hide");
+  document.body.classList.toggle("fit", !!db.fit);
+  footer.innerHTML =
+    '<div class="comicTitle"><span>' +
+    esc(a.title) +
+    "</span>" +
+    (a.kr
+      ? btn("comics", "library-big", "首頁") +
+        btn("comicMarks", "book-marked", "書籤頁")
+      : "") +
+    btn(
+      "paint",
+      a.kr ? "layers" : a.paint ? "check" : "paintbrush",
+      a.kr
+        ? "狀態"
+        : a.local
+          ? "本機檔案資訊"
+          : a.bili || a.needsNotice
+            ? "原站繪圖詳情"
+            : a.paint
+              ? "原站繪圖中"
+              : "圖像錯位？原站繪圖",
+    ) +
+    '</div><div class="progressLine"><span id="number"></span><input id="jump" type="range" min="1" max="' +
+    a.panels.length +
+    '" aria-label="跳至頁面"></div><div class="comicActions">' +
+    btn("prev", "chevron-left", "上一章") +
+    btn("toc", "list", "目錄") +
+    (a.kr
+      ? btn("markPage", "bookmark", "書籤")
+      : a.bili || a.needsNotice
+        ? btn("original", "external-link", "原站")
+        : btn("chooseType", "book-open", "類型")) +
+    btn("fit", "move-horizontal", "寬度") +
+    btn("full", "maximize", "全螢幕") +
+    btn("next", "chevron-right", "下一章") +
+    "</div>";
+  const stats = (a.paintStats = {
+    ads: 0,
+    pages: new Map(),
+    decoded: new Map(),
+    blockers: new Map(),
+    promo: false,
+  });
+  const pin = t.pin;
+  delete t.pin;
+  const resume =
+    a.kr && pin?.chapter === a.kr.chapter && pin.page < a.panels.length
+      ? { page: pin.page }
+      : db.progress[url()] || (a.kr ? { page: a.kr.number - 1 } : null);
+
+  strip = a.kr
+    ? continuous(main, a, resume, controller.signal, {
+        activate(volume) {
+          t.stack[t.i] = volume.url;
+          t.page = volume;
+          t.raw = { url: volume.url };
+          t.toc = volume.chapters;
+          $(".comicTitle span").textContent = volume.title;
+          $("#jump").max = volume.panels.length;
+          chrome();
+        },
+        sync: syncStrip,
+        notice: toast,
+        coverage(volume) {
+          if (t.page === volume && dialog.open && $(".coverage")) {
+            $(".coverage").outerHTML = chapterStatus(volume);
+            if ($("#savedCount"))
+              $("#savedCount").textContent = storedText(volume);
+          }
+        },
+      })
+    : mountStrip(
+        main,
+        a.panels,
+        a.local ? null : resume,
+        controller.signal,
+        (n) => (t.fail = n),
+        a.paint ? a.url : null,
+        () => {
+          if (t.i > 0) t.i--;
+          else t.stack[0] = "";
+          openPage();
+        },
+        () => {
+          if (a.bili || a.needsNotice) {
+            a.acknowledged = true;
+            remember(url(), a.title, true, t.type);
+            syncStrip();
+          }
+        },
+        {
+          initial: a.bili,
+
+          format: () => pageFormat(db.pageCodec, navigator.connection),
+          onDecoded(index, blob, local) {
+            if (!a.bili && !a.kr) return;
+            const name = local
+              ? "本機圖片"
+              : {
+                  "image/webp": "WebP",
+                  "image/jpeg": "JPEG",
+                  "image/png": "PNG",
+                }[blob.type] || "圖片";
+            stats.decoded.set(index, { name, bytes: blob.size });
+            if (local) {
+              stats.pages.delete(index);
+              stats.blockers.delete(index);
+            }
+            if (dialog.open && $(".coverage"))
+              $(".coverage").outerHTML = chapterStatus(a);
+          },
+          onDisplayed: a.bili || a.kr ? syncStrip : undefined,
+          smart: db.smart !== false,
+          report({ layer, index, ads, promo, blocker, continuity }) {
+            if (continuity) stats.continuity = continuity;
+            if (promo) stats.promo = true;
+            if (Number.isInteger(index)) {
+              if (blockerName(blocker)) stats.blockers.set(index, blocker);
+              else stats.blockers.delete(index);
+            }
+            if (ads !== null) stats.ads = ads;
+            if (
+              [
+                "transparent",
+                "unfinished",
+                "blank",
+                "settled",
+                "clear",
+                "position",
+                "prompt",
+                "overlay",
+              ].includes(layer)
+            )
+              stats.pages.set(index, layer);
+          },
+        },
+      );
+  $("#jump").oninput = (e) => {
+    strip.jump(+e.target.value - 1);
+    syncStrip();
+  };
+  chrome();
+  progress.value = 4;
+  rendering = false;
+  syncStrip();
+  if (a.mg && a.panels.length === 1 && !a.local)
+    toast("僅辨識到一張圖。互動翻頁請開啟原站。");
+  else if (a.needsNotice) toast("正在啟動原站繪圖，請稍候…");
+  else if (a.kr && !localStorage.getItem("krTip")) {
+    toast("點中央開啟工具列 · 在「目錄」標記喜歡的頁面");
+    localStorage.setItem("krTip", "1");
+  } else if (!localStorage.getItem("readerTip")) {
+    toast("左側上一章 · 中央工具列 · 右側下一章");
+    localStorage.setItem("readerTip", "1");
+  }
+}
+function syncStrip() {
+  const pos = strip.current();
+  $("#number").textContent = pos.page + 1 + " / " + strip.count;
+  $("#jump").value = pos.page + 1;
+  if (t.page.kr) {
+    const marked = db.contents?.[t.page.kr.book]?.some(
+      (m) => m.url === url() && m.page === pos.page,
+    );
+    const button = footer.querySelector("[data-act=markPage]");
+    button.classList.toggle("marked", !!marked);
+    button.setAttribute("aria-pressed", String(!!marked));
+  }
+  if (
+    t.page.local ||
+    ((t.page.bili || t.page.kr) && !strip.displayed(pos.page)) ||
+    ((t.page.bili || t.page.needsNotice) && !t.page.acknowledged)
+  )
+    return;
+  db.progress[url()] = pos;
+  if (t.page.kr && db.history[0]?.url !== url())
+    remember(url(), t.page.title, true);
+  clearTimeout(progressTimer);
+  progressTimer = setTimeout(save, 150);
+}
+window.addEventListener("pagehide", save);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) save();
+});
+function changeChapter(k) {
+  const a = t.page;
+  if (!a) return;
+  if (a.directoryReady) {
+    toast("正在讀取章節目錄…");
+    const signal = controller.signal;
+    a.directoryReady.then(() => {
+      if (!signal.aborted && t.page === a) changeChapter(k);
+    });
+    return;
+  }
+  let u = a[k];
+  if (!u && t.toc.length) {
+    let at = t.toc.findIndex((x) => x.url === url());
+    if (at < 0) at = t.toc.findIndex((x) => x.url === a.url);
+    if (at >= 0) u = t.toc[at + (k === "next" ? 1 : -1)]?.url;
+    else if (k === "next" && t.anchors?.length) u = t.anchors[0].url;
+  }
+  if (!u || u === url()) {
+    toast("找不到" + (k === "next" ? "下一章" : "上一章") + "，請查看目錄");
+    document.body.classList.remove("hide");
+    return;
+  }
+  if (a.kr && strip?.jumpChapter(u, db.progress[u]?.page || 0)) return;
+  follow(u);
+}
+function tocHtml() {
+  let links = [...t.toc];
+  if (isReading() && !links.some((l) => l.url === url())) {
+    links = [
+      { url: t.page.prev, label: "上一章" },
+      { url: url(), label: t.page.title },
+      { url: t.page.next, label: "下一章" },
+      ...links,
+    ];
+  }
+  const seen = new Set();
+  return (
+    '<div class="chapterList">' +
+    links
+      .filter((l) => l.url && !seen.has(l.url) && seen.add(l.url))
+      .map((l) => {
+        const active =
+          l.url === url() || (!new URL(url()).hash && l.url === t.page.url);
+        const pos = db.progress[l.url];
+        const status = active
+          ? "目前"
+          : db.history.some((x) => x.url === l.url)
+            ? "讀過"
+            : "";
+        return (
+          '<a class="' +
+          (active ? "active" : "") +
+          '" href="' +
+          esc(l.url) +
+          '"><span>' +
+          esc(l.label) +
+          "</span><small>" +
+          status +
+          (Number.isInteger(pos?.page)
+            ? " · 第 " + (pos.page + 1) + " 頁"
+            : "") +
+          "</small></a>"
+        );
+      })
+      .join("") +
+    "</div>"
+  );
+}
+async function showToc() {
+  const a = t.page,
+    signal = controller.signal;
+  if (a.kr && strip)
+    return krContents({
+      a,
+      strip,
+      popup,
+      esc,
+      signal,
+      storeDirectory(items) {
+        if (!signal.aborted) {
+          t.krDirectory = { book: a.kr.book, items };
+          putDirectory(a.kr.book, items).catch(() => toast("無法儲存離線目錄"));
+        }
+      },
+      jump(chapter, page) {
+        dialog.close();
+        if (strip.jumpChapter(chapter, page ?? db.progress[chapter]?.page ?? 0))
+          return;
+        if (chapter === a.kr.chapter) {
+          strip.jump(page);
+          syncStrip();
+        } else {
+          if (Number.isInteger(page)) t.pin = { chapter, page };
+          go(chapter);
+        }
+      },
+    });
+  const dir = a.local ? null : a.directory;
+  popup(
+    "章節目錄",
+    '<div id="tocMore"></div><div id="tocItems">' +
+      tocHtml() +
+      "</div>" +
+      (a.bili
+        ? btn("biliDir", "external-link", "開啟原站完整目錄")
+        : btn("rules", "sliders-horizontal", "設定章節列表")),
+  );
+  const more = $("#tocMore");
+  if (a.bili) {
+    if (a.directoryReady) {
+      more.textContent = "正在載入章節目錄…";
+      await a.directoryReady;
+      if (signal.aborted || !more.isConnected) return;
+      $("#tocItems").innerHTML = tocHtml();
+    }
+    more.textContent = a.chapters.length
+      ? "這裡只列出原站提供連結的章節。"
+      : "暫時無法取得章節連結，請開啟原站完整目錄。";
+    return;
+  }
+  if (!dir || dir === a.url || t.loadedDirectory === a) {
+    if (isReading() && !t.toc.length)
+      more.textContent = "此頁沒有完整目錄，僅顯示已知章節。";
+    return;
+  }
+  more.textContent = "正在讀取目錄…";
+  try {
+    const dirRaw = await load(dir, false, signal);
+    if (signal.aborted || !more.isConnected) return;
+    const data = parse(
+      dirRaw,
+      db.rules[new URL(dirRaw.url).hostname],
+      db.ads !== false,
+    );
+    if (a.mg && shelf(data.url)?.book !== shelf(a.url)?.book)
+      throw Error("目錄不屬於本作品");
+    if (!data.chapters.length) throw Error("未辨識到章節連結");
+    t.toc = data.chapters;
+    t.loadedDirectory = a;
+    more.textContent = data.chapters.length + " 個章節";
+    $("#tocItems").innerHTML = tocHtml();
+    $(".chapterList .active")?.scrollIntoView({ block: "center" });
+  } catch (e) {
+    if (!signal.aborted)
+      more.innerHTML =
+        esc(e.message) + ' · <a href="' + esc(dir) + '">查看原目錄</a>';
+  }
+}
+async function fullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else
+      await document.documentElement.requestFullscreen({
+        navigationUI: "hide",
+      });
+    document.body.classList.add("hide");
+  } catch {
+    toast("此瀏覽器不支援全螢幕，請使用主畫面捷徑");
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (
+    !isReading() ||
+    document.querySelector("dialog[open]") ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    e.target.closest?.("input,textarea,select,[contenteditable]")
+  )
+    return;
+  const map = { ArrowLeft: "prev", ArrowRight: "next" };
+  if (db.volume !== false)
+    Object.assign(map, {
+      AudioVolumeUp: "prev",
+      VolumeUp: "prev",
+      AudioVolumeDown: "next",
+      VolumeDown: "next",
+      24: "prev",
+      25: "next",
+      175: "prev",
+      174: "next",
+    });
+  const dir = map[e.key] || map[e.code] || map[e.keyCode];
+  if (dir) {
+    e.preventDefault();
+    if (!e.repeat) changeChapter(dir);
+  }
+});
+address.onfocus = () => address.select();
+apply();
+// These shortcuts only open the two specified public chapters. Arbitrary
+// addresses still require the reader to press Go.
+const entry = location.search.slice(1);
+if (
+  !location.hash.startsWith("#address=") &&
+  (["comics", "bookmarks", "offline"].includes(entry) ||
+    (!navigator.onLine && (!entry || entry === "launch=pwa")))
+) {
+  t.library = ["comics", "bookmarks", "offline"].includes(entry)
+    ? entry
+    : "offline";
+  openPage();
+} else if (
+  entry === "launch=pwa" &&
+  isKr(db.history.find((x) => x.reading)?.url) &&
+  !location.hash
+) {
+  t.library = "comics";
+  openPage();
+} else if (location.search === "?read=kr" && !location.hash) {
+  history.replaceState(history.state, "", location.pathname);
+  go(krKingdom);
+} else if (location.search === "?read=kingdom" && !location.hash) {
+  history.replaceState(history.state, "", location.pathname);
+  go(kingdom);
+} else {
+  openPage();
+  prefill();
+}
+// A fragment only fills the field. No remote request until the reader submits.
+function prefill() {
+  if (location.hash.startsWith("#address=")) {
+    const value = new URLSearchParams(location.hash.slice(1)).get("address");
+    history.replaceState(
+      history.state,
+      "",
+      location.pathname + location.search,
+    );
+    if (value && value.length < 2000 && resolve(value)) {
+      $("#hero input").value = value;
+      address.value = value;
+    }
+  }
+}
+if (location.search === "?accounts=1") {
+  history.replaceState(history.state, "", location.pathname);
+  action("accounts");
+} else if (new URLSearchParams(location.search).get("install") === "1") {
+  history.replaceState(history.state, "", location.pathname);
+  install(popup, true);
+} else if (
+  ["books", "bikini", "fashion"].includes(
+    new URLSearchParams(location.search).get("explore"),
+  )
+) {
+  const searchAtLaunch = location.search;
+  const bikini =
+    new URLSearchParams(location.search).get("explore") === "bikini";
+  const keyword =
+    new URLSearchParams(location.hash.slice(1)).get("keyword") || "";
+  history.replaceState(history.state, "", location.pathname);
+  explore(
+    new URLSearchParams(searchAtLaunch).get("explore") === "fashion"
+      ? "fashion"
+      : "catalog",
+    {
+      bikini,
+      source: new URLSearchParams(searchAtLaunch).get("source"),
+      keyword: keyword.slice(0, 80),
+    },
+  );
+}
+
+window.privateLaunch?.ready?.();

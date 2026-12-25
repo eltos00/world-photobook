@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#10121c">
+<title>公開社群牆 · Private Browser</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="community.css">
+</head>
+<body>
+<header>
+<a class="back" aria-label="返回探索" href="./?explore=bikini&source=ig"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m14 5-7 7 7 7"/></svg></a>
+<strong>公開社群牆</strong><span id="amount"></span>
+<button id="find" aria-label="搜尋 IG 公開圖片"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+<button id="info" aria-label="來源與閱讀設定"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7h6m5 0h7M3 17h10m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg></button>
+</header>
+<main>
+<nav id="feeds" aria-label="社群來源"><a href="?start=1" data-wall="global">國際 IG</a><a href="?wall=jp" data-wall="jp">日本穿搭</a><a href="?wall=tw" data-wall="tw">台灣穿搭</a></nav>
+<div id="wallNote"></div>
+<section id="intro" hidden>
+<div class="mark"><svg width="38" height="38" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 11q6-6 14 0t14 0M2 18q6-6 14 0t14 0M2 25q6-6 14 0t14 0"/></svg></div>
+<h1>探索公開泳裝貼文</h1>
+<p>從 TJ SWIM 公開社群牆讀取非品牌主帳號的 Instagram 圖片，包含短片封面。向下滑動可繼續載入，點圖片看全螢幕，再點可放大到 2 或 4 倍。</p>
+<p id="privacy">透過私人閱讀服務連線，不使用手機的 IG 帳號。</p>
+<button id="start" class="accent">開始看圖</button>
+</section>
+<form id="igQuery" hidden>
+<select id="igRegion" aria-label="國家／地區"><option value="">不限地區</option></select>
+<select id="igYear" aria-label="年份"><option value="">全部年份</option></select>
+<select id="igTopic" aria-label="主題"><option>泳裝</option><option>日常穿搭</option><option>街頭時尚</option><option>運動穿搭</option><option>美妝</option><option>旅遊</option></select>
+<input type="search" placeholder="關鍵字可留空" aria-label="IG 圖片關鍵字" enterkeyhint="search" maxlength="90" autocomplete="off">
+<select aria-label="搜尋引擎"></select><button type="submit" class="accent">搜尋圖片 ↗</button>
+<small>另開搜尋引擎，限定 Instagram 公開結果</small>
+</form>
+<div id="stream"></div>
+<footer id="tail" hidden><span id="spinner" hidden></span><div id="state" role="status"></div><button id="more" hidden>再試一次</button></footer>
+</main>
+<dialog>
+<div class="line"><h2>閱讀設定</h2><button id="done">完成</button></div>
+<p id="sourceInfo">圖卡由 <a href="https://tjswim.com/en-ae/pages/lookbook" target="_blank" rel="noopener noreferrer">TJ SWIM 展示頁</a> 透過 Foursixty 提供。包含個人、創作者及合作貼文，有些圖片可能是其他泳裝款式。平台提供的最後一批載入後會停止。</p>
+<label class="line">全寬圖片<input type="checkbox" checked id="wide"></label>
+<label class="line">記住看過的圖片<input type="checkbox" checked id="remember"></label>
+<p id="historyHint">本機最多保留 2,000 筆貼文編號及圖片比對資料，供下次略過。關閉後清除紀錄。</p>
+<button id="clear">清除已看紀錄</button>
+<div id="note" role="status"></div>
+</dialog>
+<script type="module" src="community.js"></script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <link
+      rel="manifest"
+      crossorigin="use-credentials"
+      href="./manifest.webmanifest"
+    />
+    <meta name="theme-color" content="#edf0fa" />
+    <link rel="apple-touch-icon" href="./app192.png" />
+    <meta name="application-name" content="Private Browser" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Private Browser" />
+    <title>Private Browser</title>
+        <style>
+      #pbBoot{position:fixed;inset:0;z-index:2147483645;background:radial-gradient(ellipse at 20% 38%,#dbedff,transparent 55%),radial-gradient(ellipse at 85% 61%,#e8dfff,transparent 54%),#f6f8fd;color:#172447;font-family:system-ui,sans-serif;display:grid;place-items:center;overflow:hidden;text-align:center}
+      .pbScene{width:min(100%,470px);transform:translateY(-6vh)}
+      .pbSky{position:relative;display:grid;place-items:center;margin:auto;width:min(70vw,34vh,290px);aspect-ratio:320/230}
+      .pbSky svg{overflow:visible;width:100%;height:auto;filter:drop-shadow(1px 13px 15px #5752d626)}
+      .pbHalo{position:absolute;width:94%;aspect-ratio:1;border:1px solid #fff9;border-radius:50%;box-shadow:inset 0 0 50px #ffffff66;animation:pbPulse 1.8s ease-out both}
+      .pbOuter{width:140%;animation-delay:.15s;opacity:.6}
+      .pbOrbit,.pbWorld,.pbStars{transform-origin:160px 115px}
+      .pbOrbit{transform:rotate(-22deg);animation:pbTilt 1.12s cubic-bezier(.2,.82,.25,1.16) both}
+      .pbWorld{animation:pbIn .78s cubic-bezier(.18,.82,.23,1.16) both}
+      .pbStars{animation:pbIn .7s .26s ease-out both}
+      .pbComet{stroke-dasharray:13 108;animation:pbSweep 1.3s .24s ease-in-out infinite both}
+      .pbWord{position:relative;font-size:clamp(28px,8.3vw,43px);font-weight:750;letter-spacing:-.055em;animation:pbRise .62s .22s both}
+      .pbWord span{color:#6147ed;background:linear-gradient(105deg,#307aff,#8543fa);background-clip:text;-webkit-text-fill-color:transparent}
+      .pbMotto{position:relative;margin-top:12px;font-size:14px;color:#606b8c;letter-spacing:.17em;animation:pbRise .58s .4s both}
+      .pbRecovery{position:absolute;bottom:max(6vh,env(safe-area-inset-bottom));padding:0 22px;max-width:420px;font-size:15px;animation:pbShow 0s 8s both}
+      .pbRecovery a{display:inline-block;background:#5145db;border-radius:14px;color:white;padding:12px 25px;text-decoration:none}
+      #pbBoot.failed .pbRecovery{animation:none}
+      #pbBoot.done{pointer-events:none;animation:pbExit .34s ease-in both}
+      #pbBoot.done .pbRecovery{display:none}
+      @keyframes pbIn{from{opacity:0;transform:scale(.4)}}
+      @keyframes pbTilt{from{transform:rotate(18deg) scale(.55);opacity:0}}
+      @keyframes pbSweep{from{stroke-dashoffset:15}to{stroke-dashoffset:-101}}
+      @keyframes pbRise{from{opacity:0;transform:translateY(14px)}}
+      @keyframes pbPulse{from{transform:scale(.45);opacity:0}45%{opacity:.92}to{transform:scale(1.26);opacity:.22}}
+      @keyframes pbExit{to{opacity:0;transform:scale(1.05);visibility:hidden}}
+      @keyframes pbShow{from{visibility:hidden}to{visibility:visible}}
+      @media(max-height:560px){.pbScene{transform:translateY(-10vh)}.pbRecovery{bottom:3vh}.pbRecovery p{margin:3px}.pbMotto{display:none}}
+      @media(prefers-reduced-motion:reduce){#pbBoot .pbScene *{animation:none}#pbBoot.done{animation:none;visibility:hidden}}
+    </style>
+    <script defer src="./launch.js"></script>
+    <link rel="icon" href="planet.svg" />
+    <link rel="stylesheet" media="print" data-ui href="style.css" />
+    <link rel="stylesheet" media="print" data-ui href="library.css" />
+    <script defer src="icons.js"></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <div id="pbBoot" role="status" aria-label="正在啟動 Private Browser">
+      <div class="pbScene">
+        <div class="pbSky" aria-hidden="true">
+          <div class="pbHalo"></div><div class="pbHalo pbOuter"></div>
+          <svg viewBox="0 0 320 230" width="320" height="230">
+            <defs>
+              <radialGradient id="pbGlobe" cx="25%" cy="12%" r="92%">
+                <stop stop-color="#e1ffff"/><stop offset=".22" stop-color="#8ae5ff"/>
+                <stop offset=".52" stop-color="#4289ff"/><stop offset=".8" stop-color="#4939e1"/><stop offset="1" stop-color="#9060ff"/>
+              </radialGradient>
+              <linearGradient id="pbIce" x2=".9" y2=".3"><stop stop-color="#69d9ff"/><stop offset=".45" stop-color="#4b71fe"/><stop offset="1" stop-color="#b36fff"/></linearGradient>
+              <linearGradient id="pbGloss" x2=".3" y2="1"><stop stop-color="white" stop-opacity=".93"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+              <path id="pbStar" d="M0-12Q1-1 10 0Q1 1 0 12Q-1 1-10 0Q-1-1 0-12" fill="url(#pbIce)"/>
+            </defs>
+            <g class="pbStars">
+              <use href="#pbStar" x="63" y="70"/><use href="#pbStar" x="253" y="158"/>
+              <circle cx="90" cy="43" r="3" fill="#649cff"/><circle cx="104" cy="187" r="2.6" fill="#8d77ff"/>
+              <circle cx="279" cy="130" r="3" fill="#927aff"/><circle cx="39" cy="123" r="2" fill="#79bfff"/>
+            </g>
+            <g class="pbOrbit" fill="none" stroke="url(#pbIce)">
+              <ellipse cx="160" cy="115" rx="130" ry="34" opacity=".45"/>
+              <ellipse cx="160" cy="115" rx="112" ry="26" stroke-width="7"/>
+              <g class="pbWorld" stroke="none">
+                <circle cx="160" cy="115" r="66" fill="url(#pbGlobe)"/>
+                <path d="M99 108Q112 43 178 55Q125 59 99 108" fill="url(#pbGloss)"/>
+              </g>
+              <path d="M48 115a112 26 0 0 0 224 0" stroke="#fff" stroke-width="13"/>
+              <path d="M48 115a112 26 0 0 0 224 0" stroke-width="8"/>
+              <path d="M30 115a130 34 0 0 0 260 0" stroke-width="1.4"/>
+              <path class="pbComet" d="M30 115a130 34 0 0 0 260 0" stroke="#fff" stroke-width="4" stroke-linecap="round" pathLength="100"/>
+            </g>
+          </svg>
+        </div>
+        <div class="pbWord">Private <span>Browser</span></div>
+        <div class="pbMotto">私密瀏覽，自在閱讀</div>
+      </div>
+      <div class="pbRecovery">
+        <p id="pbProblem">啟動時間過長。請確認網路連線，或重新登入私人預覽。</p>
+        <a href="./?recover=1">重新連線</a>
+      </div>
+    </div>
+
+    <header>
+      <div class="strip">
+        <strong><img src="planet.svg" />Private Browser</strong>
+        <div id="tabs"></div>
+        <button data-act="add" title="新增分頁">
+          <i data-lucide="plus"></i>
+        </button>
+        <div class="spacer"></div>
+        <button data-act="bookmarks" title="收藏">
+          <i data-lucide="bookmark"></i>收藏</button
+        ><button data-act="history" title="紀錄">
+          <i data-lucide="history"></i>紀錄</button
+        ><button data-act="settings" title="設定">
+          <i data-lucide="settings"></i>
+        </button>
+      </div>
+      <div class="bar">
+        <button data-act="back" title="返回">
+          <i data-lucide="arrow-left"></i></button
+        ><button data-act="forward" title="前進">
+          <i data-lucide="arrow-right"></i></button
+        ><button data-act="reload" title="重新整理">
+          <i data-lucide="rotate-cw"></i></button
+        ><button data-act="home" title="首頁">
+          <i data-lucide="house"></i>
+        </button>
+        <form id="address">
+          <i data-lucide="shield-check"></i
+          ><input
+            aria-label="網址列"
+            autocomplete="off"
+            placeholder="網址或網站名稱"
+            spellcheck="false"
+            autocapitalize="off"
+            enterkeyhint="go"
+            required
+          /><button type="button" data-act="star" title="收藏目前頁面">
+            <i data-lucide="star"></i>
+          </button>
+        </form>
+        <button data-act="info" title="網頁解析">
+          <i data-lucide="scan-line"></i></button
+        ><button data-act="menu" title="更多功能">
+          <i data-lucide="ellipsis"></i>
+        </button>
+      </div>
+      <progress hidden max="4"></progress>
+    </header>
+    <main></main>
+    <footer></footer>
+    <dialog>
+      <div class="dialogTop">
+        <b></b
+        ><button data-act="close" title="關閉"><i data-lucide="x"></i></button>
+      </div>
+      <section></section>
+    </dialog>
+    <output hidden></output>
+  </body>
+</html>

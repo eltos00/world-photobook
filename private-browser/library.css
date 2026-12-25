@@ -1,0 +1,498 @@
+.libSwitch {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 14px;
+  position: relative;
+}
+.libSwitch button {
+  padding: 9px 16px;
+  border: 1px solid #d8dafa;
+  background: #ffffffd9;
+  color: #4c4fc3;
+  border-radius: 22px;
+  font-weight: 600;
+}
+body.inLibrary {
+  background: #f9f9fd;
+  color: #1e2139;
+}
+.inLibrary > header {
+  display: none;
+}
+.library {
+  --ink: #22233e;
+  --iris: #5951db;
+  min-height: 100dvh;
+  line-height: 1.55;
+}
+.library button {
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.shelfBar {
+  background: white;
+  border-bottom: 1px solid #e6e6f3;
+  padding-top: env(safe-area-inset-top);
+}
+.shelfBar > div,
+.libMain {
+  width: min(1140px, 92%);
+  margin: auto;
+}
+.shelfBar > div,
+.shelfBar nav,
+.libTop,
+.libHeading,
+.libHints,
+.libPages {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.shelfBar > div {
+  min-height: 76px;
+  justify-content: space-between;
+}
+.shelfBar button {
+  font-size: 15px;
+  color: #656683;
+  padding: 11px 18px;
+  font-weight: 550;
+}
+.shelfBar button[aria-current] {
+  background: #f0efff;
+  color: var(--iris);
+}
+.shelfBar .libBrand {
+  color: var(--ink);
+  font-weight: 750;
+  letter-spacing: -1.1px;
+  font-size: 23px;
+  gap: 0;
+  padding: 0;
+}
+.libBrand img {
+  width: 51px;
+  margin-right: 8px;
+}
+.libBrand b {
+  color: var(--iris);
+  margin-left: 5px;
+}
+.shelfBar .toBrowser {
+  border: 1px solid #dddfea;
+  border-radius: 30px;
+  font-size: 14px;
+}
+.libMain {
+  padding: 32px 0 100px;
+}
+.libHero {
+  padding: 42px 5%;
+  background: #eeeffe url(./ridge.svg) right center / auto 100% no-repeat;
+  border-radius: 24px;
+  overflow: hidden;
+}
+.libKicker {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  font-weight: 750;
+  color: #5d59be;
+}
+.libMain h1 {
+  margin: 4px 0 22px;
+  font-size: clamp(28px, 3.3vw, 42px);
+  line-height: 1.35;
+  letter-spacing: -1px;
+}
+#comicSearch {
+  display: flex;
+  align-items: center;
+  padding: 6px 7px 6px 18px;
+  gap: 12px;
+  background: white;
+  border: 1px solid #e4e2fb;
+  box-shadow: 0 6px 20px #4f47831a;
+  border-radius: 16px;
+  max-width: 480px;
+  width: 60%;
+}
+#comicSearch svg {
+  color: #888ca4;
+}
+#comicSearch input {
+  flex: 1;
+  outline: none;
+  font-size: 16px;
+}
+#comicSearch:focus-within {
+  outline: 2px solid #8c85ff;
+}
+#comicSearch button,
+.libHeading #startBook {
+  padding: 12px 24px;
+  color: white;
+  background: var(--iris);
+  font-size: 15px;
+  font-weight: 600;
+}
+.libHints {
+  gap: 4px;
+  margin: 7px 0 -6px;
+}
+.libHints button {
+  font-size: 13px;
+  color: #53527c;
+  padding: 6px 10px;
+}
+.libHints button:hover {
+  background: #fff9;
+}
+.libHeading,
+.libTop {
+  margin: 30px 0 18px;
+  justify-content: space-between;
+}
+.libHeading h2,
+.libTop h2 {
+  font-size: 23px;
+  margin: 0;
+  letter-spacing: -0.7px;
+}
+.libTop {
+  justify-content: start;
+}
+.libHeading small,
+.library small,
+.libHelp {
+  color: #73768e;
+  font-size: 14px;
+}
+.libHeading button,
+.libTop button,
+.libPages button {
+  color: var(--iris);
+  background: #eaeafe;
+}
+.libCovers {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 26px 20px;
+}
+.libCovers button {
+  display: block;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+}
+.libCovers button > div {
+  aspect-ratio: 180/260;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  background: #ebebfa;
+  color: #7876a4;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  border-radius: 13px;
+  box-shadow: 0 6px 15px #2a225715;
+}
+.libCovers img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.25s;
+}
+.libCovers button:hover img {
+  transform: scale(1.04);
+}
+.libCovers b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 16px;
+  margin-top: 10px;
+}
+.libCovers small {
+  font-size: 13px;
+}
+.libPages {
+  justify-content: center;
+  margin: 28px 0;
+}
+.libNote {
+  background: #efeffb;
+  color: #676997;
+  padding: 18px 20px;
+  border-radius: 14px;
+  margin-block: 16px;
+}
+#continueBook,
+.libRecord,
+.libEpisodes button {
+  background: white;
+  border: 1px solid #e4e4f2;
+  border-radius: 15px;
+}
+#continueBook {
+  width: 100%;
+  margin-top: 20px;
+  justify-content: start;
+  gap: 16px;
+  padding: 12px 16px;
+}
+#continueBook img {
+  width: 40px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+#continueBook div {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--iris);
+  font-weight: 600;
+}
+#continueBook b {
+  white-space: normal;
+  text-align: left;
+}
+#continueBook > svg {
+  margin-left: auto;
+  color: var(--iris);
+}
+.libEpisodes,
+.libLocal {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.libEpisodes button {
+  justify-content: space-between;
+  padding: 14px;
+}
+.libEpisodes small {
+  font-size: 12px;
+}
+.libLocal {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.libRecord {
+  display: flex;
+  align-items: center;
+  padding: 6px 12px 6px 6px;
+}
+.libRecord button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 14px;
+}
+.libRecord img {
+  width: 66px;
+  height: 86px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.libRecord button div {
+  display: grid;
+  gap: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.libRecord b {
+  font-size: 16px;
+}
+.libRecord small {
+  font-size: 12px;
+  color: #5f58c7;
+}
+.libRecord button + button {
+  color: #88899a;
+}
+.libHelp {
+  margin-top: 22px;
+}
+.krFlow .sheet {
+  overflow-anchor: none;
+}
+.krTail {
+  display: flex;
+  min-height: calc(100dvh - 20vw);
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px 16px;
+  color: #b7b6ce;
+  font-size: 14px;
+}
+.krTail button {
+  white-space: normal;
+  color: white;
+  background: #33344e;
+}
+.comicActions button.marked svg {
+  fill: #beb7ff;
+  color: #beb7ff;
+}
+.comicTitle:has([data-act="comics"]) button {
+  padding: 7px;
+  gap: 3px;
+}
+.comicTitle:has([data-act="comics"]) svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 960px) {
+  .libCovers {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .libLocal {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shelfBar nav {
+    gap: 2px;
+  }
+  .shelfBar button {
+    padding: 9px;
+  }
+  .libHero {
+    background-position: 60% center;
+    background-size: auto 100%;
+  }
+}
+@media (max-width: 740px) {
+  .shelfBar > div {
+    min-height: 62px;
+  }
+  .shelfBar .libBrand {
+    font-size: 20px;
+  }
+  .libBrand img {
+    width: 42px;
+  }
+  .shelfBar nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #fffffff7;
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom));
+    z-index: 5;
+    box-shadow: 0 -5px 30px #1516420a;
+    border-top: 1px solid #e4e4f4;
+  }
+  .shelfBar nav button {
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    padding: 7px;
+  }
+  .libMain {
+    padding-top: 18px;
+  }
+  .libHero {
+    padding: 24px 16px 17px;
+    border-radius: 19px;
+    background-size: auto 74%;
+    background-position: right -4px top 0;
+    background-image:
+      linear-gradient(90deg, #eeeffe 0%, #eeeffe9c 40%, transparent 72%),
+      url(./ridge.svg);
+    background-repeat: no-repeat;
+  }
+  .libKicker {
+    font-size: 9px;
+  }
+  .libMain h1 {
+    font-size: 26px;
+    margin: 5px 0 30px;
+  }
+  #comicSearch {
+    width: 100%;
+    max-width: none;
+    gap: 7px;
+    padding: 5px 5px 5px 12px;
+    border-radius: 14px;
+  }
+  #comicSearch button {
+    padding: 10px 16px;
+    font-size: 14px;
+  }
+  .libHints {
+    gap: 0;
+  }
+  .libHints button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .libCovers {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 19px 12px;
+  }
+  .libCovers b {
+    font-size: 14px;
+    margin-top: 7px;
+  }
+  .libCovers small {
+    font-size: 12px;
+  }
+  .libCovers button > div {
+    border-radius: 10px;
+  }
+  .libHeading {
+    margin: 22px 0 13px;
+  }
+  .libHeading h2 {
+    font-size: 19px;
+  }
+  .libEpisodes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .libLocal {
+    grid-template-columns: 1fr;
+  }
+  #continueBook {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 3px 12px;
+    padding: 12px;
+  }
+  #continueBook img {
+    grid-row: 1/3;
+  }
+  #continueBook div,
+  #continueBook b {
+    grid-column: 2;
+    font-size: 13px;
+  }
+  #continueBook > svg {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+}
+.krGrid button.saved {
+  position: relative;
+}
+.krGrid button.saved:after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  right: 4px;
+  bottom: 4px;
+  background: #13ae80;
+  box-shadow: 0 0 0 1px white;
+}
+html:has(body.immersive) {
+  scroll-padding-block: 0;
+}
