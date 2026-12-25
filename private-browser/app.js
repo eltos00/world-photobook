@@ -1,3 +1,8 @@
+const adHosts13=["clickadu.tech","clickadu.com","exoclick.com","exosrv.com","juicyads.com","chnsrv.com"];
+function adUrl13(value){
+ const name=new URL(value).hostname.replace(/\.$/,"");
+ return adHosts13.some(domain=>name===domain||name.endsWith("."+domain));
+}
 function edgeReader(panel,button){
  const exit=document.createElement('button');
  exit.className='edgeExit';exit.type='button';exit.title='退出全螢幕';
@@ -25,7 +30,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=12";
+import {topics} from "./pages-index.js?recover=13";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -118,29 +123,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=12";
-import { isWallImage } from "./taiwan-wall.js?recover=12";
-import { drawShelf } from "./album-shelf.js?recover=12";
-import { swim } from "./swim.js?recover=12";
-import { krContents } from "./kr-toc.js?recover=12";
-import { krKingdom, isKr } from "./kr.js?recover=12";
-import { chapterData, continuous } from "./kr-flow.js?recover=12";
-import { putDirectory, removeHost } from "./offline.js?recover=12";
-import { library } from "./library.js?recover=12";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=12";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=12";
-import { savedManga } from "./saved-manga.js?recover=12";
-import { catalog } from "./catalog.js?recover=12";
-import { fashion } from "./fashion.js?recover=12";
-import { localFilter } from "./engines.js?recover=12";
-import { autocomplete, searchSettings } from "./suggest.js?recover=12";
+} from "./account-sites.js?recover=13";
+import { isWallImage } from "./taiwan-wall.js?recover=13";
+import { drawShelf } from "./album-shelf.js?recover=13";
+import { swim } from "./swim.js?recover=13";
+import { krContents } from "./kr-toc.js?recover=13";
+import { krKingdom, isKr } from "./kr.js?recover=13";
+import { chapterData, continuous } from "./kr-flow.js?recover=13";
+import { putDirectory, removeHost } from "./offline.js?recover=13";
+import { library } from "./library.js?recover=13";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=13";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=13";
+import { savedManga } from "./saved-manga.js?recover=13";
+import { catalog } from "./catalog.js?recover=13";
+import { fashion } from "./fashion.js?recover=13";
+import { localFilter } from "./engines.js?recover=13";
+import { autocomplete, searchSettings } from "./suggest.js?recover=13";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=12";
-import { mountStrip } from "./strip.js?recover=12";
-import { install, showShortcut } from "./install.js?recover=12";
+} from "./paint.js?recover=13";
+import { mountStrip } from "./strip.js?recover=13";
+import { install, showShortcut } from "./install.js?recover=13";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -156,10 +161,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=12";
-import { sites } from "./sites.js?recover=12";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=12";
-import { waves } from "./waves.js?recover=12";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=13";
+import { sites } from "./sites.js?recover=13";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=13";
+import { waves } from "./waves.js?recover=13";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -384,6 +389,7 @@ function go(s) {
     popup("網址格式錯誤", esc(e.message));
     return;
   }
+  if(u&&adUrl13(u))return toast("已攔截廣告網址");
   const entered = u;
   u = repairShelfAddress(u);
   if(u&&new URL(u).origin==="https://bingfong.com")t.mode=new URL(u).pathname.startsWith("/thread-")?1:0;
@@ -456,9 +462,23 @@ function showHan(target){
  frame.title="韓漫站內瀏覽";frame.referrerPolicy="no-referrer";
  frame.setAttribute("sandbox","allow-scripts allow-forms allow-same-origin allow-storage-access-by-user-activation");
  frame.setAttribute("allow","autoplay 'none'; picture-in-picture 'none'; fullscreen 'none'; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'");
+ // Only the wrapper document is ours. No access to the embedded site's cookies.
+ const policy="default-src 'none';frame-src https://18comic.vip;style-src 'unsafe-inline';base-uri 'none'";
+ const wrapper=document.createElement("iframe");
+ wrapper.title="韓漫閱讀區";wrapper.referrerPolicy="no-referrer";
  frame.src=target.href;
-
- shell.append(frame);
+ wrapper.srcdoc='<meta http-equiv="Content-Security-Policy" content="'+policy+'"><style>html,body,iframe{border:0;margin:0;width:100%;height:100%;display:block;overflow:hidden}</style>'+frame.outerHTML;
+ wrapper.addEventListener('load',()=>{
+   wrapper.contentDocument?.addEventListener("securitypolicyviolation",e=>{
+     if(e.effectiveDirective!=="frame-src"||shell.querySelector('.blocked13'))return;
+     const back=document.createElement('div');
+     back.className="blocked13";back.innerHTML="<p>已攔截站外跳轉</p><button>回到韓漫</button><button>離開</button>";
+     back.lastElementChild.onclick=async()=>{if(document.fullscreenElement===shell)await document.exitFullscreen().catch(()=>{});dropHan();main.hidden=false;go("")};
+     back.querySelector('button').onclick=()=>{back.remove();wrapper.srcdoc=wrapper.srcdoc};
+     shell.append(back);
+   });
+ });
+ shell.append(wrapper);
  presentHan(shell);
  remember(target.href,target.hostname);
 }

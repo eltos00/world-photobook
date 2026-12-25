@@ -1,12 +1,17 @@
-import {albumShelf} from "./album-shelf.js?recover=12";
+const adHosts13=["clickadu.tech","clickadu.com","exoclick.com","exosrv.com","juicyads.com","chnsrv.com"];
+function adUrl13(value){
+ const name=new URL(value).hostname.replace(/\.$/,"");
+ return adHosts13.some(domain=>name===domain||name.endsWith("."+domain));
+}
+import {albumShelf} from "./album-shelf.js?recover=13";
 import {
   shelf,
   alternate,
   mangaDetails,
   sameBookChapter,
   deviceRead,
-} from "./manhuagui.js?recover=12";
-import { filterAds, classify, chapterLinks } from "./reading.js?recover=12";
+} from "./manhuagui.js?recover=13";
+import { filterAds, classify, chapterLinks } from "./reading.js?recover=13";
 export function resolve(s, base) {
   if (!s) return "";
   try {
@@ -57,7 +62,7 @@ export async function load(url, image = false, signal, device = false) {
 }
 async function request(url, image = false, signal) {
 
-  const u=new URL(url);
+  const u=new URL(url);if(adUrl13(url))throw Error('已攔截廣告網址');
   if(u.protocol!=="https:"||u.origin===location.origin||u.username||u.password)throw Error("請使用外部 HTTPS 網址");
   const r=await fetch(u,{credentials:"omit",referrerPolicy:"no-referrer",signal,mode:"cors"}).catch(()=>{throw Error("原站未允許直接讀取或連線失敗，請使用原始模式。")});
   if(!r.ok)throw Error("HTTP "+r.status);
