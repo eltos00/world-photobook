@@ -2910,6 +2910,15 @@ body .edge11>.edgeExit:focus-visible{outline:3px solid #927cff}
 .scMenu23 button:first-of-type{background:#5149da;color:white}
 .scMenu23 p{margin:4px 0;color:#656b82;font-size:14px;line-height:1.65}
 .scMenu23 input[hidden]{display:none}
+.scMenu23 .scBook24{overflow-wrap:anywhere}
+.scMenu23 .scDownload24{display:flex;align-items:center;gap:8px;text-decoration:none;background:#08736c;color:white;border-radius:12px;padding:14px 12px;font-weight:600}
+.scMenu23 .scCovers23{background:none;color:#555f79;font-size:14px;justify-content:center}
+.scMenu23 p{margin:0 0 4px}
+.scMenu23 details{padding:10px 2px;color:#403ca7}
+.scDirect24{display:grid;grid-template-columns:1fr auto;gap:6px;margin:10px 0 0}
+.scDirect24 input{min-width:0;width:100%;border-radius:10px;background:#eef0fc;padding:10px;font-size:16px}
+.scDirect24 [role=status]{grid-column:1/-1}
+.scMeta24{font-size:14px;color:#565f7f}
 
 button.web22{position:fixed;right:max(7px,env(safe-area-inset-right));top:43%;z-index:5;background:#4841cae8;color:white;min-height:50px;padding:10px;border:1px solid #fff6;box-shadow:0 3px 14px #18184033;border-radius:16px;font-weight:600}
 body:has(.edge11,.scView) .web22,body.immersive .web22{display:none}
@@ -2944,5 +2953,7 @@ body:has(.edge11,.scView) .web22,body.immersive .web22{display:none}
 .pickActions22 button{min-height:46px;padding:8px 18px}
 .pickActions22 .primary{flex:1}
 .source22 small{font-size:13px}
+.pdfTitle22 button.pdfAlbum24{flex:none;font-size:14px;padding:5px 9px;color:#4540ae;background:#e3e5ff;border-radius:10px;white-space:nowrap}
+.pdfTitle22 b{min-width:0;flex:1}
 
 .libMain button.libSaved22{color:#4540a3;background:#e8e9ff;padding:12px 15px;margin:0 0 14px;border-radius:12px}

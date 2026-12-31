@@ -35,9 +35,9 @@ function mediaOnPage(root,base,live){
 }
 const maxPdf22=96*1024*1024;
 async function savePdf22(name,file,source){
- if(!(file instanceof Blob)||file.size>maxPdf22||(await file.slice(0,5).text())!=='%PDF-')throw Error('沒有取得可儲存的 PDF，請選擇本機 PDF 檔案。');
+ const pageCount=await pdfInfo24(file);
  const cache=await caches.open(albumCache),key=crypto.randomUUID(),path=storedPath(key,0);
- const record={key,kind:'pdf',title:name.slice(0,160)||'PDF 文件',source,pages:[true],time:Date.now(),size:file.size};
+ const record={key,kind:'pdf',pageCount,title:name.slice(0,160)||'PDF 文件',source,pages:[true],time:Date.now(),size:file.size};
  await cache.put(path,new Response(file,{headers:{'Content-Type':'application/pdf'}}));
  try{localStorage.setItem(albumPrefix+key,JSON.stringify(record))}
  catch(e){await cache.delete(path);throw e}
@@ -45,12 +45,12 @@ async function savePdf22(name,file,source){
 }
 async function pdfReader22(panel,a,signal){
  panel.className='saved19 pdf22';
- panel.innerHTML='<div class="pdfTitle22"><button class="pdfBack22" aria-label="回到我的收錄">'+icon('arrow-left')+'</button><b>'+esc(a.title)+'</b><button class="pdfDownload22" aria-label="下載 PDF" disabled>'+icon('download')+'</button></div><div class="pdfBar22"><button aria-label="上一頁">'+icon('chevron-left')+'</button><input type="number" min="1" value="1" inputmode="numeric" aria-label="跳至頁碼"><span>/ …</span><button aria-label="下一頁">'+icon('chevron-right')+'</button><button aria-label="縮放">100%</button></div><p role="status">正在開啟 PDF…</p><div class="pdfCanvas22"><canvas aria-label="PDF 頁面"></canvas></div>';
+ panel.innerHTML='<div class="pdfTitle22"><button class="pdfBack22" aria-label="回到我的收錄">'+icon('arrow-left')+'</button><b>'+esc(a.title)+'</b><button class="pdfAlbum24" disabled>轉圖集</button><button class="pdfDownload22" aria-label="下載 PDF" disabled>'+icon('download')+'</button></div><div class="pdfBar22"><button aria-label="上一頁">'+icon('chevron-left')+'</button><input type="number" min="1" value="1" inputmode="numeric" aria-label="跳至頁碼"><span>/ …</span><button aria-label="下一頁">'+icon('chevron-right')+'</button><button aria-label="縮放">100%</button></div><p role="status">正在開啟 PDF…</p><div class="pdfCanvas22"><canvas aria-label="PDF 頁面"></canvas></div>';
  icons();
  const resizePanel=()=>{panel.style.height=Math.max(260,innerHeight-(document.querySelector('body>header')?.offsetHeight||0))+'px'};
  resizePanel();window.addEventListener('resize',resizePanel,{signal});
  const status=panel.querySelector('[role=status]'),wrap=panel.querySelector('.pdfCanvas22'),canvas=wrap.firstChild;
- const [back,download,prev,next,zoom]=panel.querySelectorAll('button');
+ const [back,,download,prev,next,zoom]=panel.querySelectorAll('button');
  const input=panel.querySelector('input');
  back.onclick=()=>go(albumHome);
  prev.disabled=next.disabled=zoom.disabled=input.disabled=true;
@@ -76,6 +76,7 @@ async function pdfReader22(panel,a,signal){
   doc=await task.promise;
   if(signal.aborted)return;
   panel.querySelector('.pdfBar22 span').textContent='/ '+doc.numPages;
+  pdfAlbum24(panel,doc,a,signal);
   input.max=doc.numPages;zoom.disabled=input.disabled=false;
   const draw=async n=>{
    const serial=++generation;
@@ -106,6 +107,69 @@ async function pdfReader22(panel,a,signal){
   window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(!signal.aborted)draw(page)},180)},{signal});
   await draw(1);
  }catch(e){if(!signal.aborted)status.textContent=local?'無法預覽這份 PDF，請按右上角下載原檔。':'找不到本機檔案，請重新匯入。'}
+}
+
+async function pdfInfo24(file){
+ if(!(file instanceof Blob)||(await file.slice(0,5).text())!=='%PDF-')throw Error('沒有取得 PDF 檔案。');
+ if(file.size>maxPdf22)throw Error('單份 PDF 上限為 96 MB。');
+ if(!(await file.slice(-4096).text()).includes('%%EOF'))throw Error('PDF 結尾不完整，請重新下載。');
+ const lib=await import('./pdf.min.js');
+ lib.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.min.js',import.meta.url).href;
+ const task=lib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,enableXfa:false,useSystemFonts:true,useWasm:false});
+ try{
+  const doc=await task.promise;
+  if(doc.numPages<1)throw Error();
+  await doc.getPage(doc.numPages);
+  return doc.numPages;
+ }catch(err){throw Error(err.name==='PasswordException'?'這份 PDF 需要密碼，目前無法匯入。':'無法讀取 PDF 頁面，請檢查原檔。')}
+ finally{await task.destroy().catch(()=>{})}
+}
+
+// Rasterize a single page at a time, leaving the imported PDF unchanged.
+// Commit a separate gallery only if every page was written.
+function pdfAlbum24(panel,doc,record,signal){
+ const trigger=panel.querySelector('.pdfAlbum24');
+ trigger.disabled=false;
+ trigger.onclick=()=>{
+  popup('整份 PDF 轉圖集','<div class="scMenu23"><strong>'+esc(record.title)+'</strong><p>共 '+doc.numPages+' 頁，將依頁碼另存為 JPEG 圖集。會保留 PDF 原檔，需額外的裝置空間。</p><p role="status">轉換時請保持此頁開啟。</p><button class="convert24">開始轉換</button><button class="cancel24">取消</button></div>');
+  const note=section.querySelector('[role=status]'),start=section.querySelector('.convert24'),cancel=section.querySelector('.cancel24');
+  cancel.onclick=()=>dialog.close();
+  start.onclick=async()=>{
+   start.disabled=true;trigger.disabled=true;
+   const key=crypto.randomUUID(),canvas=document.createElement('canvas');
+   let cache,job,cancelled=false,committed=false;
+   const stop=()=>{cancelled=true;job?.cancel()};
+   const check=()=>{if(cancelled||signal.aborted||!dialog.open||!start.isConnected)throw Error()};
+   dialog.addEventListener('close',stop,{once:true});signal.addEventListener('abort',stop,{once:true});
+   try{
+    cache=await readyPictures();
+    for(let i=1;i<=doc.numPages;i++){
+     check();note.textContent='正在轉換第 '+i+' / '+doc.numPages+' 頁';
+     const page=await doc.getPage(i);
+     check();
+     const bounds=page.getViewport({scale:1});
+     const viewport=page.getViewport({scale:Math.min(2400/Math.max(bounds.width,bounds.height),Math.sqrt(4500000/(bounds.width*bounds.height)))});
+     canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+     job=page.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport});
+     await job.promise;job=null;check();
+     const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.96));
+     if(!image?.size)throw Error();
+     await cache.put(storedPath(key,i-1),new Response(image));
+     page.cleanup();
+    }
+    check();
+    const title=record.title.replace(/\.pdf$/i,'')+' · 圖集';
+    localStorage.setItem(albumPrefix+key,JSON.stringify({key,title,source:'PDF',time:Date.now(),pages:Array(doc.numPages).fill(true)}));
+    committed=true;dialog.close();go(albumHome+'/'+key);
+   }catch{
+    if(!committed&&cache)await discardSet(key,cache).catch(()=>{});
+    if(!cancelled){note.textContent='轉換未完成。請確認剩餘空間及 PDF 是否可讀。已保留原檔。';start.disabled=false}
+   }finally{
+    canvas.width=canvas.height=0;trigger.disabled=false;
+    dialog.removeEventListener('close',stop);signal.removeEventListener('abort',stop);
+   }
+  };
+ };
 }
 function imageType22(b){
  return b instanceof Blob && b.size>0 && b.size<=48*1024*1024 && /^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(b.type);
@@ -197,7 +261,7 @@ function picker22(panel,{items,title,origin,read,close=()=>{}}){
   const chosen=groups[group].filter(x=>selected.has(x));
   if(!chosen.length)return;
   panel.querySelectorAll('button,input').forEach(el=>el.disabled=true);
-  let saved=0,key='';
+  let saved=0,key='',pdfError='';
   const progress=(n,total)=>{note.textContent='處理中 · '+n+' / '+total+'，請保留原分頁。'};
   try{
    if(!group){
@@ -206,7 +270,7 @@ function picker22(panel,{items,title,origin,read,close=()=>{}}){
    }else{
     for(const [i,entry] of chosen.entries()){
      progress(i,chosen.length);
-     try{key=await savePdf22(entry.name,await read(entry),origin);saved++}catch{}
+     try{key=await savePdf22(entry.name,await read(entry),origin);saved++}catch(error){if(chosen.length===1)pdfError=error.message}
     }
    }
   }catch{}
@@ -215,7 +279,7 @@ function picker22(panel,{items,title,origin,read,close=()=>{}}){
   if(saved===chosen.length){
    go(saved===1||!group?albumHome+'/'+key:albumHome);
   }else{
-   note.textContent='已收錄 '+saved+' / '+chosen.length+'。部分檔案可能受原站限制、超過大小上限或空間不足。請在原站下載後匯入。';
+   note.textContent='已收錄 '+saved+' / '+chosen.length+'。'+(pdfError||'部分檔案可能受原站限制、超過大小上限或空間不足。請在原站下載後匯入。');
    cancel.textContent='我的收錄';cancel.disabled=false;submit.hidden=true;
   }
  };
@@ -463,7 +527,7 @@ function albumPage(value){
   const img=row.querySelector('img');
   if(album.kind==='pdf'){
    const badge=document.createElement('b');badge.className='pdfMark22';badge.textContent='PDF';img.replaceWith(badge);
-   row.querySelector('small').textContent='PDF · '+(album.size/1048576).toFixed(2)+' MB · '+new Date(album.time).toLocaleDateString('zh-TW');
+   row.querySelector('small').textContent='PDF · '+(album.pageCount?album.pageCount+' 頁 · ':'')+(album.size/1048576).toFixed(2)+' MB · '+new Date(album.time).toLocaleDateString('zh-TW');
   }else{img.src=storedPath(album.key,album.pages.indexOf(true));img.onerror=()=>img.hidden=true}
   row.firstChild.onclick=()=>go(albumHome+'/'+album.key);
   row.lastChild.onclick=async()=>{
@@ -536,7 +600,49 @@ function receiveBf(){
  }
 }
 
-const scribdDocs=[["803986899", "林襄｜薫 Kaoru", 0, "%E6%9E%97%E8%A5%84-%E6%97%A5%E6%9C%AC%E7%89%881st%E5%AF%AB%E7%9C%9F%E9%9B%86-%E8%96%AB-Kaoru", "https://imgv2-1-f.scribdassets.com/img/document/803986899/111x142/366577a531/1?v=1"], ["1008001430", "陳怡叡 Yuri｜與你，南島寫真", 0, "%E8%88%87%E4%BD%A0-Yuri-%E9%99%B3%E6%80%A1%E5%8F%A1%E7%9A%84%E5%8D%97%E5%B3%B6%E5%AF%AB%E7%9C%9F", "https://imgv2-2-f.scribdassets.com/img/document/1008001430/111x142/fc22dc7c99/1?v=1"], ["875333494", "林莎 × 元元｜友達以上，莎元滿滿", 0, "%E5%8F%8B%E9%81%94%E4%BB%A5%E4%B8%8A-%E8%8E%8E%E5%85%83%E6%BB%BF%E6%BB%BF-%E6%9E%97%E8%8E%8E-x-%E5%85%83%E5%85%83%E5%AF%AB%E7%9C%9F%E6%9B%B8", "https://imgv2-2-f.scribdassets.com/img/document/875333494/111x142/5e1aaabae7/1?v=1"], ["747486447", "元元｜元氣東京", 0, "%E5%85%83%E5%85%83-%E5%85%83%E6%B0%A3%E6%9D%B1%E4%BA%AC%E5%90%B3%E5%A9%95%E5%AE%89%E5%AF%AB%E7%9C%9F%E6%9B%B8", "https://imgv2-2-f.scribdassets.com/img/document/747486447/111x142/f052ce385a/1?v=1"], ["713731796", "林襄 × 黃上晏｜自然系女子旅行", 0, "%E8%87%AA%E7%84%B6%E7%B3%BB%E5%A5%B3%E5%AD%90%E6%97%85%E8%A1%8C-%E6%9E%97%E8%A5%84X%E9%BB%83%E4%B8%8A%E6%99%8F-%E6%80%A7%E6%84%9F%E6%AF%94%E5%9F%BA%E5%B0%BC%E5%AF%AB%E7%9C%9F-151P", "https://imgv2-2-f.scribdassets.com/img/document/713731796/111x142/950035b1a6/1?v=1"], ["825537026", "鄭家純｜泰純了", 0, "%E9%84%AD%E5%AE%B6%E7%B4%94%E6%B3%B0%E5%9C%8B%E5%80%8B%E4%BA%BA%E5%AF%AB%E7%9C%9F%E6%9B%B8-%E6%B3%B0%E7%B4%94%E4%BA%86", "https://imgv2-2-f.scribdassets.com/img/document/825537026/111x142/fb40c2c396/1?v=1"], ["1014785927", "貴貴｜眾望所貴", 0, "%E7%9C%BE%E6%9C%9B%E6%89%80%E8%B2%B4-Z%E5%92%96%E5%B0%8F%E6%A8%A1-%E8%B2%B4%E8%B2%B4%E5%AF%AB%E7%9C%9F%E6%9B%B8-%E9%99%84%E8%B2%B4%E8%B2%B4%E7%95%AB%E7%95%AB%E7%B9%AA%E6%9C%AC-Z%E5%92%96%E5%B0%8F%E6%A8%A1-%E8%B2%B4%E8%B2%B4-Z-Library", "https://imgv2-2-f.scribdassets.com/img/document/1014785927/111x142/f7439727ab/1?v=1"], ["603734183", "鄭家純｜我是 ili", 0, "%E9%9B%9E%E6%8E%92%E5%A6%B9-%E6%88%91%E6%98%AFili%E9%84%AD%E5%AE%B6%E7%B4%94-%E5%AF%AB%E7%9C%9F%E6%9B%B8-%E9%84%AD%E5%AE%B6%E7%B4%94-%E9%9B%9E%E6%8E%92%E5%A6%B9-Popcorn-Publishing-LTD", "https://imgv2-2-f.scribdassets.com/img/document/603734183/111x142/6e12bb891f/1?v=1"], ["1046249725", "斎藤恭代｜Fortuna", 1, "%E6%96%8E%E8%97%A4%E6%81%AD%E4%BB%A3%E5%86%99%E7%9C%9F%E9%9B%86-Fortuna-%E9%80%B1%E3%83%97%E3%83%AC-PHOTO-BOOK-%E3%83%87%E3%82%B8%E3%82%BF%E3%83%AB%E9%99%90%E5%AE%9A", "https://imgv2-1-f.scribdassets.com/img/document/1046249725/111x142/aa0462c1ed/1?v=1"], ["915124661", "天羽希純｜きすみすき", 1, "Apk-tw-Photobook-%E5%A4%A9%E7%BE%BD%E5%B8%8C%E7%B4%94%E5%86%99%E7%9C%9F%E9%9B%86-%E3%81%8D%E3%81%99%E3%81%BF%E3%81%99%E3%81%8D", "https://imgv2-2-f.scribdassets.com/img/document/915124661/111x142/e7161e06a8/1?v=1"], ["865340455", "田中美久｜きみは、うつくしい。", 1, "Photobook-Miku-Tanaka-%E7%94%B0%E4%B8%AD%E7%BE%8E%E4%B9%85-You-are-beautiful-%E3%81%8D%E3%81%BF%E3%81%AF-%E3%81%86%E3%81%A4%E3%81%8F%E3%81%97%E3%81%84", "https://imgv2-1-f.scribdassets.com/img/document/865340455/111x142/e154303242/1?v=1"], ["1046249944", "斎藤恭代｜Real Figure", 1, "%E6%96%8E%E8%97%A4%E6%81%AD%E4%BB%A3-Real-Figure-%E3%83%BC%E6%97%A5%E6%9C%AC%E3%81%AE%E5%A5%B3%E6%80%A7%E3%81%AF%E7%BE%8E%E3%81%97%E3%81%84%E3%83%BC-%E5%85%A8%E3%82%AB%E3%83%83%E3%83%88-FRIDAY%E3%83%87%E3%82%B8%E3%82%BF%E3%83%AB%E5%86%99%E7%9C%9F%E9%9B%86", "https://imgv2-1-f.scribdassets.com/img/document/1046249944/111x142/c339fbf7e5/1?v=1"], ["780138461", "小嶋陽菜｜女の子の神様", 1, "%E6%97%A5%E6%9C%AC%E5%81%B6%E5%83%8F%E5%86%99%E7%9C%9F%E9%9B%86-%E5%B0%8F%E5%B6%8B%E9%99%BD%E8%8F%9C-%E5%A5%B3%E3%81%AE%E5%AD%90%E3%81%AE%E7%A5%9E%E6%A7%98", "https://imgv2-1-f.scribdassets.com/img/document/780138461/111x142/6093b3c008/1?v=1"], ["624347148", "浅倉唯｜イツザイ。", 1, "%E3%83%87%E3%82%B8%E3%82%BF%E3%83%AB%E9%99%90%E5%AE%9A-Yj-Photo-Book-%E6%B5%85%E5%80%89%E5%94%AF%E5%86%99%E7%9C%9F%E9%9B%86-%E3%82%A4%E3%83%84%E3%82%B6%E3%82%A4-%E5%AE%8C%E5%85%A8%E3%82%A2%E3%83%8A%E3%82%B6%E3%83%BC%E3%82%AB%E3%83%83%E3%83%88ver-%E6%B5%85%E5%80%89%E5%94%AF-Takeo-Dec", "https://imgv2-2-f.scribdassets.com/img/document/624347148/111x142/6931a45d7a/1?v=1"], ["802995166", "田中美久｜Temptation", 1, "Miku-Tanaka-%E7%94%B0%E4%B8%AD%E7%BE%8E%E4%B9%85-FLASH%E3%83%86-%E3%82%B7-%E3%82%BF%E3%83%AB%E5%86%99%E7%9C%9F%E9%9B%86-Temptation", "https://imgv2-2-f.scribdassets.com/img/document/802995166/111x142/c041169be0/1?v=1"], ["852542667", "山本梓寫真集", 1, "apk-tw-%E5%B1%B1%E6%9C%AC%E6%A2%93-%E5%AF%AB%E7%9C%9F%E9%9B%86", "https://imgv2-1-f.scribdassets.com/img/document/852542667/111x142/432ca1efe6/1?v=1"], ["843224379", "JKT48｜Heart & Harmony", 2, "JKT48-Heart-Harmony-Digital-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/843224379/111x142/d4c813e88b/1?v=1"], ["566943592", "JKT48｜Handmade With Love", 2, "JKT48-Digital-Photobook-Handmade-With-Love", "https://imgv2-1-f.scribdassets.com/img/document/566943592/111x142/0879da9f47/1?v=1"], ["622670426", "JKT48｜Valentine", 2, "JKT48-be-my-Valentine", "https://imgv2-1-f.scribdassets.com/img/document/622670426/111x142/2fd798a066/1?v=1"], ["847909272", "JKT48｜Smile at Home", 2, "01-JKT48-1st-Digital-Photobook-Smile-at-Home", "https://imgv2-1-f.scribdassets.com/img/document/847909272/111x142/a423d608c1/1?v=1"], ["658674089", "JKT48｜The Librarians", 2, "The-Librarians-JKT48-Digital-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/658674089/111x142/0b60dfe839/1?v=1"], ["841038566", "JKT48｜Wonderland", 2, "JKT48-13th-Anniversary-Concert-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/841038566/111x142/eb94174b49/1?v=1"], ["714041277", "JKT48｜Flowe12ful", 2, "Flowe12ful-JKT48-12th-Anniversary-Concert-Digital-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/714041277/111x142/08a513e726/1?v=1"], ["1019826735", "JKT48｜Raidant Hues", 2, "JKT48-Digital-Photobook-RAIDANT-HUES-JKT48", "https://imgv2-1-f.scribdassets.com/img/document/1019826735/111x142/516947efa4/1?v=1"]],scGroups=['台灣寫真','日本寫真','印尼寫真'];
+function scLaunch24(id){
+ if(!/^[0-9]{2,15}$/.test(id))return scHome;
+ const doc=scribdDocs.find(row=>row[0]===id);
+ return 'https://www.scribd.com/document/'+id+(doc?'/'+doc[3]:'');
+}
+// Only a real file may enter the document library. The embeds and /document/
+// links point to HTML viewers and are never treated as an original PDF.
+function scOriginal24(menu,title){
+ const link=menu.querySelector('.scDirect24');
+ const note=link.querySelector('[role=status]');
+ const address=link.querySelector('input');
+ const submit=link.querySelector('button');
+ const live=controller.signal;
+ link.onsubmit=async e=>{
+  e.preventDefault();e.stopPropagation();
+  let url;
+  try{
+   url=new URL(address.value.trim());
+   if(url.protocol!=='https:'||url.username||url.password)throw Error();
+  }catch{note.textContent='請貼上 HTTPS 檔案網址。';return}
+  if(scRoute(url.href)){note.textContent='這是 Scribd 閱讀頁。請在原站按 Download 下載檔案，再按「匯入圖片或 PDF」。';return}
+  submit.disabled=true;note.textContent='正在檢查檔案…';
+  try{
+   const r=await fetch(url.href,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.any([live,AbortSignal.timeout(45000)])});
+   if(!r.ok||r.status===206||/text\/html/i.test(r.headers.get('content-type')||''))throw Error();
+   if(Number(r.headers.get('content-length'))>maxPdf22){note.textContent='檔案超過 96 MB。';return}
+   const blob=await r.blob();
+   if(live.aborted||!menu.isConnected||!dialog.open)return;
+   const pdf=(await blob.slice(0,5).text())==='%PDF-';
+   if(!pdf&&!imageType22(blob))throw Error();
+   let name=url.pathname.split('/').pop()||'';
+   try{name=decodeURIComponent(name)}catch{}
+   if(!/\.(pdf|png|jpe?g|gif|avif|bmp|webp)$/i.test(name))name=title+(pdf?'.pdf':'');
+   const item={file:blob,name,type:pdf?'pdf':'img'};
+   reset();scrollTo(0,0);
+   const panel=document.createElement('section');main.replaceChildren(panel);
+   picker22(panel,{items:[item],title:name,origin:url.origin,read:directRead22});
+  }catch{note.textContent='未取得可讀的圖片或 PDF。若需登入或網站限制讀取，請先下載再匯入。'}
+  finally{submit.disabled=false}
+ };
+}
+
+const scribdDocs=[["803986899", "林襄｜薫 Kaoru", 0, "%E6%9E%97%E8%A5%84-%E6%97%A5%E6%9C%AC%E7%89%881st%E5%AF%AB%E7%9C%9F%E9%9B%86-%E8%96%AB-Kaoru", "https://imgv2-1-f.scribdassets.com/img/document/803986899/111x142/366577a531/1?v=1"], ["1008001430", "陳怡叡 Yuri｜與你，南島寫真", 0, "%E8%88%87%E4%BD%A0-Yuri-%E9%99%B3%E6%80%A1%E5%8F%A1%E7%9A%84%E5%8D%97%E5%B3%B6%E5%AF%AB%E7%9C%9F", "https://imgv2-2-f.scribdassets.com/img/document/1008001430/111x142/fc22dc7c99/1?v=1", {"pages": 132, "pdfMB": 42.8}], ["875333494", "林莎 × 元元｜友達以上，莎元滿滿", 0, "%E5%8F%8B%E9%81%94%E4%BB%A5%E4%B8%8A-%E8%8E%8E%E5%85%83%E6%BB%BF%E6%BB%BF-%E6%9E%97%E8%8E%8E-x-%E5%85%83%E5%85%83%E5%AF%AB%E7%9C%9F%E6%9B%B8", "https://imgv2-2-f.scribdassets.com/img/document/875333494/111x142/5e1aaabae7/1?v=1"], ["747486447", "元元｜元氣東京", 0, "%E5%85%83%E5%85%83-%E5%85%83%E6%B0%A3%E6%9D%B1%E4%BA%AC%E5%90%B3%E5%A9%95%E5%AE%89%E5%AF%AB%E7%9C%9F%E6%9B%B8", "https://imgv2-2-f.scribdassets.com/img/document/747486447/111x142/f052ce385a/1?v=1"], ["713731796", "林襄 × 黃上晏｜自然系女子旅行", 0, "%E8%87%AA%E7%84%B6%E7%B3%BB%E5%A5%B3%E5%AD%90%E6%97%85%E8%A1%8C-%E6%9E%97%E8%A5%84X%E9%BB%83%E4%B8%8A%E6%99%8F-%E6%80%A7%E6%84%9F%E6%AF%94%E5%9F%BA%E5%B0%BC%E5%AF%AB%E7%9C%9F-151P", "https://imgv2-2-f.scribdassets.com/img/document/713731796/111x142/950035b1a6/1?v=1"], ["825537026", "鄭家純｜泰純了", 0, "%E9%84%AD%E5%AE%B6%E7%B4%94%E6%B3%B0%E5%9C%8B%E5%80%8B%E4%BA%BA%E5%AF%AB%E7%9C%9F%E6%9B%B8-%E6%B3%B0%E7%B4%94%E4%BA%86", "https://imgv2-2-f.scribdassets.com/img/document/825537026/111x142/fb40c2c396/1?v=1"], ["1014785927", "貴貴｜眾望所貴", 0, "%E7%9C%BE%E6%9C%9B%E6%89%80%E8%B2%B4-Z%E5%92%96%E5%B0%8F%E6%A8%A1-%E8%B2%B4%E8%B2%B4%E5%AF%AB%E7%9C%9F%E6%9B%B8-%E9%99%84%E8%B2%B4%E8%B2%B4%E7%95%AB%E7%95%AB%E7%B9%AA%E6%9C%AC-Z%E5%92%96%E5%B0%8F%E6%A8%A1-%E8%B2%B4%E8%B2%B4-Z-Library", "https://imgv2-2-f.scribdassets.com/img/document/1014785927/111x142/f7439727ab/1?v=1"], ["603734183", "鄭家純｜我是 ili", 0, "%E9%9B%9E%E6%8E%92%E5%A6%B9-%E6%88%91%E6%98%AFili%E9%84%AD%E5%AE%B6%E7%B4%94-%E5%AF%AB%E7%9C%9F%E6%9B%B8-%E9%84%AD%E5%AE%B6%E7%B4%94-%E9%9B%9E%E6%8E%92%E5%A6%B9-Popcorn-Publishing-LTD", "https://imgv2-2-f.scribdassets.com/img/document/603734183/111x142/6e12bb891f/1?v=1"], ["1046249725", "斎藤恭代｜Fortuna", 1, "%E6%96%8E%E8%97%A4%E6%81%AD%E4%BB%A3%E5%86%99%E7%9C%9F%E9%9B%86-Fortuna-%E9%80%B1%E3%83%97%E3%83%AC-PHOTO-BOOK-%E3%83%87%E3%82%B8%E3%82%BF%E3%83%AB%E9%99%90%E5%AE%9A", "https://imgv2-1-f.scribdassets.com/img/document/1046249725/111x142/aa0462c1ed/1?v=1"], ["915124661", "天羽希純｜きすみすき", 1, "Apk-tw-Photobook-%E5%A4%A9%E7%BE%BD%E5%B8%8C%E7%B4%94%E5%86%99%E7%9C%9F%E9%9B%86-%E3%81%8D%E3%81%99%E3%81%BF%E3%81%99%E3%81%8D", "https://imgv2-2-f.scribdassets.com/img/document/915124661/111x142/e7161e06a8/1?v=1"], ["865340455", "田中美久｜きみは、うつくしい。", 1, "Photobook-Miku-Tanaka-%E7%94%B0%E4%B8%AD%E7%BE%8E%E4%B9%85-You-are-beautiful-%E3%81%8D%E3%81%BF%E3%81%AF-%E3%81%86%E3%81%A4%E3%81%8F%E3%81%97%E3%81%84", "https://imgv2-1-f.scribdassets.com/img/document/865340455/111x142/e154303242/1?v=1"], ["1046249944", "斎藤恭代｜Real Figure", 1, "%E6%96%8E%E8%97%A4%E6%81%AD%E4%BB%A3-Real-Figure-%E3%83%BC%E6%97%A5%E6%9C%AC%E3%81%AE%E5%A5%B3%E6%80%A7%E3%81%AF%E7%BE%8E%E3%81%97%E3%81%84%E3%83%BC-%E5%85%A8%E3%82%AB%E3%83%83%E3%83%88-FRIDAY%E3%83%87%E3%82%B8%E3%82%BF%E3%83%AB%E5%86%99%E7%9C%9F%E9%9B%86", "https://imgv2-1-f.scribdassets.com/img/document/1046249944/111x142/c339fbf7e5/1?v=1"], ["780138461", "小嶋陽菜｜女の子の神様", 1, "%E6%97%A5%E6%9C%AC%E5%81%B6%E5%83%8F%E5%86%99%E7%9C%9F%E9%9B%86-%E5%B0%8F%E5%B6%8B%E9%99%BD%E8%8F%9C-%E5%A5%B3%E3%81%AE%E5%AD%90%E3%81%AE%E7%A5%9E%E6%A7%98", "https://imgv2-1-f.scribdassets.com/img/document/780138461/111x142/6093b3c008/1?v=1"], ["624347148", "浅倉唯｜イツザイ。", 1, "%E3%83%87%E3%82%B8%E3%82%BF%E3%83%AB%E9%99%90%E5%AE%9A-Yj-Photo-Book-%E6%B5%85%E5%80%89%E5%94%AF%E5%86%99%E7%9C%9F%E9%9B%86-%E3%82%A4%E3%83%84%E3%82%B6%E3%82%A4-%E5%AE%8C%E5%85%A8%E3%82%A2%E3%83%8A%E3%82%B6%E3%83%BC%E3%82%AB%E3%83%83%E3%83%88ver-%E6%B5%85%E5%80%89%E5%94%AF-Takeo-Dec", "https://imgv2-2-f.scribdassets.com/img/document/624347148/111x142/6931a45d7a/1?v=1"], ["802995166", "田中美久｜Temptation", 1, "Miku-Tanaka-%E7%94%B0%E4%B8%AD%E7%BE%8E%E4%B9%85-FLASH%E3%83%86-%E3%82%B7-%E3%82%BF%E3%83%AB%E5%86%99%E7%9C%9F%E9%9B%86-Temptation", "https://imgv2-2-f.scribdassets.com/img/document/802995166/111x142/c041169be0/1?v=1"], ["852542667", "山本梓寫真集", 1, "apk-tw-%E5%B1%B1%E6%9C%AC%E6%A2%93-%E5%AF%AB%E7%9C%9F%E9%9B%86", "https://imgv2-1-f.scribdassets.com/img/document/852542667/111x142/432ca1efe6/1?v=1"], ["843224379", "JKT48｜Heart & Harmony", 2, "JKT48-Heart-Harmony-Digital-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/843224379/111x142/d4c813e88b/1?v=1"], ["566943592", "JKT48｜Handmade With Love", 2, "JKT48-Digital-Photobook-Handmade-With-Love", "https://imgv2-1-f.scribdassets.com/img/document/566943592/111x142/0879da9f47/1?v=1"], ["622670426", "JKT48｜Valentine", 2, "JKT48-be-my-Valentine", "https://imgv2-1-f.scribdassets.com/img/document/622670426/111x142/2fd798a066/1?v=1"], ["847909272", "JKT48｜Smile at Home", 2, "01-JKT48-1st-Digital-Photobook-Smile-at-Home", "https://imgv2-1-f.scribdassets.com/img/document/847909272/111x142/a423d608c1/1?v=1"], ["658674089", "JKT48｜The Librarians", 2, "The-Librarians-JKT48-Digital-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/658674089/111x142/0b60dfe839/1?v=1"], ["841038566", "JKT48｜Wonderland", 2, "JKT48-13th-Anniversary-Concert-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/841038566/111x142/eb94174b49/1?v=1"], ["714041277", "JKT48｜Flowe12ful", 2, "Flowe12ful-JKT48-12th-Anniversary-Concert-Digital-Photobook", "https://imgv2-1-f.scribdassets.com/img/document/714041277/111x142/08a513e726/1?v=1"], ["1019826735", "JKT48｜Raidant Hues", 2, "JKT48-Digital-Photobook-RAIDANT-HUES-JKT48", "https://imgv2-1-f.scribdassets.com/img/document/1019826735/111x142/516947efa4/1?v=1"]],scGroups=['台灣寫真','日本寫真','印尼寫真'];
 const scHome='https://www.scribd.com/docs',scState=new WeakMap();
 function scRoute(value){
  let u;
@@ -599,7 +705,7 @@ function scribdPage(value){
  pager.lastChild.onclick=()=>{state.page++;render();scrollTo(0,0)};
  input.oninput=group.onchange=()=>{state.page=1;state.group=group.value;state.query=input.value;render()};
  site.querySelector('form').onsubmit=e=>{
-  e.preventDefault();
+  e.preventDefault();e.stopPropagation();
   const value=input.value.trim(),route=scRoute(value);
   if(route){state.query='';state.page=1;go(value)}
   else if(grid.childElementCount===1)grid.firstChild.click();
@@ -609,7 +715,7 @@ function scribdPage(value){
 }
 
 // The cross-origin reader exposes neither page images nor PDF bytes.
-// Offer only covers from the displayed catalog, links and user-selected files.
+// Keep the document download and the optional thumbnail separate.
 function scCollector23(site,value,doc,title){
  const saveButton=document.createElement('button');
  saveButton.type='button';saveButton.className='scSave23';saveButton.textContent='收錄';
@@ -623,19 +729,23 @@ function scCollector23(site,value,doc,title){
   const reader=site.classList.contains('scView');
   const bookmarked=db.marks.some(x=>x.url===value);
   popup('收錄到本機','<div class="scMenu23">'+
-   (covers.length?'<button class="scCovers23">'+icon('images')+(reader?'收錄這本的公開封面':'選取本頁封面（'+covers.length+' 張）')+'</button>':'')+
+   (reader?'<strong class="scBook24">'+esc(title)+'</strong>'+(doc?.[5]?'<span class="scMeta24">原站標示 '+doc[5].pages+' 頁 · PDF '+doc[5].pdfMB+' MB</span>':'')+'<a class="scDownload24" rel="noopener noreferrer" target="_blank" href="'+scLaunch24(scRoute(value))+'">'+icon('external-link')+'到 Scribd 查看下載選項 ↗</a><p>若有 Download，請選擇 PDF，下載後回到這裡匯入。只有預覽時無法收錄整本。</p>':'<p>請先點開一本寫真，再按「收錄」查看原站下載方式。</p>')+
    '<input hidden type="file" multiple accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp">'+
-   '<button class="scFiles23">'+icon('files')+'匯入圖片或 PDF</button>'+
+   '<button class="scFiles23">'+icon('files')+'匯入圖片或 PDF</button><p>保留 PDF 原檔。開啟後，可按「轉圖集」將每頁存成圖片。</p>'+
+   '<details><summary>已有 PDF 或圖片的直接網址</summary><form class="scDirect24"><input type="url" aria-label="原檔網址" placeholder="https://…" autocomplete="off" required><button>讀取</button><p role="status"></p></form></details>'+
    (reader?'<button class="scMark23" '+(bookmarked?'disabled':'')+'>'+icon('bookmark')+(bookmarked?'已加入書籤':'將文件網址加入書籤')+'</button>':'')+
    btn("saved19","folder-heart","我的收錄")+
-   '<p>封面不含文件內頁。若 Scribd 提供 PDF 下載，請下載後再匯入。</p></div>');
+   (covers.length?'<button class="scCovers23">'+icon('images')+(reader?'只存封面縮圖':'只選封面縮圖（'+covers.length+' 張）')+'</button>':'')+'</div>');
+  const original=section.querySelector('.scDownload24');
+  if(original)original.onclick=e=>e.stopPropagation();
+  scOriginal24(section.querySelector('.scMenu23'),title);
   const choose=section.querySelector('.scCovers23');
   if(choose)choose.onclick=()=>{
    reset();scrollTo(0,0);
    const panel=document.createElement('section');main.replaceChildren(panel);
-   picker22(panel,{items:covers,title:title+' · 公開封面',origin:new URL(value).origin,read:directRead22});
+   picker22(panel,{items:covers,title:title+' · 封面縮圖',origin:new URL(value).origin,read:directRead22});
   };
-  const input=section.querySelector('input');
+  const input=section.querySelector('input[type=file]');
   section.querySelector('.scFiles23').onclick=()=>{
    input.addEventListener('change',()=>{if(input.files.length){dialog.close();reset();scrollTo(0,0)}},{once:true});
    importLocal22(input);
@@ -762,7 +872,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=23";
+import {topics} from "./pages-index.js?recover=24";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -992,29 +1102,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=23";
-import { isWallImage } from "./taiwan-wall.js?recover=23";
-import { drawShelf } from "./album-shelf.js?recover=23";
-import { swim } from "./swim.js?recover=23";
-import { krContents } from "./kr-toc.js?recover=23";
-import { krKingdom, isKr } from "./kr.js?recover=23";
-import { chapterData, continuous } from "./kr-flow.js?recover=23";
-import { putDirectory, removeHost } from "./offline.js?recover=23";
-import { library } from "./library.js?recover=23";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=23";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=23";
-import { savedManga } from "./saved-manga.js?recover=23";
-import { catalog } from "./catalog.js?recover=23";
-import { fashion } from "./fashion.js?recover=23";
-import { localFilter } from "./engines.js?recover=23";
-import { autocomplete, searchSettings } from "./suggest.js?recover=23";
+} from "./account-sites.js?recover=24";
+import { isWallImage } from "./taiwan-wall.js?recover=24";
+import { drawShelf } from "./album-shelf.js?recover=24";
+import { swim } from "./swim.js?recover=24";
+import { krContents } from "./kr-toc.js?recover=24";
+import { krKingdom, isKr } from "./kr.js?recover=24";
+import { chapterData, continuous } from "./kr-flow.js?recover=24";
+import { putDirectory, removeHost } from "./offline.js?recover=24";
+import { library } from "./library.js?recover=24";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=24";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=24";
+import { savedManga } from "./saved-manga.js?recover=24";
+import { catalog } from "./catalog.js?recover=24";
+import { fashion } from "./fashion.js?recover=24";
+import { localFilter } from "./engines.js?recover=24";
+import { autocomplete, searchSettings } from "./suggest.js?recover=24";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=23";
-import { mountStrip } from "./strip.js?recover=23";
-import { install, showShortcut } from "./install.js?recover=23";
+} from "./paint.js?recover=24";
+import { mountStrip } from "./strip.js?recover=24";
+import { install, showShortcut } from "./install.js?recover=24";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -1030,10 +1140,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=23";
-import { sites } from "./sites.js?recover=23";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=23";
-import { waves } from "./waves.js?recover=23";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=24";
+import { sites } from "./sites.js?recover=24";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=24";
+import { waves } from "./waves.js?recover=24";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -3421,7 +3531,7 @@ if (
 ) {
   t.library = "comics";
   openPage();
- } else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){go(scHome)} else if (location.search === "?read=kr" && !location.hash) {
+ } else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){history.replaceState(history.state,"",location.pathname);go(navigator.onLine?scLaunch24(paramsAtLaunch.get("scribd")):albumHome)} else if (location.search === "?read=kr" && !location.hash) {
   history.replaceState(history.state, "", location.pathname);
   go(krKingdom);
 } else if (location.search === "?read=kingdom" && !location.hash) {
