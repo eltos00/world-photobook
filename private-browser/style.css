@@ -2792,6 +2792,12 @@ dialog:has(.showImages .photoEmpty:not([hidden])) section {
 .bfPager button[data-delta="1"]:enabled,.bfInfo button:enabled{color:white;background:#584fdf}
 .bfForum{scroll-margin-top:130px;padding-bottom:100px}
 @media(prefers-reduced-motion:no-preference){body:has(.bfForum)>header{transition:transform .2s ease-out}}
+.bfGrid img,.bfGrid .bfMissing{display:block;background:#e1e3f6;margin-bottom:8px}
+.bfGrid .bfMissing,.bfForum>button.bfMissing{padding:20px 12px;font-size:14px;text-align:center;border-radius:8px}
+.bfForum>button.bfMissing{display:block;width:100%;margin:8px 0}
+.bfForum.edge11>button.bfMissing{display:block}
+.bfForum [role=status]:empty,.bfForum.edge11>[role=status]{display:none}
+.bfForum[aria-busy=true] [role=status]{color:#4840ba}
 
 .han5[hidden],main[hidden]{display:none!important}.han5 .embeddedBar label{margin-right:auto}.han5 small{padding:8px 15px;color:#535e76}.han5.wide5{position:fixed;inset:0;z-index:5000;height:100dvh!important}
 .rows5>div{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #dadcf4;font-size:14px}.rows5 b{flex:1}.rows5 button,#findChapter{color:#4f47bc;background:#eeefff;border-radius:10px;padding:10px;border:none}#findChapter{width:100%;margin:18px 0 8px}.rows5 a{color:#565b83}

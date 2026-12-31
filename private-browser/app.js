@@ -30,7 +30,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=16";
+import {topics} from "./pages-index.js?recover=17";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -64,11 +64,107 @@ function forumPage(value){
  remember(value,topic?.title||"冰楓論壇");
  function link(path,label){return '<a target="_blank" rel="noopener noreferrer" href="'+esc(host+path)+'">'+label+' ↗</a>'}
  site.addEventListener("click",e=>{if(e.target.closest("a"))e.stopPropagation()});
+ function photoSources(x){
+  return [x.cover && host+x.cover,host+"mplus/mobilepic.php?tid="+x.id,x.images[0] && new URL(x.images[0],host).href].filter(Boolean);
+ }
+ function loadPhoto(img,sources,label,force=false){
+  let i=0;
+  function next(){
+   if(!img.isConnected)return;
+   if(i<sources.length){
+    const src=new URL(sources[i++]);
+    if(force)src.searchParams.set("reload",Date.now());
+    img.src=src.href;
+    return;
+   }
+   img.onload=img.onerror=null;
+   const fallback=document.createElement(img.closest('[data-topic]')?'span':'button');
+   fallback.className="bfMissing";
+   fallback.textContent=fallback.tagName==='SPAN'?'封面暫時無法顯示 · 點選看主題':label+' 未載入 · 點選重試';
+   if(fallback.tagName==='BUTTON')fallback.onclick=()=>{
+    fallback.replaceWith(img);
+    loadPhoto(img,sources,label,true);
+   };
+   img.replaceWith(fallback);
+  }
+  img.alt=label;
+  img.referrerPolicy="no-referrer";
+  img.onerror=next;
+  img.onload=()=>{if(img.naturalWidth<16||img.naturalHeight<16)next()};
+  next();
+ }
+ const validPath=p=>typeof p==='string'&&/^(?:data\/attachment\/forum\/|https:\/\/img\.bingfong\.com\/bingfeng\/forum\/)(?:[\w-]+\/)+[\w.-]+\.(?:jpe?g|png|webp|gif)$/i.test(p);
+ const validRow=x=>x && typeof x.title==="string" && typeof x.id==="string" && /^\d+$/.test(x.id) &&
+   Object.hasOwn(sections,x.section) && (!x.cover||validPath(x.cover)) && Array.isArray(x.images) && x.images.every(validPath);
+ let updating=false;
+ site.refresh=async()=>{
+  if(updating)return;
+  updating=true;
+  const button=site.querySelector('.bfUpdate'),notice=site.querySelector('[role=status]');
+  if(button)button.disabled=true;
+  site.setAttribute("aria-busy","true");
+  notice.textContent="正在重新讀取最新收錄和圖片…";
+  const request=new AbortController();
+  const cancel=()=>request.abort();
+  const timer=setTimeout(cancel,15000);
+  events.signal.addEventListener("abort",cancel,{once:true});
+  try{
+   const response=await fetch('./forum.json?refresh='+Date.now(),{cache:'no-store',credentials:'omit',signal:request.signal});
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(!Array.isArray(data)||!data.length||!data.every(validRow))throw Error();
+   if(!site.isConnected||events.signal.aborted)return;
+   const board=topic?.section||state.section;
+   const rows=data.filter(x=>x.section===board);
+   if(!rows.length)throw Error();
+   const ids=new Set(topics.filter(x=>x.section===board).map(x=>x.id));
+   const count=rows.filter(x=>!ids.has(x.id)).length;
+   const updated=topic && rows.find(x=>x.id===id);
+   if(topic&&!updated)throw Error();
+   topics.splice(0,topics.length,...data);
+   if(topic){
+    renderArticle(updated,true);
+   }else{
+    if(count)state.page=1;
+    render(true);
+   }
+   const now=new Date().toLocaleTimeString("zh-TW",{hour12:false});
+   notice.textContent=now+" 已重新讀取本站收錄"+(!topic&&count?"，新增 "+count+" 篇":"")+"。原站新帖可能較晚收錄。";
+  }catch{
+   notice.textContent="暫時無法更新，已保留目前內容。請稍後再試。";
+  }finally{
+   clearTimeout(timer);
+   events.signal.removeEventListener("abort",cancel);
+   site.removeAttribute("aria-busy");
+   if(button)button.disabled=false;
+   updating=false;
+  }
+ };
+ function renderArticle(row,force=false){
+  site.querySelector("h2").textContent=row.title;
+  site.querySelector(".bfExcerpt").textContent=row.excerpt||"";
+  const count=row.images.length;
+  site.querySelector(".bfCount").innerHTML=(count?'首篇公開附圖 · '+count+' 張':row.cover?'僅收錄公開封面':'未收錄公開附圖')+'　'+link('thread-'+id+'-1-1.html','全文與回覆');
+  const expand=site.querySelector('.bfExpand');
+  expand.hidden=!count&&!row.cover;
+  const old=Array.from(site.querySelectorAll(':scope > img,:scope > .bfMissing'));
+  const paths=count?row.images:(row.cover?[row.cover]:[]);
+  paths.forEach((path,n)=>{
+   const img=document.createElement('img');
+   img.loading="lazy";
+   if(old[n]){
+    if(old[n].naturalWidth>0 && old[n].naturalHeight>0)img.style.aspectRatio='auto '+old[n].naturalWidth+' / '+old[n].naturalHeight;
+    old[n].replaceWith(img);
+   }else site.append(img);
+   loadPhoto(img,[new URL(path,host).href],count?'附圖 '+(n+1):'公開封面',force);
+  });
+  old.slice(paths.length).forEach(el=>el.remove());
+ }
  if(topic){
-  site.innerHTML='<button id="bfReturn">‹ 返回'+topic.section+'</button><h2>'+esc(topic.title)+'</h2><p>'+esc(topic.excerpt||"")+'</p><p>首篇公開附圖 · '+topic.images.length+' 張　'+link('thread-'+id+'-1-1.html','全文與回覆')+'</p>'+topic.images.map(path=>'<img loading="lazy" referrerpolicy="no-referrer" alt="原站附圖" src="'+esc(host+path)+'">').join('');
-  site.querySelector("button").onclick=()=>go(host+sections[topic.section]);
- const expand=document.createElement("button");expand.textContent="全螢幕";expand.className="bfExpand";site.querySelector("h2").before(expand);edgeReader(site,expand);
-  site.querySelectorAll('img').forEach(img=>img.onerror=()=>{img.alt='原站附圖無法載入，請查看原帖'});
+  site.innerHTML='<button id="bfReturn">‹ 返回'+topic.section+'</button><button class="bfExpand">全螢幕</button><h2></h2><p class="bfExcerpt"></p><p class="bfCount"></p><small role="status"></small>';
+  site.querySelector("#bfReturn").onclick=()=>go(host+sections[topic.section]);
+  edgeReader(site,site.querySelector('.bfExpand'));
+  renderArticle(topic);
   return true;
  }
  const state=bfState.get(t)||{section:selected,page:1,query:""};
@@ -80,7 +176,7 @@ function forumPage(value){
  site.innerHTML='<h2>冰楓論壇</h2><nav></nav><input type="search" placeholder="搜尋收錄主題" aria-label="搜尋收錄主題"><div class="bfInfo"><span></span><button class="bfUpdate">更新</button></div><small role="status"></small><div class="bfPager"></div><div class="bfGrid"></div><div class="bfPager"></div>';
  const nav=site.querySelector('nav'),input=site.querySelector('input'),grid=site.querySelector('.bfGrid'),status=site.querySelector('[role=status]'),refresh=site.querySelector('.bfUpdate');
  input.value=state.query;
- function render(){
+ function render(force=false){
   const {section,query}=state;
   const items=topics.filter(x=>x.section===section&&x.title.toLowerCase().includes(query.trim().toLowerCase()));
   const total=Math.max(1,Math.ceil(items.length/size));
@@ -94,58 +190,45 @@ function forumPage(value){
    bar.onclick=e=>{if(!e.target.dataset.delta)return;state.page+=Number(e.target.dataset.delta);render();site.scrollIntoView({block:"start"})};
   }
   grid.classList.toggle("bfList",section!=="圖片牆"&&section!=="表特正咩");
-  grid.innerHTML=items.slice((page-1)*size,page*size).map(x=>'<button data-topic="'+x.id+'">'+(section==="圖片牆"||section==="表特正咩"?'<img loading="lazy" referrerpolicy="no-referrer" alt="" src="'+host+'mplus/mobilepic.php?tid='+x.id+'">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
+  const visible=items.slice((page-1)*size,page*size);
+  const pictures=section==="圖片牆"||section==="表特正咩";
+  grid.innerHTML=visible.map(x=>'<button data-topic="'+x.id+'">'+(pictures?'<img loading="lazy">':'')+esc(x.title)+'<small>'+(x.images.length?x.images.length+' 張附圖':x.cover?'僅公開封面':x.excerpt?'閱讀摘要':'全文見原帖')+'</small></button>').join('')||'沒有符合的主題';
+  if(pictures)grid.querySelectorAll('img').forEach((img,n)=>loadPhoto(img,photoSources(visible[n]),'主題封面',force));
  }
- refresh.onclick=async()=>{
-  refresh.disabled=true;status.textContent="正在檢查本站收錄清單…";
-  try{
-   const response=await fetch('./forum.json',{cache:'no-store',credentials:'omit',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
-   if(!response.ok)throw Error();
-   const data=await response.json();
-   if(!Array.isArray(data)||!data.length||!data.every(x=>typeof x.title==="string"&&/^\d+$/.test(x.id)&&Object.hasOwn(sections,x.section)&&Array.isArray(x.images)&&x.images.every(p=>/^data\/attachment\/forum\/[a-zA-Z0-9/_.-]+$/.test(p))))throw Error();
-   if(!site.isConnected)return;
-   const ids=new Set(topics.filter(x=>x.section===state.section).map(x=>x.id));
-   const count=data.filter(x=>x.section===state.section&&!ids.has(x.id)).length;
-   topics.splice(0,topics.length,...data);
-   if(count)state.page=1;
-   status.textContent=count?'本站新增 '+count+' 篇':'已檢查本站收錄清單，此版面沒有新增主題。';
-   render();
-  }catch{status.textContent="更新失敗，保留原有清單。請檢查網路後重試。"}
-  finally{refresh.disabled=false}
- };
+ refresh.onclick=site.refresh;
  nav.onclick=e=>{if(e.target.tagName==='BUTTON'&&state.section!==e.target.textContent)go(host+sections[e.target.textContent])};
  grid.onclick=e=>{const el=e.target.closest('[data-topic]');if(el)go(host+'thread-'+el.dataset.topic+'-1-1.html')};
  input.oninput=()=>{state.query=input.value;state.page=1;render()};
- status.textContent="更新會檢查本站收錄清單，原站新帖可能延遲。";
+ status.textContent="更新會重新讀取本站收錄，原站新帖可能較晚收錄。";
  render();return true;
 }
 import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=16";
-import { isWallImage } from "./taiwan-wall.js?recover=16";
-import { drawShelf } from "./album-shelf.js?recover=16";
-import { swim } from "./swim.js?recover=16";
-import { krContents } from "./kr-toc.js?recover=16";
-import { krKingdom, isKr } from "./kr.js?recover=16";
-import { chapterData, continuous } from "./kr-flow.js?recover=16";
-import { putDirectory, removeHost } from "./offline.js?recover=16";
-import { library } from "./library.js?recover=16";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=16";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=16";
-import { savedManga } from "./saved-manga.js?recover=16";
-import { catalog } from "./catalog.js?recover=16";
-import { fashion } from "./fashion.js?recover=16";
-import { localFilter } from "./engines.js?recover=16";
-import { autocomplete, searchSettings } from "./suggest.js?recover=16";
+} from "./account-sites.js?recover=17";
+import { isWallImage } from "./taiwan-wall.js?recover=17";
+import { drawShelf } from "./album-shelf.js?recover=17";
+import { swim } from "./swim.js?recover=17";
+import { krContents } from "./kr-toc.js?recover=17";
+import { krKingdom, isKr } from "./kr.js?recover=17";
+import { chapterData, continuous } from "./kr-flow.js?recover=17";
+import { putDirectory, removeHost } from "./offline.js?recover=17";
+import { library } from "./library.js?recover=17";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=17";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=17";
+import { savedManga } from "./saved-manga.js?recover=17";
+import { catalog } from "./catalog.js?recover=17";
+import { fashion } from "./fashion.js?recover=17";
+import { localFilter } from "./engines.js?recover=17";
+import { autocomplete, searchSettings } from "./suggest.js?recover=17";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=16";
-import { mountStrip } from "./strip.js?recover=16";
-import { install, showShortcut } from "./install.js?recover=16";
+} from "./paint.js?recover=17";
+import { mountStrip } from "./strip.js?recover=17";
+import { install, showShortcut } from "./install.js?recover=17";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -161,10 +244,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=16";
-import { sites } from "./sites.js?recover=16";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=16";
-import { waves } from "./waves.js?recover=16";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=17";
+import { sites } from "./sites.js?recover=17";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=17";
+import { waves } from "./waves.js?recover=17";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -1717,7 +1800,13 @@ function action(k) {
     syncStrip();
     return;
   }
-  if (k === "reload" && t.page?.kr) t.refresh = true;
+  if (k === "reload") {
+    navigator.serviceWorker?.getRegistration().then(reg=>reg?.update()).catch(()=>{});
+    const forum=main.querySelector(".bfForum");
+    if(forum?.refresh)return forum.refresh();
+    if(hanPanel&&!hanPanel.hidden){dropHan();main.hidden=false}
+    if(t.page?.kr)t.refresh=true;
+  }
 
   if (k === "kingdom") {
     t.mode = 1;

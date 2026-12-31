@@ -3,15 +3,15 @@ function adUrl13(value){
  const name=new URL(value).hostname.replace(/\.$/,"");
  return adHosts13.some(domain=>name===domain||name.endsWith("."+domain));
 }
-import {albumShelf} from "./album-shelf.js?recover=16";
+import {albumShelf} from "./album-shelf.js?recover=17";
 import {
   shelf,
   alternate,
   mangaDetails,
   sameBookChapter,
   deviceRead,
-} from "./manhuagui.js?recover=16";
-import { filterAds, classify, chapterLinks } from "./reading.js?recover=16";
+} from "./manhuagui.js?recover=17";
+import { filterAds, classify, chapterLinks } from "./reading.js?recover=17";
 export function resolve(s, base) {
   if (!s) return "";
   try {
@@ -64,7 +64,7 @@ async function request(url, image = false, signal) {
 
   const u=new URL(url);if(adUrl13(url))throw Error('已攔截廣告網址');
   if(u.protocol!=="https:"||u.origin===location.origin||u.username||u.password)throw Error("請使用外部 HTTPS 網址");
-  const r=await fetch(u,{credentials:"omit",referrerPolicy:"no-referrer",signal,mode:"cors"}).catch(()=>{throw Error("原站未允許直接讀取或連線失敗，請使用原始模式。")});
+  const r=await fetch(u,{cache:image?"default":"no-cache",credentials:"omit",referrerPolicy:"no-referrer",signal,mode:"cors"}).catch(()=>{throw Error("原站未允許直接讀取或連線失敗，請使用原始模式。")});
   if(!r.ok)throw Error("HTTP "+r.status);
   if(image){
     if(!/^image\/(jpeg|jpg|gif|webp|png|avif)/i.test(r.headers.get("content-type")||""))throw Error("不支援此圖片");
