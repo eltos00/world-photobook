@@ -3084,3 +3084,10 @@ body .bfForum.edge11>.browserHome26:is(:focus-visible,:active){opacity:1}
 .pixGallery28 .primary{width:auto}
 @media(max-width:365px){.pxTools28 button svg{display:none}.pxActions28 button{padding:7px}.pxActions28 .pxSave28{padding:6px 9px}}
 .pxSetup28 .copyPix28:first-of-type{background:#edefff;color:#454199;justify-content:center}
+.link29{padding:14px;background:#f4f5ff;border-radius:15px;line-height:1.55;font-size:14px;color:#40476e}
+.link29 b{color:#20234d;font-size:16px}
+.link29 p{margin:7px 0 10px}
+.link29 ol{padding-left:21px;margin:12px 0}
+.link29 li{margin:6px 0}
+.link29 button{min-height:42px;color:#463db5;background:#e4e6ff;width:100%;white-space:normal}
+.link29 button.install29{background:#524ada;color:white}
