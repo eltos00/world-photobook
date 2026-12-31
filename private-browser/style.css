@@ -2894,3 +2894,10 @@ body .edge11>.edgeExit:focus-visible{outline:3px solid #927cff}
 .album19 small{display:block;color:#6866a0;font-size:13px;margin-top:6px}
 .missing19{padding:22px;text-align:center;background:#eff0fa;color:#636c86}
 .bfForum .collect19[hidden]{display:none}.bfLocal button.bfSourceTool{margin:0 6px 7px 0}.bfLocal button.bfChoose{background:#e1e2fa;color:#413a8e}
+.setup21{line-height:1.65;color:#535b78;font-size:14px}
+.setup21 h3{color:#1b2342;font-size:16px;margin:18px 0 6px}
+.setup21 p{margin:8px 0 13px}
+.setup21 a{display:flex;align-items:center;justify-content:center;gap:7px;padding:11px 8px;background:#eef0ff;border-radius:12px;text-align:center;margin:6px 0}
+.setup21 .get21{background:#554edb;color:#fff;font-size:16px;font-weight:600}
+.demo21{display:flex;align-items:center;gap:12px;background:#f0f2ff;border-radius:12px;padding:12px 14px;color:#464591}
+.demo21 span{margin-left:auto;padding:9px 12px;border-radius:16px;background:#4841cb;color:white;font-weight:600}

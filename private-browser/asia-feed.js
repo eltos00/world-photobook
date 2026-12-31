@@ -1,6 +1,6 @@
-import {jp} from "./pages-index.js?recover=20";
-import { load, extract } from "./core.js?recover=20";
-import { wallCards } from "./taiwan-wall.js?recover=20";
+import {jp} from "./pages-index.js?recover=21";
+import { load, extract } from "./core.js?recover=21";
+import { wallCards } from "./taiwan-wall.js?recover=21";
 
 export async function asiaCards(region, signal) {
   if (region === "tw") {
