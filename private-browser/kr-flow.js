@@ -1,7 +1,7 @@
 const topInset=()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)||0;
-import {playable} from "./offline.js?recover=17";
-import {catalog} from "./pages-index.js?recover=17";
-import { krLoad, krReader, readKrImage } from "./kr.js?recover=17";
+import {playable} from "./offline.js?recover=18";
+import {catalog} from "./pages-index.js?recover=18";
+import { krLoad, krReader, readKrImage } from "./kr.js?recover=18";
 import {
   imageAt,
   putImage,
@@ -9,8 +9,8 @@ import {
   saveVolume,
   pagesAt,
   directoryAt,
-} from "./offline.js?recover=17";
-import { db } from "./db.js?recover=17";
+} from "./offline.js?recover=18";
+import { db } from "./db.js?recover=18";
 
 export async function chapterData(url, signal, refresh = false) {
   const base = url.split(/[?#]/)[0];

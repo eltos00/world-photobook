@@ -3,34 +3,119 @@ function adUrl13(value){
  const name=new URL(value).hostname.replace(/\.$/,"");
  return adHosts13.some(domain=>name===domain||name.endsWith("."+domain));
 }
+// Read only image entries from ordinary ZIP/CBZ files. No filesystem writes or remote loads.
+async function forumFiles(files,signal){
+ const photos=[], MiB=1024*1024;
+ let total=0;
+ const imageName=/\.(?:jpe?g|png|avif|webp|gif)$/i;
+ const invalid=()=>{throw Error('無法讀取這個壓縮檔，請先解壓縮再選取圖片。')};
+ function reserve(size){
+  total+=size;
+  if(!size||size>48*MiB||total>512*MiB||photos.length>=1500)throw Error('圖片檔案過大或張數過多，請分批開啟。');
+ }
+ async function unzip(file){
+  const start=Math.max(0,file.size-65557);
+  const view=async(offset,length)=>new DataView(await file.slice(offset,offset+length).arrayBuffer());
+  const tail=await view(start,file.size-start);
+  let end=tail.byteLength-22;
+  while(end>=0&&(tail.getUint32(end,true)!==0x06054b50||end+22+tail.getUint16(end+20,true)!==tail.byteLength))end--;
+  if(end<0||tail.getUint32(end+4,true))invalid();
+  const count=tail.getUint16(end+10,true),length=tail.getUint32(end+12,true),offset=tail.getUint32(end+16,true);
+  if(count>4096||length>8*MiB||offset+length>start+end)invalid();
+  const dir=await view(offset,length),decoder=new TextDecoder();
+  let pos=0;
+  for(let n=0;n<count;n++){
+   signal.throwIfAborted();
+   if(pos+46>length||dir.getUint32(pos,true)!==0x02014b50)invalid();
+   const short=i=>dir.getUint16(pos+i,true),int=i=>dir.getUint32(pos+i,true);
+   const encrypted=short(8)&1,method=short(10),packed=int(20),size=int(24),local=int(42);
+   const nameLength=short(28),from=pos+46;
+   pos=from+nameLength+short(30)+short(32);
+   if(pos>length)invalid();
+   const name=decoder.decode(new Uint8Array(dir.buffer,from,nameLength));
+   if(!imageName.test(name)||/(^|\/)(__MACOSX\/|\._)/.test(name))continue;
+   if(encrypted)throw Error('請先在裝置上解開加密壓縮檔，再選取圖片。');
+   reserve(size);
+   if(packed>50*MiB||local+30>offset||![0,8].includes(method))invalid();
+   const header=await view(local,30);
+   const base=local+30+header.getUint16(26,true)+header.getUint16(28,true);
+   if(header.getUint32(0,true)!==0x04034b50||base+packed>offset)invalid();
+   const packedFile=file.slice(base,base+packed);
+   let blob=packedFile;
+   if(method===8){
+    if(!globalThis.DecompressionStream)invalid();
+    const stream=packedFile.stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    const parts=[];let bytes=0;
+    for await(const chunk of stream){
+     signal.throwIfAborted();
+     bytes+=chunk.length;
+     if(bytes>size)invalid();
+     parts.push(chunk);
+    }
+    blob=new Blob(parts);
+   }
+   if(blob.size!==size)invalid();
+   photos.push({name,blob});
+  }
+ }
+ for(const file of files){
+  if(/\.(zip|cbz)$/i.test(file.name))await unzip(file);
+  else if(imageName.test(file.name)){
+   reserve(file.size);
+   photos.push({name:file.name,blob:file});
+  }
+ }
+ if(!photos.length)throw Error('找不到可讀取的圖片，請選擇圖片或含有圖片的 ZIP 檔。');
+ const order=new Intl.Collator('zh-Hant',{numeric:true,sensitivity:'base'});
+ return photos.sort((a,b)=>order.compare(a.name,b.name));
+}
 function edgeReader(panel,button){
  const exit=document.createElement('button');
  exit.className='edgeExit';exit.type='button';exit.title='退出全螢幕';
  exit.setAttribute('aria-label',exit.title);
  exit.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6"/></svg>';
  panel.append(exit);
- let native=false;
+ function visiblePhoto(){
+   if(!panel.classList.contains("bfForum"))return null;
+   const top=panel.classList.contains('edge11')?0:document.querySelector('body>header')?.offsetHeight||0;
+   for(const img of panel.querySelectorAll(':scope > img')){
+     const rect=img.getBoundingClientRect();
+     if(rect.bottom>top)return {img,fraction:Math.max(0,(top-rect.top)/rect.height)};
+   }
+ }
  function restore(){
-   native=false;
+   if(!panel.classList.contains('edge11'))return;
+   const anchor=visiblePhoto();
    panel.classList.remove('edge11');
+   if(anchor){
+    panel.scrollTop=0;
+    const rect=anchor.img.getBoundingClientRect();
+    const bar=document.querySelector('body>header')?.offsetHeight||0;
+    if(anchor.fraction===0&&anchor.img===panel.querySelector(':scope > img'))window.scrollTo(0,0);
+    else window.scrollBy(0,rect.top+rect.height*anchor.fraction-bar);
+   }
    requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));
  }
  panel.addEventListener('fullscreenchange',()=>{
-   if(document.fullscreenElement===panel)native=true;
-   else if(panel.classList.contains("edge11"))restore();
+   if(document.fullscreenElement!==panel)restore();
  });
  exit.onclick=async()=>{
    if(document.fullscreenElement===panel)await document.exitFullscreen().catch(()=>{});
    restore();
  };
  button.onclick=async()=>{
+   const anchor=visiblePhoto();
    panel.classList.add('edge11');
+   if(anchor){
+    const rect=anchor.img.getBoundingClientRect();
+    panel.scrollTop+=rect.top+rect.height*anchor.fraction;
+   }
    if(!document.fullscreenEnabled||!panel.requestFullscreen)return;
    try{await panel.requestFullscreen({navigationUI:'hide'})}
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=17";
+import {topics} from "./pages-index.js?recover=18";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -73,7 +158,7 @@ function forumPage(value){
    if(!img.isConnected)return;
    if(i<sources.length){
     const src=new URL(sources[i++]);
-    if(force)src.searchParams.set("reload",Date.now());
+    if(force&&src.protocol==="https:")src.searchParams.set("reload",Date.now());
     img.src=src.href;
     return;
    }
@@ -140,31 +225,73 @@ function forumPage(value){
    updating=false;
   }
  };
+ let localUrls=[],activeTopic=topic;
+ function releaseFiles(){
+  localUrls.forEach(src=>URL.revokeObjectURL(src));
+  localUrls=[];
+ }
  function renderArticle(row,force=false){
+  activeTopic=row;
   site.querySelector("h2").textContent=row.title;
   site.querySelector(".bfExcerpt").textContent=row.excerpt||"";
-  const count=row.images.length;
-  site.querySelector(".bfCount").innerHTML=(count?'首篇公開附圖 · '+count+' 張':row.cover?'僅收錄公開封面':'未收錄公開附圖')+'　'+link('thread-'+id+'-1-1.html','全文與回覆');
+  const local=localUrls.length>0,count=row.images.length;
+  const summary=local?'本機圖片 · '+localUrls.length+' 張':count?'首篇公開附圖 · '+count+' 張':row.cover?'僅收錄公開封面':'未收錄公開附圖';
+  site.querySelector(".bfCount").innerHTML=summary+'　'+link('thread-'+id+'-1-1.html','全文與回覆');
+  const advertised=Number(row.title.match(/(\d+)\s*[pP張]/)?.[1]||0);
+  const fragment=advertised>count;
+  const controls=site.querySelector('.bfLocal');
+  controls.hidden=!local&&!count&&!row.cover&&!advertised;
+  controls.classList.toggle('bfLimited',!local&&(fragment||count<2));
+  controls.querySelector('.bfSource').hidden=!local;
+  controls.querySelector('small').textContent=local?'依檔名排序，僅在本機開啟。離開這篇文章後會釋放檔案。':
+   (fragment?'標題標示 '+advertised+' 張，本站只收錄 '+count+' 張公開附圖。':'')+
+   (fragment||count<2?'原站登入狀態無法共用。已下載的圖片可在這裡開啟。':'已下載的圖片也可以在這裡連續觀看。');
   const expand=site.querySelector('.bfExpand');
-  expand.hidden=!count&&!row.cover;
+  const paths=local?localUrls:count?row.images:(row.cover?[row.cover]:[]);
+  expand.hidden=!paths.length;
   const old=Array.from(site.querySelectorAll(':scope > img,:scope > .bfMissing'));
-  const paths=count?row.images:(row.cover?[row.cover]:[]);
   paths.forEach((path,n)=>{
    const img=document.createElement('img');
-   img.loading="lazy";
+   img.loading=n===0?'eager':'lazy';
+   img.decoding='async';
    if(old[n]){
-    if(old[n].naturalWidth>0 && old[n].naturalHeight>0)img.style.aspectRatio='auto '+old[n].naturalWidth+' / '+old[n].naturalHeight;
+    if(force&&old[n].naturalWidth>0&&old[n].naturalHeight>0)img.style.aspectRatio='auto '+old[n].naturalWidth+' / '+old[n].naturalHeight;
     old[n].replaceWith(img);
-   }else site.append(img);
-   loadPhoto(img,[new URL(path,host).href],count?'附圖 '+(n+1):'公開封面',force);
+   }else controls.before(img);
+   loadPhoto(img,[new URL(path,host).href],local?'本機圖片 '+(n+1):count?'附圖 '+(n+1):'公開封面',force);
   });
   old.slice(paths.length).forEach(el=>el.remove());
  }
  if(topic){
-  site.innerHTML='<button id="bfReturn">‹ 返回'+topic.section+'</button><button class="bfExpand">全螢幕</button><h2></h2><p class="bfExcerpt"></p><p class="bfCount"></p><small role="status"></small>';
+  site.innerHTML='<div class="bfTools"><button id="bfReturn">‹ 返回'+topic.section+'</button><button class="bfExpand">全螢幕</button></div><h2></h2><p class="bfExcerpt"></p><p class="bfCount"></p><small role="status"></small><div class="bfLocal"><small></small><input type="file" multiple hidden accept=".jpg,.jpeg,.webp,.png,.gif,.avif,.zip,.cbz"><button class="bfChoose">開啟圖片或 ZIP</button><button class="bfSource" hidden>回原帖附圖</button><div class="bfLocalError" role="alert"></div></div>';
   site.querySelector("#bfReturn").onclick=()=>go(host+sections[topic.section]);
-  edgeReader(site,site.querySelector('.bfExpand'));
+  const expand=site.querySelector('.bfExpand'),pick=site.querySelector('.bfChoose'),files=site.querySelector('.bfLocal input'),error=site.querySelector('.bfLocalError');
+  edgeReader(site,expand);
+  events.signal.addEventListener('abort',releaseFiles,{once:true});
+  pick.onclick=()=>files.click();
+  files.onchange=async()=>{
+   if(!files.files.length)return;
+   pick.disabled=true;pick.textContent='讀取中…';error.textContent='';
+   try{
+    const photos=await forumFiles(Array.from(files.files),events.signal);
+    if(events.signal.aborted||!site.isConnected)return;
+    releaseFiles();
+    localUrls=photos.map(x=>URL.createObjectURL(x.blob));
+    renderArticle(activeTopic);
+    if(!site.classList.contains('edge11'))expand.click();
+    site.scrollTop=0;
+   }catch(e){
+    error.textContent=/^[\u4e00-\u9fff]/.test(e.message)?e.message:'無法開啟，請先解壓縮再選取圖片。';
+   }finally{files.value='';pick.disabled=false;pick.textContent='開啟圖片或 ZIP'}
+  };
+  site.querySelector('.bfSource').onclick=()=>{
+   releaseFiles();error.textContent='';renderArticle(activeTopic);site.scrollIntoView();
+  };
+  site.addEventListener('click',e=>{
+   if(e.target.matches('img')&&(!site.classList.contains('edge11')||!document.fullscreenElement))expand.click();
+  });
   renderArticle(topic);
+  if(!expand.hidden&&navigator.userActivation?.isActive!==false)expand.click();
   return true;
  }
  const state=bfState.get(t)||{section:selected,page:1,query:""};
@@ -206,29 +333,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=17";
-import { isWallImage } from "./taiwan-wall.js?recover=17";
-import { drawShelf } from "./album-shelf.js?recover=17";
-import { swim } from "./swim.js?recover=17";
-import { krContents } from "./kr-toc.js?recover=17";
-import { krKingdom, isKr } from "./kr.js?recover=17";
-import { chapterData, continuous } from "./kr-flow.js?recover=17";
-import { putDirectory, removeHost } from "./offline.js?recover=17";
-import { library } from "./library.js?recover=17";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=17";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=17";
-import { savedManga } from "./saved-manga.js?recover=17";
-import { catalog } from "./catalog.js?recover=17";
-import { fashion } from "./fashion.js?recover=17";
-import { localFilter } from "./engines.js?recover=17";
-import { autocomplete, searchSettings } from "./suggest.js?recover=17";
+} from "./account-sites.js?recover=18";
+import { isWallImage } from "./taiwan-wall.js?recover=18";
+import { drawShelf } from "./album-shelf.js?recover=18";
+import { swim } from "./swim.js?recover=18";
+import { krContents } from "./kr-toc.js?recover=18";
+import { krKingdom, isKr } from "./kr.js?recover=18";
+import { chapterData, continuous } from "./kr-flow.js?recover=18";
+import { putDirectory, removeHost } from "./offline.js?recover=18";
+import { library } from "./library.js?recover=18";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=18";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=18";
+import { savedManga } from "./saved-manga.js?recover=18";
+import { catalog } from "./catalog.js?recover=18";
+import { fashion } from "./fashion.js?recover=18";
+import { localFilter } from "./engines.js?recover=18";
+import { autocomplete, searchSettings } from "./suggest.js?recover=18";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=17";
-import { mountStrip } from "./strip.js?recover=17";
-import { install, showShortcut } from "./install.js?recover=17";
+} from "./paint.js?recover=18";
+import { mountStrip } from "./strip.js?recover=18";
+import { install, showShortcut } from "./install.js?recover=18";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -244,10 +371,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=17";
-import { sites } from "./sites.js?recover=17";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=17";
-import { waves } from "./waves.js?recover=17";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=18";
+import { sites } from "./sites.js?recover=18";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=18";
+import { waves } from "./waves.js?recover=18";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
