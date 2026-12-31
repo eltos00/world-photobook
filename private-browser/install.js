@@ -23,7 +23,7 @@ window.addEventListener("installstatechange", refresh);
 document.addEventListener("fullscreenchange", refresh);
 if ("serviceWorker" in navigator)
   navigator.serviceWorker
-    .register("./sw.js?recover=21", { updateViaCache: "none" })
+    .register("./sw.js?recover=22", { updateViaCache: "none" })
     .catch(() => {
       state.workerError = true;
       const message = document.getElementById("installError");

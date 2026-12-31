@@ -1,3 +1,322 @@
+// Only explicit, visible media elements and links. Never inspect page scripts,
+// cookies, form values, canvas-based viewers, or child browsing contexts.
+function mediaOnPage(root,base,live){
+ const entries=new Map();
+ function add(raw,type,caption=''){
+  if(!raw||entries.size>=1500)return;
+  let u;try{u=new URL(raw,base)}catch{return}
+  if(u.username||u.password||!['https:','http:','blob:','data:'].includes(u.protocol))return;
+  if(u.protocol==='data:'&&!/^data:(image\/(?:jpe?g|png|gif|webp|avif|bmp)|application\/pdf)[;,]/i.test(raw))return;
+  if(u.protocol==='blob:'&&u.origin!==new URL(base).origin)return;
+  u.hash='';
+  if(entries.has(u.href))return;
+  let name=caption.trim()||(!/^blob:|^data:/.test(u.href)?u.pathname.split('/').pop():'');
+  try{name=decodeURIComponent(name)}catch{}
+  entries.set(u.href,{url:u.href,type,name:(name||(type==='pdf'?'PDF 文件':'圖片 '+(entries.size+1))).slice(0,115)});
+ }
+ for(const el of root.querySelectorAll('img,a[href],embed,object,iframe,video[poster],[style*="background"]')){
+  if(el.closest('[hidden],[aria-hidden="true"],noscript,template'))continue;
+  if(live&&(!el.getClientRects().length||getComputedStyle(el).visibility==='hidden'||(el.checkVisibility&&!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))))continue;
+  const attr=k=>el.getAttribute(k)||'';
+  if(el.tagName==='IMG'){
+   if(live&&el.complete&&el.naturalWidth>0&&Math.min(el.naturalWidth,el.naturalHeight)<16)continue;
+   add((live&&el.currentSrc)||attr('src')||attr('data-src'),'img',attr('alt'));
+  }else if(el.tagName==='VIDEO')add(attr('poster'),'img');
+  else if(['A','IFRAME','OBJECT','EMBED'].includes(el.tagName)){
+   const url=attr('href')||attr('data')||attr('src');
+   if(/\.pdf(?:[?#]|$)/i.test(url)||/^application\/pdf/i.test(attr('type'))||/\.pdf$/i.test(attr('download'))||/^(?:data:application\/pdf|blob:)/i.test(url)&&/pdf/i.test(el.textContent+attr('title'))||/[?&](?:format|type|file)=[^&#]*pdf(?:&|$)/i.test(url))
+    add(url,'pdf',attr('download')||attr('title')||el.textContent);
+  }
+  const bg=el.style?.backgroundImage||'';
+  for(const m of bg.matchAll(/url\(["']?([^"')]+)["']?\)/g))add(m[1],'img');
+ }
+ if(live&&document.contentType==='application/pdf')add(base,'pdf',document.title);
+ return [...entries.values()];
+}
+const maxPdf22=96*1024*1024;
+async function savePdf22(name,file,source){
+ if(!(file instanceof Blob)||file.size>maxPdf22||(await file.slice(0,5).text())!=='%PDF-')throw Error('沒有取得可儲存的 PDF，請選擇本機 PDF 檔案。');
+ const cache=await caches.open(albumCache),key=crypto.randomUUID(),path=storedPath(key,0);
+ const record={key,kind:'pdf',title:name.slice(0,160)||'PDF 文件',source,pages:[true],time:Date.now(),size:file.size};
+ await cache.put(path,new Response(file,{headers:{'Content-Type':'application/pdf'}}));
+ try{localStorage.setItem(albumPrefix+key,JSON.stringify(record))}
+ catch(e){await cache.delete(path);throw e}
+ return key;
+}
+async function pdfReader22(panel,a,signal){
+ panel.className='saved19 pdf22';
+ panel.innerHTML='<div class="pdfTitle22"><button class="pdfBack22" aria-label="回到我的收錄">'+icon('arrow-left')+'</button><b>'+esc(a.title)+'</b><button class="pdfDownload22" aria-label="下載 PDF" disabled>'+icon('download')+'</button></div><div class="pdfBar22"><button aria-label="上一頁">'+icon('chevron-left')+'</button><input type="number" min="1" value="1" inputmode="numeric" aria-label="跳至頁碼"><span>/ …</span><button aria-label="下一頁">'+icon('chevron-right')+'</button><button aria-label="縮放">100%</button></div><p role="status">正在開啟 PDF…</p><div class="pdfCanvas22"><canvas aria-label="PDF 頁面"></canvas></div>';
+ icons();
+ const resizePanel=()=>{panel.style.height=Math.max(260,innerHeight-(document.querySelector('body>header')?.offsetHeight||0))+'px'};
+ resizePanel();window.addEventListener('resize',resizePanel,{signal});
+ const status=panel.querySelector('[role=status]'),wrap=panel.querySelector('.pdfCanvas22'),canvas=wrap.firstChild;
+ const [back,download,prev,next,zoom]=panel.querySelectorAll('button');
+ const input=panel.querySelector('input');
+ back.onclick=()=>go(albumHome);
+ prev.disabled=next.disabled=zoom.disabled=input.disabled=true;
+ let task,render,doc,scale=1,page=1,generation=0,local;
+ signal.addEventListener('abort',()=>{
+  generation++;render?.cancel();task?.destroy().catch(()=>{});if(local)URL.revokeObjectURL(local)
+ },{once:true});
+ try{
+  const res=await (await caches.open(albumCache)).match(storedPath(a.key,0));
+  if(!res)throw Error();
+  const blob=await res.blob();
+  if(signal.aborted)return;
+  local=URL.createObjectURL(blob);
+  download.disabled=false;
+  download.onclick=()=>{
+   const aTag=document.createElement('a');aTag.download=a.title.replace(/\.pdf$/i,'')+'.pdf';aTag.href=local;aTag.click();
+  };
+  const pdf=await import('./pdf.min.js');
+  pdf.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.min.js',import.meta.url).href;
+  const data=await blob.arrayBuffer();
+  if(signal.aborted)return;
+  task=pdf.getDocument({data,isEvalSupported:false,enableXfa:false,useSystemFonts:true,useWasm:false});
+  doc=await task.promise;
+  if(signal.aborted)return;
+  panel.querySelector('.pdfBar22 span').textContent='/ '+doc.numPages;
+  input.max=doc.numPages;zoom.disabled=input.disabled=false;
+  const draw=async n=>{
+   const serial=++generation;
+   render?.cancel();
+   page=Math.min(doc.numPages,Math.max(1,parseInt(n)||1));input.value=page;
+   prev.disabled=page===1;next.disabled=page===doc.numPages;
+   status.hidden=false;status.textContent='載入第 '+page+' 頁…';
+   try{
+    const sheet=await doc.getPage(page);
+    if(serial!==generation)return;
+    const raw=sheet.getViewport({scale:1});
+    const width=Math.max(220,wrap.clientWidth)*scale;
+    const pixelScale=Math.min(width*Math.min(devicePixelRatio||1,2)/raw.width,Math.sqrt(10000000/(raw.width*raw.height)),8192/Math.max(raw.width,raw.height));
+    const viewport=sheet.getViewport({scale:pixelScale});
+    canvas.width=Math.floor(viewport.width);canvas.height=Math.floor(viewport.height);
+    canvas.style.width=width+'px';
+    wrap.scrollTo(0,0);
+    render=sheet.render({canvasContext:canvas.getContext('2d'),viewport});
+    await render.promise;
+    if(serial===generation)status.hidden=true;
+    sheet.cleanup();
+   }catch{if(serial===generation)status.textContent='此頁無法顯示。可按右上角下載原檔。'}
+  };
+  prev.onclick=()=>draw(page-1);next.onclick=()=>draw(page+1);
+  input.onchange=()=>draw(input.value);input.onkeydown=e=>{if(e.key==='Enter')input.blur()};
+  zoom.onclick=()=>{scale=scale===1?1.5:scale===1.5?2:1;zoom.textContent=(scale*100)+'%';draw(page)};
+  let resizeTimer;
+  window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(!signal.aborted)draw(page)},180)},{signal});
+  await draw(1);
+ }catch(e){if(!signal.aborted)status.textContent=local?'無法預覽這份 PDF，請按右上角下載原檔。':'找不到本機檔案，請重新匯入。'}
+}
+function imageType22(b){
+ return b instanceof Blob && b.size>0 && b.size<=48*1024*1024 && /^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(b.type);
+}
+function publicImage22(raw){
+ if(typeof raw!=='string'||raw.length>3000)return '';
+ try{
+  const u=new URL(raw);
+  if(u.protocol!=='https:'||u.search||u.hash||u.port||u.username||u.password||u.origin===location.origin||! /\.[a-z]{2,}$/i.test(u.hostname)||/\.(local|internal|localhost|test)$/i.test(u.hostname)||! /\.(gif|webp|bmp|png|jpe?g|avif)$/i.test(u.pathname))return '';
+  return u.href;
+ }catch{return ''}
+}
+function receive22(){
+ const sender=window.opener;
+ let origin='';
+ try{origin=new URL(decodeURIComponent(location.hash.slice(1))).origin}catch{}
+ history.replaceState(history.state,'',location.pathname);
+ reset();chrome();
+ const panel=document.createElement('section');panel.className='saved19';main.replaceChildren(panel);
+ panel.innerHTML='<h2>網頁收錄</h2><p>正在連接原分頁…</p>'+btn('saved19','images','我的收錄');
+ icons();
+ const signal=controller.signal;
+ const fail=()=>{panel.querySelector('p').textContent='無法連接原分頁。請保持原分頁開啟，或下載後在「我的收錄」匯入檔案。'};
+ if(!sender||!/^https?:\/\//.test(origin)||origin===location.origin){fail();return}
+ const timeout=setTimeout(()=>{removeEventListener('message',listen);fail()},16000);
+ function listen(e){
+  if(!e.isTrusted||e.origin!==origin||e.source!==sender||e.data?.type!=='pb-media-list'||e.ports.length!==1)return;
+  clearTimeout(timeout);removeEventListener('message',listen);
+  window.opener=null;
+  const port=e.ports[0],{items,title}=e.data;
+  if(!Array.isArray(items)||items.length>1500||!items.every(o=>o&&['img','pdf'].includes(o.type)&&typeof o.name==='string'&&o.name.length<=120)){fail();port.close();return}
+  const pending=new Map();
+  port.onmessage=({data})=>pending.get(data?.n)?.(data);
+  function read(entry){
+   return new Promise(resolve=>{
+    const n=entry.index;
+    const timer=setTimeout(()=>finish({}),35000);
+    function finish(data){
+     clearTimeout(timer);pending.delete(n);
+     if(entry.type==='pdf')resolve(data.blob);
+     else if(imageType22(data.blob))resolve(new Response(data.blob));
+     else{
+      const url=publicImage22(data.publicImage);
+      resolve(url?fetch(url,{mode:'no-cors',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)}):null);
+     }
+    }
+    pending.set(n,finish);port.postMessage({n});
+   });
+  }
+  let closed=false;
+  function close(saved){if(!closed){closed=true;port.postMessage({done:true,saved});port.close()}}
+  signal.addEventListener('abort',()=>close(0),{once:true});
+  picker22(panel,{items:items.map((o,index)=>({...o,index})),title:String(title||new URL(origin).hostname).slice(0,160),origin,read,close});
+ }
+ addEventListener('message',listen,{signal});
+ sender.postMessage('pb-media-ready',origin);
+}
+function picker22(panel,{items,title,origin,read,close=()=>{}}){
+ panel.className='saved19 picker22';
+ const groups=['img','pdf'].map(type=>items.filter(x=>x.type===type));
+ const selected=new Set(items);
+ let group=groups[0].length?0:1;
+ panel.innerHTML='<div class="scHeading">'+icon('bookmark-plus')+'<h1>收錄到本機</h1></div><p class="source22">'+esc(title)+'<br><small>'+esc(origin)+'</small></p><div class="choice22"><button>圖片（'+groups[0].length+'）</button><button>PDF（'+groups[1].length+'）</button></div><div class="pickTop22"><b></b><button></button></div><div class="files22"></div><p role="status">只儲存勾選項目。完成前請保留原分頁。</p><div class="pickActions22"><button>取消</button><button class="primary"></button></div>';
+ icons();
+ const tabs=[...panel.querySelectorAll('.choice22 button')],toggle=panel.querySelector('.pickTop22 button'),list=panel.querySelector('.files22');
+ const [cancel,submit]=panel.querySelectorAll('.pickActions22 button'),note=panel.querySelector('[role=status]');
+ cancel.onclick=()=>{close(0);go(albumHome)};
+ function sync(){
+  const all=groups[group].every(x=>selected.has(x));
+  const count=groups[group].filter(x=>selected.has(x)).length;
+  panel.querySelector('.pickTop22 b').textContent='已選 '+count+' / '+groups[group].length;
+  toggle.textContent=all?'取消全選':'全選';
+  submit.disabled=!count;submit.textContent='收錄 '+count+(group?' 份 PDF':' 張圖片');
+ }
+ function render(){
+  tabs.forEach((b,i)=>{b.disabled=!groups[i].length;b.setAttribute('aria-pressed',String(i===group))});
+  list.replaceChildren();
+  groups[group].forEach((entry,i)=>{
+   const label=document.createElement('label');
+   label.innerHTML='<input type="checkbox"><small>'+(i+1)+'</small><span>'+esc(entry.name)+'</span>';
+   const box=label.firstChild;box.checked=selected.has(entry);
+   box.onchange=()=>{if(box.checked)selected.add(entry);else selected.delete(entry);sync()};
+   list.append(label);
+  });sync();
+ }
+ toggle.onclick=()=>{const all=groups[group].every(x=>selected.has(x));for(const x of groups[group])if(all)selected.delete(x);else selected.add(x);render()};
+ tabs.forEach((b,i)=>b.onclick=()=>{group=i;render()});render();
+ submit.onclick=async()=>{
+  const chosen=groups[group].filter(x=>selected.has(x));
+  if(!chosen.length)return;
+  panel.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+  let saved=0,key='';
+  const progress=(n,total)=>{note.textContent='處理中 · '+n+' / '+total+'，請保留原分頁。'};
+  try{
+   if(!group){
+    const r=await saveSet(title,origin,chosen,progress,{media:read});
+    saved=r.saved;key=r.key;
+   }else{
+    for(const [i,entry] of chosen.entries()){
+     progress(i,chosen.length);
+     try{key=await savePdf22(entry.name,await read(entry),origin);saved++}catch{}
+    }
+   }
+  }catch{}
+  close(saved);
+  if(!panel.isConnected)return;
+  if(saved===chosen.length){
+   go(saved===1||!group?albumHome+'/'+key:albumHome);
+  }else{
+   note.textContent='已收錄 '+saved+' / '+chosen.length+'。部分檔案可能受原站限制、超過大小上限或空間不足。請在原站下載後匯入。';
+   cancel.textContent='我的收錄';cancel.disabled=false;submit.hidden=true;
+  }
+ };
+}
+async function directRead22(entry){
+ if(entry.file)return entry.type==='pdf'?entry.file:new Response(entry.file);
+ const opt={credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(25000)};
+ if(entry.type==='img')return fetch(entry.url,{...opt,mode:'no-cors'});
+ const r=await fetch(entry.url,opt);
+ if(!r.ok)throw Error();
+ return r.blob();
+}
+function importLocal22(input){
+ input.onchange=()=>{
+  const items=Array.from(input.files).filter(f=>/\.pdf$/i.test(f.name)||imageType22(f)).map(file=>({type:/\.pdf$/i.test(file.name)?'pdf':'img',name:file.name,file}));
+  input.value='';
+  if(!items.length){toast('請選擇 PDF 或圖片檔案');return}
+  const panel=document.createElement('section');main.replaceChildren(panel);
+  picker22(panel,{items,title:items[0].name,origin:'本機檔案',read:directRead22});
+ };
+ input.click();
+}
+function setupCollector(){
+ const firefox=/Firefox\//.test(navigator.userAgent);
+ const mobile=/Android/i.test(navigator.userAgent);
+ popup('設定全站收錄','<div class="setup21 setup22"><div class="demo21">'+icon('files')+'<b>網頁圖片與 PDF</b><span>收錄</span></div>'+
+ '<p>在平常開網站的瀏覽器設定一次。舊版冰楓腳本只支援冰楓，需另外安裝全站版。</p>'+
+ '<h3>1　確認有腳本管理器</h3>'+
+ (mobile&&!firefox?'<p>若在 Brave 只看到程式碼，請用 Android 版 Firefox 開啟這個設定頁，完成以下兩步。</p><button class="copy22">複製設定頁網址</button>':'')+
+ '<a href="https://addons.mozilla.org/zh-TW/firefox/addon/violentmonkey/">Firefox · 安裝 Violentmonkey ↗</a>'+
+ '<details><summary>其他支援擴充功能的瀏覽器</summary><a href="https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo">安裝 Tampermonkey ↗</a></details>'+
+ '<h3>2　安裝右側「收錄」按鈕</h3><p>全站版會在一般網頁顯示按鈕。按下後才讀取圖片、PDF 清單和頁面標題，檔案保存在這個瀏覽器。</p>'+
+ '<label><input type="checkbox"> 我已在這個瀏覽器啟用腳本管理器</label><a class="get21" hidden href="./web-collector.user.js">安裝全站收錄</a>'+
+ '<p>安裝後重新開啟原站，按「收錄」並勾選要儲存的檔案。內建 PDF 閱讀器、受保護頁面可能沒有按鈕，請下載後用「我的收錄 → 匯入檔案」。</p>'+
+ '<details><summary>只想用冰楓版</summary><a href="./bingfong-collector.user.js">安裝冰楓收錄</a></details></div>');
+ const box=section.querySelector('.setup22');
+ box.querySelector('input').onchange=e=>box.querySelector('.get21').hidden=!e.target.checked;
+ const copy=box.querySelector('.copy22');
+ if(copy)copy.onclick=async()=>{
+  const url=new URL('./?setup=collect&recover=22',location.href).href;
+  try{await navigator.clipboard.writeText(url);copy.textContent='已複製，請貼到 Firefox 網址列'}catch{prompt('請複製這個網址',url)}
+ };
+ for(const a of box.querySelectorAll('a')){a.target='_blank';a.rel='noopener noreferrer';a.onclick=e=>e.stopPropagation()}
+}
+function collectionEntry22(value){
+ const u=new URL(value);
+ if(!/^https?:$/.test(u.protocol)||u.hostname.endsWith('.invalid')||u.origin===location.origin||u.hostname==='bingfong.com')return;
+ const direct=/\.(pdf|png|jpeg|jpg|webp|gif|avif|bmp)$/i.exec(u.pathname);
+ if(direct&&direct[1].toLowerCase()==='pdf'){
+  const site=document.createElement('section');main.replaceChildren(site);footer.replaceChildren();
+  site.className='saved19';
+  site.innerHTML='<div class="scHeading">'+icon('file-text')+'<h1>PDF 文件</h1></div><p>'+esc(u.hostname)+'</p><p class="fileTitle22">'+esc(u.pathname.split('/').pop())+'</p><button class="openPdf22">收錄並閱讀</button>'+btn("externalOnly","external-link","原站開啟")+'<p role="status"></p>';
+  const button=site.querySelector('.openPdf22'),note=site.querySelector('[role=status]');
+  button.onclick=async()=>{
+   button.disabled=true;note.textContent='正在讀取 PDF…';
+   try{
+    const file=await directRead22({type:'pdf',url:value});
+    const key=await savePdf22(u.pathname.split('/').pop(),file,u.origin);
+    if(site.isConnected)go(albumHome+'/'+key);
+   }catch{
+    note.textContent='無法直接收錄。可在原站下載，再從「我的收錄」匯入。';
+    button.disabled=false;
+   }
+  };
+  icons();return true;
+ }
+ const signal=controller.signal;
+ const right=document.createElement('button');
+ right.className='web22';right.textContent='收錄';
+ document.body.append(right);
+ signal.addEventListener('abort',()=>right.remove(),{once:true});
+ right.onclick=async()=>{
+  right.disabled=true;right.textContent='讀取中';
+  let items=[];
+  let title=u.hostname;
+  try{
+   if(direct)items=[{type:'img',name:u.pathname.split('/').pop(),url:value}];
+   else{
+    const res=await fetch(value,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
+    if(!res.ok)throw Error();
+    const mime=res.headers.get('Content-Type')||'';
+    if(mime.startsWith('application/pdf'))items=[{type:'pdf',name:title+'.pdf',url:value}];
+    else if(mime.startsWith('image/'))items=[{type:'img',name:title,url:value}];
+    else if(mime.includes('html')){
+     const temp=document.createElement('template');
+     temp.innerHTML=await res.text();
+     title=temp.content.querySelector('title')?.textContent?.trim().slice(0,120)||title;
+     items=mediaOnPage(temp.content,res.url,false).filter(x=>/^https:\/\//.test(x.url));
+    }
+   }
+  }catch{}
+  if(signal.aborted)return;
+  right.disabled=false;right.textContent='收錄';
+  if(!items.length){
+   popup('收錄這個網站','<div class="setup21"><p>網站未提供可直接讀取的圖片或 PDF。可開啟原站使用全站收錄按鈕，或下載檔案後匯入。</p>'+btn('externalOnly','external-link','開啟原站')+'<button class="goSetup22">設定全站收錄</button>'+btn('saved19','files','我的收錄')+'</div>');
+   section.querySelector('.goSetup22').onclick=()=>{dialog.close();setupCollector()};icons();return;
+  }
+  reset();const panel=document.createElement('section');main.replaceChildren(panel);
+  picker22(panel,{items,title,origin:u.origin,read:directRead22});
+ };
+}
 const albumHome='https://private.invalid/collections',albumPrefix='pb-collection-19:',albumCache='pb-local-pictures-v1';
 const pictureRoot=new URL('./__savedpics/',location.href).href;
 function storedPath(key,n){return pictureRoot+key+'/'+n}
@@ -53,9 +372,15 @@ async function saveSet(title,source,items,notify,channel=null){
   while(cursor<items.length){
    const n=cursor++,item=items[n],path=storedPath(key,n);
    try{
+    let response;
+    if(channel?.media){
+     response=await channel.media(item);
+     if(!response)throw Error();
+    }else{
     const copy=channel&&!item.startsWith('https://img.bingfong.com/')?await channel.read(n):null;
     if(!copy&&!isBfPicture(item)&&!item.startsWith('blob:'+location.origin+'/'))throw Error();
-    const response=copy?new Response(copy):await fetch(item,{mode:'no-cors',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(25000)});
+    response=copy?new Response(copy):await fetch(item,{mode:'no-cors',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(25000)});
+    }
     if(!response.ok&&response.type!=='opaque')throw Error();
     await cache.put(path,response);
     // A cross-origin opaque response can be an error page. Decode the saved copy.
@@ -109,6 +434,7 @@ function albumPage(value){
  const key=value.slice(albumHome.length+1),sets=savedSet(),a=sets.find(x=>x.key===key);
  const panel=document.createElement('section');
  main.replaceChildren(panel);footer.replaceChildren();
+ if(a?.kind==='pdf'){pdfReader22(panel,a,controller.signal);return true}
  if(a){
   panel.className='paper bfForum';
   panel.innerHTML='<div class="bfTools"><button class="savedBack">‹ 我的收錄</button><button class="savedFull">全螢幕</button></div><h2>'+esc(a.title)+'</h2><p>本機收錄 '+a.pages.filter(Boolean).length+' / '+a.pages.length+' 張</p>';
@@ -126,35 +452,28 @@ function albumPage(value){
   return true;
  }
  panel.className='saved19';
- panel.innerHTML='<div class="scHeading">'+icon('images')+'<h1>我的收錄</h1></div><p>儲存在此瀏覽器。清除網站資料也會移除圖片。</p><button class="tool19">設定原站自動收錄</button>';
+ panel.innerHTML='<div class="scHeading">'+icon('folder-heart')+'<h1>我的收錄</h1></div><p>儲存在此瀏覽器。清除網站資料也會移除收錄。</p><input hidden type="file" multiple accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"><button class="filesImport22">匯入圖片或 PDF</button><button class="tool19">設定全站收錄</button>';
  panel.querySelector('.tool19').onclick=setupCollector;
- if(!sets.length)panel.insertAdjacentHTML('beforeend','<p>進入冰楓圖文，點右側「收錄」就能保存整篇附圖。</p>'+btn('bfList','images','前往冰楓論壇'));
+ panel.querySelector('.filesImport22').onclick=()=>importLocal22(panel.querySelector('input'));
+ if(!sets.length)panel.insertAdjacentHTML('beforeend','<p>在網頁右側點「收錄」，或在這裡匯入手機上的圖片與 PDF。</p>'+btn('bfList','images','前往冰楓論壇'));
  for(const album of sets){
   const row=document.createElement('div');
   row.className='album19';
   row.innerHTML='<button><img alt="" loading="lazy"><span>'+esc(album.title)+'<small>'+album.pages.filter(Boolean).length+' / '+album.pages.length+' 張 · '+new Date(album.time).toLocaleDateString('zh-TW')+'</small></span></button><button aria-label="刪除收錄">'+icon('trash-2')+'</button>';
   const img=row.querySelector('img');
-  img.src=storedPath(album.key,album.pages.indexOf(true));img.onerror=()=>img.hidden=true;
+  if(album.kind==='pdf'){
+   const badge=document.createElement('b');badge.className='pdfMark22';badge.textContent='PDF';img.replaceWith(badge);
+   row.querySelector('small').textContent='PDF · '+(album.size/1048576).toFixed(2)+' MB · '+new Date(album.time).toLocaleDateString('zh-TW');
+  }else{img.src=storedPath(album.key,album.pages.indexOf(true));img.onerror=()=>img.hidden=true}
   row.firstChild.onclick=()=>go(albumHome+'/'+album.key);
   row.lastChild.onclick=async()=>{
-   if(!confirm('確定刪除「'+album.title+'」的本機圖片？'))return;
+   if(!confirm('確定刪除「'+album.title+'」的本機收錄？'))return;
    try{await discardSet(album.key,await caches.open(albumCache));if(panel.isConnected)albumPage(value)}
    catch{toast('無法刪除，請再試一次')}
   };
   panel.append(row);
  }
  icons();return true;
-}
-function setupCollector(){
- popup('冰楓原站自動收錄', '<div class="setup21"><div class="demo21">'+icon('images')+'<b>冰楓文章</b><span>收錄</span></div>'+
- '<p>在開啟冰楓的瀏覽器設定一次。右側會自動出現「收錄」。在圖片牆或版面按下會儲存當頁封面，進入文章再按則收錄當頁可讀取的附圖。</p>'+
- '<h3>1　安裝腳本管理器</h3><p>已有管理器可跳到下一步。若手機版 Brave 無法安裝，請用 Android 版 Firefox 完成兩步，之後也用它開啟 Private Browser。不同瀏覽器的相簿各自儲存。</p>'+
- '<div class="managers"><a href="https://addons.mozilla.org/zh-TW/firefox/addon/violentmonkey/">Firefox · Violentmonkey ↗</a><a href="https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo">Brave · Tampermonkey ↗</a></div>'+
- '<h3>2　安裝冰楓按鈕</h3><a class="get21" href="./bingfong-collector.user.js">'+icon('download')+'安裝原站收錄按鈕</a>'+
- '<p>在管理器中確認安裝，再重新載入冰楓文章。只看到程式碼時，請確認這個瀏覽器的腳本管理器已啟用。收錄期間請保留原站分頁。</p><a href="https://bingfong.com/forum-121-1.html">開啟冰楓原站測試 ↗</a></div>');
- for(const a of section.querySelectorAll('.setup21 a')){
-  a.target='_blank';a.rel='noopener noreferrer';a.onclick=e=>e.stopPropagation();
- }
 }
 function batchPictures(port){
  const pending=new Map();
@@ -403,7 +722,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=21";
+import {topics} from "./pages-index.js?recover=22";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -633,29 +952,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=21";
-import { isWallImage } from "./taiwan-wall.js?recover=21";
-import { drawShelf } from "./album-shelf.js?recover=21";
-import { swim } from "./swim.js?recover=21";
-import { krContents } from "./kr-toc.js?recover=21";
-import { krKingdom, isKr } from "./kr.js?recover=21";
-import { chapterData, continuous } from "./kr-flow.js?recover=21";
-import { putDirectory, removeHost } from "./offline.js?recover=21";
-import { library } from "./library.js?recover=21";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=21";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=21";
-import { savedManga } from "./saved-manga.js?recover=21";
-import { catalog } from "./catalog.js?recover=21";
-import { fashion } from "./fashion.js?recover=21";
-import { localFilter } from "./engines.js?recover=21";
-import { autocomplete, searchSettings } from "./suggest.js?recover=21";
+} from "./account-sites.js?recover=22";
+import { isWallImage } from "./taiwan-wall.js?recover=22";
+import { drawShelf } from "./album-shelf.js?recover=22";
+import { swim } from "./swim.js?recover=22";
+import { krContents } from "./kr-toc.js?recover=22";
+import { krKingdom, isKr } from "./kr.js?recover=22";
+import { chapterData, continuous } from "./kr-flow.js?recover=22";
+import { putDirectory, removeHost } from "./offline.js?recover=22";
+import { library } from "./library.js?recover=22";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=22";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=22";
+import { savedManga } from "./saved-manga.js?recover=22";
+import { catalog } from "./catalog.js?recover=22";
+import { fashion } from "./fashion.js?recover=22";
+import { localFilter } from "./engines.js?recover=22";
+import { autocomplete, searchSettings } from "./suggest.js?recover=22";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=21";
-import { mountStrip } from "./strip.js?recover=21";
-import { install, showShortcut } from "./install.js?recover=21";
+} from "./paint.js?recover=22";
+import { mountStrip } from "./strip.js?recover=22";
+import { install, showShortcut } from "./install.js?recover=22";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -671,10 +990,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=21";
-import { sites } from "./sites.js?recover=21";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=21";
-import { waves } from "./waves.js?recover=21";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=22";
+import { sites } from "./sites.js?recover=22";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=22";
+import { waves } from "./waves.js?recover=22";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -1080,7 +1399,7 @@ async function openPage(reuse = false, device = false, imported = null) {
     return home();
   }
   if(!imported && /^https:\/\/krmanhua\.com\/zh-tw\/business\/comic\/manhua\/wangzhetianxia\/?$/.test(u)){t.stack[t.i]=krKingdom;t.mode=1;return openPage();}
-  if(!imported && (albumPage(u)||scribdPage(u)||forumPage(u)))return;
+  if(!imported && (albumPage(u)||scribdPage(u)||forumPage(u)||collectionEntry22(u)))return;
   if(!imported && (new URL(u).origin==="https://18comic.vip"||t.mode===0 || biliChapter(u))) return showEmbedded(u);
   main.innerHTML = '<div class="paper">正在讀取公開網頁…</div>';
   if (shelf(u) && !reuse && !imported) {
@@ -3062,7 +3381,7 @@ if (
 ) {
   t.library = "comics";
   openPage();
- } else if(paramsAtLaunch.get("setup")==="bingfong"){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){go(scHome)} else if (location.search === "?read=kr" && !location.hash) {
+ } else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){go(scHome)} else if (location.search === "?read=kr" && !location.hash) {
   history.replaceState(history.state, "", location.pathname);
   go(krKingdom);
 } else if (location.search === "?read=kingdom" && !location.hash) {
