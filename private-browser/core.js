@@ -3,15 +3,15 @@ function adUrl13(value){
  const name=new URL(value).hostname.replace(/\.$/,"");
  return adHosts13.some(domain=>name===domain||name.endsWith("."+domain));
 }
-import {albumShelf} from "./album-shelf.js?recover=26";
+import {albumShelf} from "./album-shelf.js?recover=27";
 import {
   shelf,
   alternate,
   mangaDetails,
   sameBookChapter,
   deviceRead,
-} from "./manhuagui.js?recover=26";
-import { filterAds, classify, chapterLinks } from "./reading.js?recover=26";
+} from "./manhuagui.js?recover=27";
+import { filterAds, classify, chapterLinks } from "./reading.js?recover=27";
 export function resolve(s, base) {
   if (!s) return "";
   try {

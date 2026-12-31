@@ -1,3 +1,65 @@
+// Pixnoy can require an interactive, same-origin challenge on any route.
+// Only a user gesture opens the top-level page. Never embed the challenge.
+const pixRoot27='https://www.pixnoy.com/';
+function pixHandle27(raw){
+ const value=raw.trim();
+ let name=value.replace(/^@/,'');
+ if(/^(?:https?:\/\/|(?:www\.|m\.)?(?:instagram|pixnoy)\.com\/)/i.test(value)){
+  let u;
+  try{u=new URL(/^https?:/i.test(value)?value:'https://'+value)}catch{return ''}
+  if(u.username||u.password||u.port)return '';
+  if(/^(?:www\.|m\.)?instagram\.com$/.test(u.hostname)){
+   const m=u.pathname.match(/^\/(?:_u\/)?([^/]+)\/?$/);
+   if(!m||/^(?:p|reels?|explore|accounts|stories|direct|tv)$/i.test(m[1]))return '';
+   name=m[1];
+  }else if(/^(www\.)?pixnoy\.com$/.test(u.hostname)){
+   name=u.pathname.match(/^\/profile\/([^/]+)\/?$/i)?.[1]||'';
+  }else return '';
+ }
+ return /^(?!\.)(?!.*\.\.)(?!.*\.$)[A-Za-z0-9_.]{1,30}$/.test(name)?name.toLowerCase():'';
+}
+function pixPage27(value){
+ const u=new URL(value);
+ if(!/^https?:$/.test(u.protocol)||u.port||u.username||u.password||! /^(www\.)?pixnoy\.com$/.test(u.hostname))return false;
+ const panel=document.createElement('section');
+ panel.className='pix27';
+ main.replaceChildren(panel);footer.replaceChildren();
+ panel.innerHTML='<div class="pixNav27">'+homeButton26()+btn('saved19','folder-heart','我的收錄')+'</div>'+
+ '<div class="pixBox27"><div class="pixBrand27"><span>P</span>Pixnoy</div>'+
+ '<h1>搜尋 Instagram 帳號</h1>'+
+ '<form novalidate><label>'+icon('at-sign')+'<input aria-label="Instagram 帳號或個人檔案網址" placeholder="帳號或個人檔案網址" type="search" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>'+
+ '<p role="alert" hidden></p><button class="primary" type="submit">'+icon('search')+'搜尋並開啟 Pixnoy '+icon('arrow-up-right')+'</button></form>'+
+ '<p class="pixHelp27">結果會在新分頁開啟。若 Pixnoy 要求驗證，請在該分頁完成。</p>'+
+ '<div class="pixResult27" hidden><span>沒有開啟新分頁？</span><a target="_self" rel="noreferrer">在目前分頁查看</a></div></div>'+
+ '<a class="pixSite27" target="_blank" rel="noopener noreferrer"></a>';
+ const form=panel.querySelector('form'),field=form.querySelector('input'),error=form.querySelector('[role=alert]');
+ const result=panel.querySelector('.pixResult27'),sameTab=result.querySelector('a'),site=panel.querySelector('.pixSite27');
+ const original=new URL(value);original.protocol='https:';
+ site.href=original.href;site.textContent=original.pathname==='/'?'開啟 Pixnoy 原站 ↗':'開啟原始 Pixnoy 連結 ↗';
+ field.value=pixHandle27(value);
+ field.oninput=()=>{error.hidden=result.hidden=true;sameTab.removeAttribute('href')};
+ form.onsubmit=e=>{
+  e.preventDefault();e.stopPropagation();
+  const name=pixHandle27(field.value);
+  if(!name){
+   error.textContent='請輸入 IG 帳號（可含 @）或個人檔案網址。';
+   error.hidden=false;field.focus();return;
+  }
+  error.hidden=true;field.value=name;field.blur();
+  const target=pixRoot27+'profile/'+encodeURIComponent(name)+'/';
+  sameTab.href=target;result.hidden=false;
+  window.open(target,'_blank','noopener,noreferrer');
+ };
+ remember(value,'Pixnoy');icons();return true;
+}
+function pixLaunch27(){
+ const name=pixHandle27(new URLSearchParams(location.hash.slice(1)).get('account')||'');
+ history.replaceState(history.state,'',location.pathname);
+ go(pixRoot27);
+ const field=main.querySelector('.pix27 input');
+ if(field&&name)field.value=name;
+}
+
 // The original album IDs and cache paths stay stable even when individual
 // photos move. Missing folder IDs (including legacy albums) mean 未分類.
 // A label for the catch-all folder keeps old records and their cache keys untouched.
@@ -1197,7 +1259,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=26";
+import {topics} from "./pages-index.js?recover=27";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -1427,29 +1489,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=26";
-import { isWallImage } from "./taiwan-wall.js?recover=26";
-import { drawShelf } from "./album-shelf.js?recover=26";
-import { swim } from "./swim.js?recover=26";
-import { krContents } from "./kr-toc.js?recover=26";
-import { krKingdom, isKr } from "./kr.js?recover=26";
-import { chapterData, continuous } from "./kr-flow.js?recover=26";
-import { putDirectory, removeHost } from "./offline.js?recover=26";
-import { library } from "./library.js?recover=26";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=26";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=26";
-import { savedManga } from "./saved-manga.js?recover=26";
-import { catalog } from "./catalog.js?recover=26";
-import { fashion } from "./fashion.js?recover=26";
-import { localFilter } from "./engines.js?recover=26";
-import { autocomplete, searchSettings } from "./suggest.js?recover=26";
+} from "./account-sites.js?recover=27";
+import { isWallImage } from "./taiwan-wall.js?recover=27";
+import { drawShelf } from "./album-shelf.js?recover=27";
+import { swim } from "./swim.js?recover=27";
+import { krContents } from "./kr-toc.js?recover=27";
+import { krKingdom, isKr } from "./kr.js?recover=27";
+import { chapterData, continuous } from "./kr-flow.js?recover=27";
+import { putDirectory, removeHost } from "./offline.js?recover=27";
+import { library } from "./library.js?recover=27";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=27";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=27";
+import { savedManga } from "./saved-manga.js?recover=27";
+import { catalog } from "./catalog.js?recover=27";
+import { fashion } from "./fashion.js?recover=27";
+import { localFilter } from "./engines.js?recover=27";
+import { autocomplete, searchSettings } from "./suggest.js?recover=27";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=26";
-import { mountStrip } from "./strip.js?recover=26";
-import { install, showShortcut } from "./install.js?recover=26";
+} from "./paint.js?recover=27";
+import { mountStrip } from "./strip.js?recover=27";
+import { install, showShortcut } from "./install.js?recover=27";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -1465,10 +1527,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=26";
-import { sites } from "./sites.js?recover=26";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=26";
-import { waves } from "./waves.js?recover=26";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=27";
+import { sites } from "./sites.js?recover=27";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=27";
+import { waves } from "./waves.js?recover=27";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -1874,7 +1936,7 @@ async function openPage(reuse = false, device = false, imported = null) {
     return home();
   }
   if(!imported && /^https:\/\/krmanhua\.com\/zh-tw\/business\/comic\/manhua\/wangzhetianxia\/?$/.test(u)){t.stack[t.i]=krKingdom;t.mode=1;return openPage();}
-  if(!imported && (albumPage(u)||scribdPage(u)||forumPage(u)||collectionEntry22(u)))return;
+  if(!imported && (albumPage(u)||scribdPage(u)||forumPage(u)||pixPage27(u)||collectionEntry22(u)))return;
   if(!imported && (new URL(u).origin==="https://18comic.vip"||t.mode===0 || biliChapter(u))) return showEmbedded(u);
   main.innerHTML = '<div class="paper">正在讀取公開網頁…</div>';
   if (shelf(u) && !reuse && !imported) {
@@ -3857,7 +3919,7 @@ if (
 ) {
   t.library = "comics";
   openPage();
- } else if(paramsAtLaunch.has("collections")){history.replaceState(history.state,"",location.pathname);go(albumHome)} else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){history.replaceState(history.state,"",location.pathname);go(navigator.onLine?scLaunch24(paramsAtLaunch.get("scribd")):albumHome)} else if (location.search === "?read=kr" && !location.hash) {
+ } else if(paramsAtLaunch.has("pixnoy")){pixLaunch27()} else if(paramsAtLaunch.has("collections")){history.replaceState(history.state,"",location.pathname);go(albumHome)} else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){history.replaceState(history.state,"",location.pathname);go(navigator.onLine?scLaunch24(paramsAtLaunch.get("scribd")):albumHome)} else if (location.search === "?read=kr" && !location.hash) {
   history.replaceState(history.state, "", location.pathname);
   go(krKingdom);
 } else if (location.search === "?read=kingdom" && !location.hash) {

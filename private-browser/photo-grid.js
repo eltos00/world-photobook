@@ -1,11 +1,11 @@
-import {wallCards} from "./taiwan-wall.js?recover=26";
-import { photoZoom } from "./zoom.js?recover=26";
-import { images, imageKeys, engines } from "./engines.js?recover=26";
-import { makeDeck, matchingPreviews } from "./swim.js?recover=26";
-import { bookHints } from "./artists.js?recover=26";
-import { describe, compare, distinct } from "./photo-similarity.js?recover=26";
-import { networks, postURL, restricted, nativeLinks } from "./social.js?recover=26";
-import { load } from "./core.js?recover=26";
+import {wallCards} from "./taiwan-wall.js?recover=27";
+import { photoZoom } from "./zoom.js?recover=27";
+import { images, imageKeys, engines } from "./engines.js?recover=27";
+import { makeDeck, matchingPreviews } from "./swim.js?recover=27";
+import { bookHints } from "./artists.js?recover=27";
+import { describe, compare, distinct } from "./photo-similarity.js?recover=27";
+import { networks, postURL, restricted, nativeLinks } from "./social.js?recover=27";
+import { load } from "./core.js?recover=27";
 
 let braveRetryAt = 0;
 const braveURL = (q) =>
