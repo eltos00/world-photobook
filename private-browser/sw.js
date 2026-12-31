@@ -1,6 +1,6 @@
 // Only the fixed UI is in Cache Storage. Never cache reader POSTs or
 // authentication redirects. Individual comic files live in IndexedDB.
-const version = "pb-pages-v18-94e9b94e21e4";
+const version = "pb-pages-v19-94e9b94e21e4";
 const assets = new Set([
   "/feed.js",
   "/pages-index.js",
@@ -57,7 +57,7 @@ self.addEventListener("install", (event) =>
       const cache = await caches.open(version);
       await Promise.all(
         [...assets].map(async (path) => {
-          const response = await fetch(path + "?recover=18", {
+          const response = await fetch(path + "?recover=19", {
             cache: "reload",
             credentials: "same-origin",
           });
@@ -88,6 +88,15 @@ self.addEventListener("activate", (event) =>
 self.addEventListener("fetch", (event) => {
   const request = event.request,
     u = new URL(request.url);
+  const pictures=new URL('__savedpics/',self.registration.scope);
+  if(u.origin===pictures.origin&&u.pathname.startsWith(pictures.pathname)){
+    event.respondWith((async()=>{
+      if(request.destination!=='image'||request.method!=='GET')return Response.error();
+      return (await (await caches.open('pb-local-pictures-v1')).match(request))||Response.error();
+    })());
+    return;
+  }
+
   if (
     request.method !== "GET" ||
     u.origin !== location.origin ||
@@ -108,7 +117,7 @@ self.addEventListener("fetch", (event) => {
         new URL(request.referrer || self.location.href).searchParams.has(
           "recover",
         );
-      if (cached && (!repair || (request.mode !== "navigate" && u.searchParams.get("recover") === "18")) && (launch || request.mode !== "navigate"))
+      if (cached && (!repair || (request.mode !== "navigate" && u.searchParams.get("recover") === "19")) && (launch || request.mode !== "navigate"))
         return cached;
       try {
         const response = await fetch(request, {

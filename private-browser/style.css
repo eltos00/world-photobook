@@ -2855,3 +2855,42 @@ body .edge11>.edgeExit:focus-visible{outline:3px solid #927cff}
 }
 .han5>.blocked13{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);background:#eeeaff;color:#282451;border-radius:18px;padding:18px;white-space:normal}
 .blocked13 button{padding:12px 10px;color:#4f42bc;font-size:15px}.blocked13{min-width:190px;text-align:center}
+
+.home .libSwitch.extras19{flex-wrap:wrap;gap:8px}
+.home .extras19 button{font-size:14px;padding:10px 12px;gap:5px}
+.scLibrary,.saved19{max-width:1050px;margin:auto;padding:24px 5vw 90px}
+.scHeading,.scOptions{display:flex;align-items:center;gap:10px}
+.scHeading h1{font-size:23px;margin:0}
+.scHeading>svg.lucide{width:30px;height:30px;color:#08736c}
+.scLibrary form{padding:6px 6px 6px 14px;margin:18px 0;background:white;border:1px solid #dce3ed;border-radius:15px;color:#536180}
+.scLibrary input{width:100%;font-size:16px}
+.scLibrary form button{background:#514de0;color:white;padding:12px 17px}
+.scOptions{justify-content:space-between;color:#646c88;font-size:14px;margin-bottom:16px}
+.scOptions select{background:#e9ecfc;color:#35378f;border-radius:12px;padding:10px 12px;font-size:16px}
+.scGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(142px,45%),1fr));gap:22px 16px}
+.scGrid:not(:has(button)){display:block;line-height:1.8}
+.scGrid button{padding:0;display:block;white-space:normal;text-align:left;align-self:start;min-width:0}
+.scGrid button div{display:grid;place-items:center;background:#d4eeeb;color:#106962;border-radius:8px;aspect-ratio:216/287;overflow:hidden;box-shadow:0 2px 8px #22334e12;font:bold 22px Georgia}
+.scGrid img{width:100%;height:100%;object-fit:contain}
+.scGrid small{display:block;margin:10px 0 4px;color:#08736c}
+.scGrid b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.45;overflow:hidden;overflow-wrap:anywhere}
+.scLibrary .bfPager button{background:#e9ecff}
+.scView .embeddedBar span{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.scView .scFrame{flex:1;min-height:0}
+.scFrame iframe{height:100%;display:block}
+.scView small{display:block;text-align:center;padding:10px;color:#57617a}
+.collect19{position:fixed;right:max(7px,env(safe-area-inset-right));top:50%;z-index:3;display:flex;flex-direction:column;align-items:end;pointer-events:none}
+.bfForum .collect19 button{display:flex;flex-direction:column;pointer-events:auto;gap:3px;padding:10px 8px;min-width:46px;border-radius:19px;background:#393191dc;box-shadow:0 2px 12px #10113728;color:white;font-size:13px}
+.bfForum .collect19 div[role=status]:not([hidden]){max-width:230px;background:#252454ed;color:white;border-radius:12px;padding:9px 12px}
+.bfForum .collect19 div[hidden]{display:none}
+.saved19 p,.how19{font-size:15px;color:#505975;line-height:1.65}
+.tool19,.saved19>button,.how19 button,.how19 a{padding:12px 14px;background:#ebebff;color:#474193;font-size:14px;border-radius:12px;display:inline-flex;margin:0 6px 8px 0}
+.how19 textarea{width:100%;height:90px}
+.how19 li{margin-bottom:8px}
+.album19{display:flex;justify-content:space-between;align-items:center;padding:6px;border:1px solid #e6e8f2;border-radius:14px;margin-top:12px;background:white}
+.album19 button:first-child{white-space:normal;text-align:left;justify-content:flex-start;flex:1;overflow-wrap:anywhere;gap:14px}
+.album19 button:last-child{color:#81859c}
+.album19 img{width:62px;height:80px;object-fit:cover;border-radius:8px;flex:none}
+.album19 small{display:block;color:#6866a0;font-size:13px;margin-top:6px}
+.missing19{padding:22px;text-align:center;background:#eff0fa;color:#636c86}
+.bfForum .collect19[hidden]{display:none}.bfLocal button.bfSourceTool{margin:0 6px 7px 0}.bfLocal button.bfChoose{background:#e1e2fa;color:#413a8e}

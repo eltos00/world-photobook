@@ -1,3 +1,277 @@
+const albumHome='https://private.invalid/collections',albumPrefix='pb-collection-19:',albumCache='pb-local-pictures-v1';
+const pictureRoot=new URL('./__savedpics/',location.href).href;
+function storedPath(key,n){return pictureRoot+key+'/'+n}
+function isBfPicture(src){
+ return typeof src==='string'&&/^https:\/\/(?:bingfong\.com\/data\/attachment\/forum|img\.bingfong\.com\/bingfeng\/forum)\/(?:[\w-]+\/)+[\w-]+(?:\.[\w-]+)*\.(?:jpe?g|png|webp|gif)$/i.test(src);
+}
+function savedSet(){
+ return Object.keys(localStorage).filter(k=>k.startsWith(albumPrefix)).flatMap(k=>{
+  try{
+   const a=JSON.parse(localStorage.getItem(k));
+   return a&&a.key===k.slice(albumPrefix.length)&&/^[a-f0-9-]{36}$/.test(a.key)&&Array.isArray(a.pages)?[a]:[];
+  }catch{return []}
+ }).sort((a,b)=>b.time-a.time);
+}
+async function readyPictures(){
+ if(!navigator.serviceWorker||!window.caches)throw Error('這個瀏覽器未開放離線儲存。');
+ if(!navigator.serviceWorker.controller){
+  await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(resolve,15000))]);
+  if(!navigator.serviceWorker.controller)throw Error('離線功能尚未就緒，請重開 Private Browser 後再試。');
+ }
+ return caches.open(albumCache);
+}
+async function discardSet(key,cache){
+ const prefix=pictureRoot+key+'/';
+ const keys=await cache.keys();
+ await Promise.all(keys.filter(r=>r.url.startsWith(prefix)).map(r=>cache.delete(r)));
+ localStorage.removeItem(albumPrefix+key);
+}
+async function saveSet(title,source,items,notify){
+ if(!items.length)throw Error('這篇沒有可收錄的圖片。');
+ const cache=await readyPictures();
+ const key=crypto.randomUUID(),pages=new Array(items.length).fill(false);
+ let cursor=0,done=0;
+ const write=()=>localStorage.setItem(albumPrefix+key,JSON.stringify({title,key,source,pages,time:Date.now()}));
+ async function worker(){
+  while(cursor<items.length){
+   const n=cursor++,item=items[n],path=storedPath(key,n);
+   try{
+    if(!isBfPicture(item)&&!item.startsWith('blob:'+location.origin+'/'))throw Error();
+    const response=await fetch(item,{mode:'no-cors',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(25000)});
+    if(!response.ok&&response.type!=='opaque')throw Error();
+    await cache.put(path,response);
+    // A cross-origin opaque response can be an error page. Decode the saved copy.
+    const check=new Image();
+    check.src=path;
+    await check.decode();
+    if(check.naturalWidth<16||check.naturalHeight<16)throw Error();
+    pages[n]=true;
+    check.removeAttribute('src');
+   }catch(e){console.warn('picture save',e.name,e.message);await cache.delete(path).catch(()=>{})}
+   notify(++done,items.length);
+  }
+ }
+ await Promise.all([worker(),worker()]);
+ const saved=pages.filter(Boolean).length;
+ if(!saved)throw Error('未能儲存圖片，請檢查網路、儲存空間或原站權限。');
+ try{write()}catch{await discardSet(key,cache);throw Error('裝置可用空間不足。')}
+ return {key,saved,total:items.length};
+}
+function attachCollection(site,getInfo){
+ const box=document.createElement('aside');
+ box.className='collect19';
+ box.innerHTML='<button title="收錄這篇的所有圖片">'+icon('bookmark-plus')+'<span>收錄</span></button><div role="status" hidden></div>';
+ site.append(box);icons();
+ const button=box.querySelector('button'),label=button.querySelector('span'),note=box.querySelector('div');
+ let busy=false,stored=null;
+ function clear(){stored=null;note.hidden=true;label.textContent='收錄'}
+ button.onclick=async()=>{
+  if(busy)return;
+  if(stored){
+   if(document.fullscreenElement===site)await document.exitFullscreen().catch(()=>{});
+   go(albumHome+'/'+stored);return;
+  }
+  busy=true;button.disabled=true;note.hidden=true;
+  const {title,source,items}=getInfo();
+  try{
+   label.textContent='儲存中';
+   const result=await saveSet(title,source,items,(n,total)=>label.textContent=n+'/'+total);
+   stored=result.key;
+   label.textContent='已收錄';
+   note.textContent='已存 '+result.saved+' / '+result.total+' 張'+(result.saved<result.total?'，部分圖片無法載入':'')+'。點「已收錄」查看。';
+   note.hidden=false;setTimeout(()=>note.hidden=true,6000);
+  }catch(e){
+   label.textContent='重試';note.textContent=e.message;note.hidden=false;
+  }finally{busy=false;button.disabled=false}
+ };
+ return clear;
+}
+function albumPage(value){
+ if(value!==albumHome&&!value.startsWith(albumHome+'/'))return false;
+ const key=value.slice(albumHome.length+1),sets=savedSet(),a=sets.find(x=>x.key===key);
+ const panel=document.createElement('section');
+ main.replaceChildren(panel);footer.replaceChildren();
+ if(a){
+  panel.className='paper bfForum';
+  panel.innerHTML='<div class="bfTools"><button class="savedBack">‹ 我的收錄</button><button class="savedFull">全螢幕</button></div><h2>'+esc(a.title)+'</h2><p>本機收錄 '+a.pages.filter(Boolean).length+' / '+a.pages.length+' 張</p>';
+  panel.querySelector('.savedBack').onclick=()=>go(albumHome);
+  const full=panel.querySelector('.savedFull');
+  edgeReader(panel,full);
+  a.pages.forEach((ok,n)=>{
+   const missing=()=>{const text=document.createElement('div');text.className='missing19';text.textContent='第 '+(n+1)+' 張未儲存';return text};
+   if(!ok){panel.append(missing());return}
+   const img=document.createElement('img');
+   img.loading=n?'lazy':'eager';img.alt='第 '+(n+1)+' 張';img.src=storedPath(a.key,n);
+   img.onerror=()=>img.replaceWith(missing());panel.append(img);
+  });
+  if(navigator.userActivation?.isActive)full.click();
+  return true;
+ }
+ panel.className='saved19';
+ panel.innerHTML='<div class="scHeading">'+icon('images')+'<h1>我的收錄</h1></div><p>儲存在此瀏覽器。清除網站資料也會移除圖片。</p><button class="tool19">設定冰楓原站收錄工具</button>';
+ panel.querySelector('.tool19').onclick=bookmarkHelp;
+ if(!sets.length)panel.insertAdjacentHTML('beforeend','<p>進入冰楓圖文，點右側「收錄」就能保存整篇附圖。</p>'+btn('bfList','images','前往冰楓論壇'));
+ for(const album of sets){
+  const row=document.createElement('div');
+  row.className='album19';
+  row.innerHTML='<button><img alt="" loading="lazy"><span>'+esc(album.title)+'<small>'+album.pages.filter(Boolean).length+' / '+album.pages.length+' 張 · '+new Date(album.time).toLocaleDateString('zh-TW')+'</small></span></button><button aria-label="刪除收錄">'+icon('trash-2')+'</button>';
+  const img=row.querySelector('img');
+  img.src=storedPath(album.key,album.pages.indexOf(true));img.onerror=()=>img.hidden=true;
+  row.firstChild.onclick=()=>go(albumHome+'/'+album.key);
+  row.lastChild.onclick=async()=>{
+   if(!confirm('確定刪除「'+album.title+'」的本機圖片？'))return;
+   try{await discardSet(album.key,await caches.open(albumCache));if(panel.isConnected)albumPage(value)}
+   catch{toast('無法刪除，請再試一次')}
+  };
+  panel.append(row);
+ }
+ icons();return true;
+}
+// This standalone function runs only when the user opens the saved bookmark on Bingfong.
+function collectBfHere(destination){
+ if(location.origin!=='https://bingfong.com'){alert('請在冰楓文章內啟動這個書籤。');return}
+ const old=document.getElementById('pb-collect-here');
+ if(old)old.remove();
+ const b=document.createElement('button');
+ b.type='button';b.id='pb-collect-here';b.textContent='收錄';
+ b.style.cssText='position:fixed;right:8px;top:42%;z-index:2147483647;border:0;border-radius:24px;padding:13px;background:#534bd9;color:white;font:600 15px sans-serif;box-shadow:0 3px 14px #1114';
+ b.onclick=()=>{
+  const urls=new Set();
+  const post=document.querySelectorAll('[id^=postmessage_] img,.postmessage img,.t_f img');
+  for(const img of post){
+   if(!img.getClientRects().length||getComputedStyle(img).visibility!=='visible')continue;
+   for(const attr of ['zoomfile','file','id','src']){
+    const raw=img.getAttribute(attr);
+    if(!raw)continue;
+    let u;
+    try{u=new URL(raw,location.href)}catch{continue}
+    if(/^https:\/\/(?:bingfong\.com\/data\/attachment\/forum|img\.bingfong\.com\/bingfeng\/forum)\/(?:[\w-]+\/)+[\w-]+(?:\.[\w-]+)*\.(?:jpe?g|png|webp|gif)$/i.test(u.href)){urls.add(u.href);break}
+   }
+  }
+  if(!urls.size){alert('目前沒有可收錄的冰楓附圖，請先打開圖片再試。');return}
+  const tab=window.open(destination,'_blank');
+  if(!tab){alert('無法返回 Private Browser，請允許本次開啟分頁。');return}
+  const origin=new URL(destination).origin;
+  const receive=e=>{
+   if(e.source!==tab||e.origin!==origin||e.data!=='pb-receive-19')return;
+   removeEventListener('message',receive);
+   tab.postMessage({type:'pb-pics-19',title:document.querySelector('#thread_subject,h1')?.textContent||document.title,urls:[...urls]},origin);
+   b.textContent='已送出';
+  };
+  addEventListener('message',receive);
+  setTimeout(()=>removeEventListener('message',receive),60000);
+ };
+ document.body.append(b);
+}
+function bookmarkHelp(){
+ const dest=new URL('./?receive19=1',location.href).href;
+ const code='javascript:'+encodeURIComponent('('+collectBfHere.toString()+')('+JSON.stringify(dest)+');void 0');
+ popup('冰楓原站收錄工具','<div class="how19"><p>首次使用時，將下方工具加入瀏覽器書籤。</p><ol><li>複製書籤網址，在手機瀏覽器新增或編輯書籤，名稱填「冰楓收錄」，網址貼上剛才的內容。電腦也能拖曳下方連結到書籤列。</li><li>打開冰楓原站文章，從網址列輸入「冰楓收錄」，點選儲存的書籤。</li><li>按右側「收錄」，等待 Private Browser 顯示儲存結果。</li></ol><p>工具只傳送目前頁面可見文章中的冰楓附圖網址與標題。若瀏覽器停用書籤程式，請在站內直接收錄或開啟本機圖片。</p><button class="primary">複製書籤網址</button><a draggable="true">冰楓收錄</a><textarea readonly hidden aria-label="書籤網址"></textarea></div>');
+ const box=section.querySelector('.how19'),a=box.querySelector('a');
+ a.href=code;a.onclick=e=>{e.stopPropagation();e.preventDefault()};
+ box.querySelector('button').onclick=async e=>{
+  const el=e.currentTarget;
+  try{await navigator.clipboard.writeText(code);el.textContent='已複製書籤網址'}
+  catch{const field=box.querySelector('textarea');field.hidden=false;field.value=code;field.select();el.textContent='請長按複製下方網址'}
+ };
+}
+function receiveBf(){
+ const sender=window.opener,origin='https://bingfong.com';
+ history.replaceState(history.state,'',location.pathname);
+ openPage();
+ const panel=document.createElement('section');panel.className='paper';
+ main.replaceChildren(panel);
+ panel.innerHTML='<h2>冰楓收錄</h2><p>正在接收圖片清單…</p>'+btn('saved19','images','我的收錄');
+ icons();
+ const note=panel.querySelector('p'),signal=controller.signal;
+ const timeout=setTimeout(()=>{note.textContent='未收到圖片清單，請從冰楓原站重新啟動收錄工具。';window.removeEventListener('message',listen)},18000);
+ async function listen(e){
+  if(e.source!==sender||!sender||e.origin!==origin||e.data?.type!=='pb-pics-19')return;
+  clearTimeout(timeout);window.removeEventListener('message',listen);
+  window.opener=null;
+  const links=e.data.urls;
+  if(!Array.isArray(links)||!links.length||links.length>1500||!links.every(isBfPicture)){note.textContent='無法辨識冰楓圖片。';return}
+  const title=String(e.data.title||'冰楓收錄').trim().slice(0,160);
+  try{
+   const result=await saveSet(title,origin,[...new Set(links)],(n,total)=>note.textContent='已處理 '+n+' / '+total+' 張');
+   if(panel.isConnected)go(albumHome+'/'+result.key);
+  }catch(e){note.textContent=e.message}
+ }
+ if(sender){
+  window.addEventListener('message',listen,{signal});
+  sender.postMessage('pb-receive-19',origin);
+ }
+}
+
+const scribdDocs=[["771045694","Claiming Your Trust Credits Guide",0,"Claim-Your-Credits-Kyia-s-Guide-v2","1-f","53ce96a1c7/1794107944"],["517809694","Acknowledgement Receipt Template",0,"Acknowledgement-Receipt","2-f","6189ea061c/1794989246"],["915496021","How to Invest $50 to $5,000 Guide",0,"How-to-Invest-50-5000-Nancy-Dunnan","1-f","2735e491bc/1785365187"],["463211398","Birth Certificate Bond Redemption Process",0,"TDA-Birth-Certificate-bond-instructions","2-f","717cb50557/1797971517"],["705543238","The Only Technical Analysis Book You Will Ever Need",0,"The-Only-Technical-Analysis-Book-You-Will-Ever-Need","1-f","3cf3d5a75a/1798679781"],["422027810","Auto Insurance Identification Card Template",0,"auto-insurance-card-template-pdf","2-f","7840be9871/1787068067"],["670624867","Life Insurance Exam Q&A Guide PDF",0,"Life-Insurance-Exam-Questions-and-Answers-PDF","2-f","6fd4b1c53a/1776814221"],["632080067","SIE QuickSheet, 2E PDF (Secured)",0,"SIE-QuickSheet-2E-PDF-Secured","1-f","71bbbe4dd0/1785239657"],["630802108","Birth Certificate Bonds Explained",0,"Take-Back-Your-Strawman-YOUR-BIRTH-CERTIFICATE-BOND-IS-WORTH-BILLIONS-United-Truth-Seekers","1-f","60300b6ac8/1797775816"],["701306757","Stamp Duty Regulations of 1863",0,"PATH2FRDM-UPU-TREATY-U-S-Stamp-Duties-1863","1-f","2e7f4f7ffa/1776814083"],["462173133","The Options Playbook - Brian Overby PDF",0,"The-Options-Playbook-Brian-Overby-pdf","2-f","bac65427aa/1795434335"],["394177421","1099-A and 1099-OID Filing Guide",0,"how-to-File-1096-1099a-1099oid-to-Pay-Utility-Bills","1-f","4cd6db67d6/1771459898"],["650479230","Guide to Securing US Loans Online",0,"How-To-Get-US-Loans","2-f","e51733716d/1785546689"],["634376486","Accounting Ebook Chapter 7 - Answers",0,"Accounting-Ebook-Chapter-7-Answers","1-f","0e52085b60/1710551109"],["742742883","Investment Funds in Canada Course Guide",0,"IFC-TXT-2021-12-EN-V01","1-f","daf620045e/1787328871"],["880648235","MSCS 2025 Legislative Report Overview",0,"2025-Legislative-Report-June-2025","2-f","165239fde8/1750873382"],["674384176","Non VBV BINs List for 2025",0,"Non-VbV-Bins","2-f","5c819c61cc/1785100046"],["1026415073","IRS Disaster Relief News Release",0,"IRS-Disaster-Relief-News-Release","1-f","c7adb2995b/1780071160"],["889109175","Krafton Lawsuit Over Subnautica 2 Delay",0,"Fortis-Advisors-v-Krafton-via-Aftermath","2-f","d5248fbad2/1768839614"],["926676556","Fund Balance Concerns in FCPS",0,"Exchange-between-Williams-and-Jackson","1-f","8f040e6e4e/1759353119"],["701875560","Circular Flow and GDP Overview",0,"Answer-Key-Macro-Topic-2-1-The-Circular-Flow-and-GDP-pdf-docx-1","1-f","a3ede5a5d2/1742774748"],["678697610","Yahoo Bitcoin Investment Latest Format PDF Bitcoin Spamming",0,"Yahoo-Bitcoin-Investment-Latest-Format-PDF-Bitcoin-Spamming","1-f","39581a393c/1795950675"],["936489839","IRS: A Private Foreign Financial Entity",0,"Historical-Origins-of-the-IRS","2-f","78a560b5d4/1774287997"],["814138566","AP Macroeconomics Unit 3 Test Review",0,"Unit-3-practice-test","1-f","c64ad49517/1774153567"],["375693228","IFR Magazine March 31 2018",0,"IFR-Magazine-March-31-2018","1-f","0b349dd325/1523022663"],["489340923","Trial Balance and Final Accounts Preparation",0,"The-following-trial-balance-have-been-taken-out-from-the-books-of-XYZ-as-on-31st-December","1-f","c435860e63/1710555390"],["902905087","Starbucks Partner Handbook 2025",0,"STAR002-Employee-Handbook-1-1","1-f","4d2d2af138/1773040191"],["961460832","Unit 3 Progress Check FRQ PDF",0,"Unit-3-Progress-Check-FRQ-pdf","2-f","a3d5e4638a/1764944669"],["597381122","AP Macro Unit 4 MCQ Practice Test",0,"AP-Macro-Unit-4-Multiple-Choice-Questions","1-f","1351cbee33/1793819931"],["140920727","Advanced Vocabulary Word List",1,"1500-Vocabulary-Words","1-f","b7e72b797b/1798688547"],["351637479","Mega.nz Links Collection",1,"Link-Importante","1-f","50a07b15f2/1794535114"],["511362460","Common Interview Questions & Answers PDF",1,"Most-common-interview-questions-and-answers","2-f","5ac103705f/1786132978"],["427048608","AT&T Phone Diagnostic and USSD Codes",1,"282878654-Phone-Codes","2-f","cc131f9780/1797087526"],["873785677","LaFargeville Central School Class of 2025 Leaders",1,"LaFargeville-Central-School-2025-Class-Leaders","1-f","0665f31b59/1794281287"],["974505187","Leadership Theory and Practice PDF Download",1,"Leadership-Theory-and-Practice-10th-Edition-PDF","1-f","81c5a168a6/1796195037"],["928926644","Lawsuit Against Arbors at Sylvania",1,"Arbors-and-Sylvania-Official-Complaint","2-f","33b79530af/1759765855"],["905274537","Introduction to Kinesiology, 6th Edition",1,"Introduction-to-Kinesiology-Studying-Physical-Activity-6th-Edition-Knudson-PDF","2-f","6e5bd499e7/1790002288"],["559085696","365 Days With Self-Discipline - 365 Life-Altering Thoughts On Self-Control, Mental Resilience, and Success (PDFDrive)",1,"365-Days-With-Self-Discipline-365-Life-Altering-Thoughts-on-Self-Control-Mental-Resilience-And-Success-PDFDrive","2-f","af8e033347/1797925662"],["677512842","MBA Candidates with Diverse Expertise",1,"Resume-Template-Darden-Class-2001","1-f","9929f88c56/1795699163"],["360048526","ISCO-08 Job Title Classifications",1,"ISCO-08-Index-of-occupational-titles","1-f","4f43cba289/1793798416"],["857711292","Class of 2025 Leaders Announced",1,"Sackets-Harbor-Central-School-2025-Class-Leaders-Announced","2-f","331c87cf68/1746471685"],["787240125","Amazon Interview Question Bank PDF",1,"e7f116d8a600f0a05faa1941f1ff98e17ca2cb61bc50e5710483fd7fda2bbdd0","1-f","6e1ad0fce7/1797438206"],["621576814","Amazon Interview Question Bank Guide",1,"Consolidated-AIQB-Reference-Guide-GLO-En","2-f","8f224144b7/1788462138"],["974702648","Leadership Concepts & Practice PDF",1,"Introduction-to-Leadership-Concepts-and-Practice-6th-Edition-PDF","2-f","eceb6325b3/1789152945"],["869358874","Copenhagen Central School Class of 2025 Leaders",1,"Copenhagen-Central-announces-Class-of-2025-leaders","1-f","0a083c1d8e/1748685235"],["872209683","2025 Valedictorian and Salutatorian Announced",1,"Indian-River-Central-announces-Class-of-2025-leaders","2-f","f49cc8bd4b/1749128057"],["865622088","Carthage Class of 2025 Academic Leaders",1,"Carthage-High-School-Class-of-2025-leaders","1-f","3d9e5c7ea9/1797261032"],["815719728","The Let Them Theory by Mel Robbins",1,"Article-143690-2025-01-10","2-f","d07d4798e8/1785600831"],["61871341","50 Fruits of Pride by Brent Detwiler",1,"50-Fruits-of-Pride","2-f","26a7bc6f62/1786993714"],["307745929","Fourth of July Trivia Questions & Answers",1,"Fourth-of-July-Trivia-Questions","2-f","c66c3c81a7/1460333580"],["707386478","Period 8 EXAM PDF",1,"Period-8-EXAM-pdf","1-f","00bb31ecbb/1776998706"],["870780678","Let Them Theory: Take Back Your Power",1,"4","2-f","d0243c74b0/1794281238"],["928663667","Esquire's 100 Rules for Men",1,"html2pdf-1755192631","2-f","665149658c/1798688681"],["909788278","Amazon Assessment Test Guide",1,"Amazon-Assessment-Test-Questions-and-Answers","2-f","85613ab5fd/1777304796"],["76284312","Top 20 Interview Questions & Answers",1,"Top-20-Common-Interview-Questions-and-Answers","2-f","7cbd28d1f5/1796090943"],["1045311912","Copenhagen Central School Class of 2026 Class Leaders",1,"Copenhagen-Central-School-Class-of-2026-Class-Leaders","1-f","ef699b87ae/1780258011"],["940147227","Manifesting Wealth and Success Codes",1,"Grabovoi-Codes","2-f","eda998b8a4/1787894707"],["790330453","The Crossover by Kwame Alexander",2,"The-Crossover-By-Kwame-Alexander","2-f","3bcad74740/1793665638"],["753862013","ACLS Pretest Answers and Explanations",2,"ACLS-Pretest-Answers-2024","2-f","614be60e9e/1788374625"],["704811944","Secret Language of Relationships Guide",2,"The-Secret-Language-of-Relationships","1-f","2e31f492dc/1795331145"],["738574328","Mastering People Reading Skills",2,"Read-People-Like-a-Book-by-Patrick-King-edited-Copy","1-f","3d105d851f/1797963256"],["735112323","Canadian Lifesaving Manual 9780920326466",2,"Canadian-Lifesaving-Manual-9780920326466","2-f","3173e0ba6d/1778696259"],["464732572","ACLS Exam Version A",2,"ACLS-Exam-Version-A-docx","1-f","d0f43b301c/1798434267"],["872558161","Taylor's Classical Mechanics Overview",2,"Classical-Mechanics-John-Taylor","1-f","cc1d248b35/1798137745"],["900282784","ACLS Exam A 2025: Key Questions & Answers",2,"ACLS-Exam-a-2025-Question-With-Proven-Answers","1-f","6a11db4cc7/1784887612"],["576956701","Kepler's Laws of Orbital Motion Answer Key",2,"Orbital-Motion-Kepler-s-Laws","2-f","001dbf5875/1767368911"],["666229490","ACLS Precourse Self-Assessment Answers",2,"AHA-ACLS-Precourse-Self-Assessment-Answers-2023","1-f","dc14a28220/1785933903"],["867491336","NCLEX Exam Study Notes 2025-2026",2,"Nclex-Study-Notes-2025-2026","1-f","7d042366c7/1798405769"],["752840501","AP Biology Unit 2 Quiz: MCQ Practice",2,"AP-BIO-Unit-2-Quiz","2-f","4c0d73624e/1788916346"],["40918080","Uveit Foster",2,"Uveit-Foster","1-f","6a0cc2311a/1798221104"],["372346190","Dr. Paul Thomas Vaccine Schedule",2,"Vaccine-Friendly-plan","1-f","caa611c2a5/1725479809"],["54282490","Alexander Crain: A Case of Filial Violence",2,"Alexander-Crain","2-f","dc98bde6df/1553530502"],["898158968","Grade 11 Life and Career Skills Module",2,"Life-and-Career-Skills-1stq-Reviewer-Grade-11","1-f","92b6d97b5c/1790756639"],["177931383","Pokémon Locations in Sacred Gold & Storm Silver",2,"Pokemon-Locations","2-f","16352058d7/1798137777"],["648467959","ACLS Pre Test Rhythm and Pharmacology Answers",2,"ACLS-Pre-Test-Answers","1-f","7fc81c8cce/1781866072"],["901658223","ACLS 2025 Exam Answer Key",2,"AHA-ACLS-Post-Test-Answer-Key-2025","2-f","c4de74a1ea/1794254721"],["943036586","Anomalous Coffee Machine Word List",2,"Anomalous-Coffee-Machine-Transformations-Keywords","1-f","2cb7215a25/1795199458"],["934126085","Preliminary Report: N218VB Crash",2,"Macon-County-Plane-Crash-Prelim-Report","1-f","683a8d161c/1760659152"],["1042329194","Lab Report",2,"Lab-Report","2-f","f0864d114c/1779513362"],["630036586","Cell Division Gizmo Exploration Guide",2,"Untitled","2-f","306cca870d/1774380977"],["855556450","AP Biology Unit 7 MCQ and FRQs",2,"AP-BIO-UNIT-7-Q-A","2-f","cc98a5689e/1779362085"],["361635911","Ledak 388 Login and References",2,"DAFTAR-PUSTAKA","1-f","6d60b90801/1798706855"],["875674138","NANDA Nursing Diagnoses 2024-2026",2,"Nanda-Nursing-Diagnoses-250318-182926","2-f","34c718817e/1796297504"],["946295524","Vetmedin Dosage Chart for Dogs",2,"Vetmedin-Chewables-Dosing-Chart-Detailer","2-f","16e1867b79/1762763472"],["369693187","Byford Dolphin Incident Autopsy Report",2,"Autposy-Report-Yeah","2-f","3e0695efa2/1794242750"],["856846831","Overview of Microbial Groups in Microbiology",2,"Microbiology-Groups-and-Classifications","1-f","d4e5861d33/1746282290"],["481663984","Jim Stoppani Shortcut To Size PDF",3,"141023899-Jim-Stoppani-Shortcut-to-Size-pdf","2-f","c8d1472512/1791650355"],["705826188","Livingood, Blake - Livingood Daily Your 21-Day Guide To Experience Real Health",3,"Livingood-Blake-Livingood-Daily-Your-21-Day-Guide-to-Experience-Real-Health","1-f","2f6f43bc5c/1782139334"],["818158643","Natural Healing Handbook",3,"Natural-Healing-Handbook","2-f","8d5490fed0/1798061396"],["798865743","21-Day Anti-Inflammatory Meal Plan",3,"21-Day-Anti-Inflammatory-Diet-Meal-Plan-PDF","2-f","715cadc3bc/1778580402"],["456892659","Project Blue Beam: Conspiracy Overview",3,"Blue-Beam-Project","1-f","7abc531c7b/1781296271"],["692129259","Kris Gethins 12 Week Muscle Builder Ebook",3,"Kris-Gethins-12-Week-Muscle-Builder-eBook","2-f","c721fc5c34/1790276070"],["393961886","Jim Stoppani's 6-Week Shred Plan",3,"shortcut-to-shred-e-book-revised-9-9-2015-pdf","1-f","8fbdccfa37/1798137913"],["321311753","Book of Enoch PDF Download Guide",3,"AllBooksOfEnoch-pdf","1-f","d579595202/1796375340"],["820812891","Parasite Detox Protocol Guide",3,"PARASITES-ARE-DEMONS-FULL-PARASITE-CLEANSE-3","2-f","8effdc8545/1786802227"],["670179037","The Hold Me Tight Workbook - Dr. Sue Johnson",3,"The-Hold-Me-Tight-Workbook-Dr-Sue-Johnson","2-f","b46b486ad6/1787896460"],["857630350","Jacob McLay's Bible Health Insights",3,"Bible-Health-Book-v10","1-f","b6f75dda81/1779739268"],["328670826","Submissive Training and Conditioning Guide",3,"Submissive-Training-and-Development-2014","2-f","7cbf334e31/1797903102"],["629046681","Food Handlers Final Exam Answers Guide",3,"360-Training-Food-Handlers-Final-Exam-Answers-PDF-Latest-PDFDownloadables","1-f","4fabf68ed7/1796943155"],["586881551","Atomic Habits Workbook & Journal Guide",3,"Workbook","2-f","3a0fa62ada/1798710478"],["145736026","A Critique of Low-Carbohydrate Ketogenic - Ok - Ok PDF",3,"A-critique-of-Low-Carbohydrate-Ketogenic-Ok-Ok-pdf","1-f","fe1a8514a2/1789026956"],["739939970","Understanding the Destiny Matrix Chart",3,"Destiny-Matrix-Meaning","2-f","74c6654b5d/1797691196"],["861233492","Toni Fine's 2-Week Detox Plan",3,"58769254-A124-48EE-8512-470F4F76BA45","1-f","4502ab27b9/1768488005"],["557733377","Greek God: Muscle Building Program",3,"Original","2-f","5ab8c3bb8f/1798137270"],["677042229","Nutella Cafe Chicago Menu & Hours",3,"nutella-cafe-menu","2-f","65d0a71a35/1798711318"],["884692888","Korean Glow Diet for Radiant Skin",3,"Glow-Diet-Plan","1-f","69c1da0f7e/1797090106"],["888936793","Dr. Stacy Sims Home Workout Plan",3,"Athletic-Training-Women","2-f","506d668a87/1789387849"],["986157303","Tai Chi Walking for Balance & Strength",3,"Walking-On-Thin-Ice","2-f","ab1519f0f0/1783630584"],["895907717","Comprehensive Assessment of Tina Jones",3,"Comprehensive-Tina-Jones-SOAP-1","1-f","2b30d2f434/1797063061"],["342004774","Memomed 2014 Partea II",3,"Memomed-2014-Partea-II","1-f","6010fdd881/1610286246"],["904780396","MOTS-C Peptide Dosing Protocol Guide",3,"MOTs-C-Guide","1-f","e9532dcc6d/1793316319"],["985563409","Complete Grabovoi Codes for Manifestation",3,"Grabovoli-Codes","2-f","eb76731f3d/1790042541"],["790110450","Roland's Prayer of Loving Sorrow",3,"Roland-s-Prayer-for-Loving-Sorrow","1-f","f622a1105c/1798015244"],["330782970","John Deere Gator Serial Number Guide",4,"John-Deere-Gator-manufactured-year-from-serial-number-lookup-table","1-f","3e50b0c173/1722819838"],["428928583","OSHA 30 Construction Exam Answers Guide",4,"OSHA-30-Construction-Final-Test-Answer-Key","1-f","8e114a391f/1790202646"],["691000955","4chan Insights on UFOs and Drones",4,"4chan-ufo","1-f","47bb94e00a/1773567081"],["363355827","Stephen King's \"It\": Full Text Access",4,"It-Stephen-King-s-pdf","1-f","bbde2356bc/1795251782"],["602427248","Downloader Codes for Firestick 2025",4,"DOWNLOADER-CODES-LIST","2-f","1c8f135d8a/1788129697"],["390629843","Kenworth Wiring Diagrams Manual",4,"Kenworth-Wiring-Diagrams-t4-t6-t9-Conventional-Models","2-f","a77d909c71/1779985939"],["491586863","Ford E-Series Wiring Diagrams Guide",4,"Ford-E-series-Electrical-Wiring-Diagrams-PDF-pdf","1-f","4cf4870be9/1789849048"],["396892981","OSHA 10 Construction Exam Answers",4,"OSHA-10-Construction-Final-Exam-Answer-Key","1-f","69c58f29ab/1798666899"],["480702832","Isuzu N-Series Fuse Box Diagram",4,"Print-Version-Isuzu-N-Series-fuse-box-diagram-pdf","2-f","8c7d22378a/1795336506"],["498980417","Mercury 60 HP 4-Stroke Service Manual",4,"MERCURY-Outboard-40-50-60-4-Stroke-Service-Manual","2-f","21a091d202/1746159928"],["581833646","Mansion Days Cheat Codes Guide",4,"00040000001B5500","2-f","db6512feb1/1789866625"],["325468088","Johnson - Evinrude 1990-2001 Service Manual PDF",4,"johnson-evinrude-1990-2001-service-manual-pdf","1-f","2e2db8277e/1779675829"],["729608810","Lifemaster 7675 User Manual",4,"lifemaster-7675-user-manual","1-f","a16b4b1010/1733264232"],["709538908","HautePad M Series User Manual",4,"Haute42-Instruction-Manual","1-f","b689b18452/1785412086"],["489625660","XXXX XXXXXXXX: X X X X X XX",4,"toyairplane-1","2-f","f1fe6e7f6d/1798416713"],["681872497","Alberta Class 7 Learner Test Guide",4,"Alberta-Learners-Practice-Q-A-1005","1-f","f2e4d79d66/1795387289"],["448388049","OSHA 10 Hour Construction Exam Answers",4,"OSHA-10-Construction-Final-Exam-Answer-Key","1-f","416a77865b/1778518176"],["903150005","Bestway 58498E Sand Filter Manual",4,"58498e-Flowclear-Sand-Filter-Manual","2-f","565a4f49b3/1755540162"],["891649960","Piper PA-18 Accident Report: St. Mary's",4,"Eugene-Peltola-Jr-final-NTSB-crash-report","2-f","1a2e199f29/1753214137"],["288422627","R134a Refrigerant Chart Guide",4,"r134a-Refrigerant-Chart-Guide","1-f","367f9f1293/1791152379"],["448368755","Daniel Schroeder - Instructor Solutions Manual Thermal Physics (2001)",4,"Daniel-Schroeder-Instructor-Solutions-Manual-Thermal-Physics-2001","2-f","71ec95ca93/1767819443"],["396339911","Volkswagen Passat B7 Fuse Diagrams",4,"Volkswagen-Passat-B7-2010-2014-Fuse-Box-Diagram","1-f","72d9edbbfe/1759333577"],["866410084","EaseUS Data Recovery License Codes",4,"earseus-key","2-f","e458850d52/1791997841"],["415420456","Marriott Corporate Discount Codes List",5,"Marriott-Hotels-Corporate-and-Discount-Codes-Full-List-Hotel-Corporate-Codes","2-f","dae596f6b6/1751609842"],["927033857","Smart Serve Practice Test Answers 2024",5,"Smart-Serve-Exam-Questions-and-100-Verified-Answers-2025","1-f","8538204417/1779638008"],["434520260","Chilton Repair Manuals Overview",5,"REPAIR-MANUALS-CHILTON-MANUALES","2-f","6cb36c3cad/1759077593"],["857854454","Third Rock PMP Cheat Sheet Overview",5,"PMP-Cheat-Sheet-3rd-rock","1-f","62ccd2375e/1783008757"],["502512570","4L60E Transmission Tag Identification",5,"GM-4L60E-ID-codes-2-1-1","1-f","f4cd2c1eac/1781009933"],["740483171","Dollar General Employee Handbook 2025",5,"293508174-Dollar-General-Employee-Handbook","2-f","e13301f3a8/1787364168"],["658089596","Freightliner M2 106 Electrical Diagram",5,"Freightliner-Bussiness-Class-m2-Electrical-Schematic","2-f","9484584050/1792312209"],["489107876","Johnson Repair Manual 1971-89 Outboard 1 To 60hp PDF",5,"Johnson-Repair-Manual-1971-89-outboard-1-to-60hp-pdf","2-f","451da63d91/1782128083"],["466350283","Owner Information for Phone Numbers",5,"all-numbers","2-f","e43bb24556/1798505355"],["336953914","Chevy Engine Block Casting Numbers Guide",5,"Casting-Numbers-Chevy","2-f","cec57d66d3/1797276180"],["682473591","AP Classroom Unit 2 FRQ Scoring Guide",5,"AP-Classroom-Unit-2-FRQ-Scoring-Guide","2-f","ac3f1b2426/1759639278"],["927174269","Ford F-150 Fuse Box Diagrams (2015-2020)",5,"Fuse-Box-Diagram-Ford-F-150-2015-2020","2-f","2d31b528df/1790273659"],["784772306","Xtream IPTV Codes for 2026",5,"Xtream-IPTV-Activation-Codes-2026","1-f","497d9342dd/1797161788"],["875670137","Madison County Food Establishment Ratings",5,"Madison-County-Scores-and-Inspection-Notes","1-f","2d5ad36b2d/1749836470"],["455681169","Urgent Support for UK Tech Sector",5,"Letter-to-the-Chancellor","1-f","89ad7aaa0f/1586424824"],["479600433","Aerotyne International Sales Script",5,"TRANSCRIPT-OF-THE-WOLF-ON-THE-WALL-STREET-AEROTYNE-PHONE-SALE","2-f","86738706ab/1770716965"],["869130980","Raising Cane's Crewmember Handbook",5,"Crewmember-Handbook","1-f","f010f43283/1760048019"],["805437821","Unit 4 Progress Check: AP Stats FRQ",5,"AP-Classroom-Unit-4-FRQ-Scoring-Guide","1-f","2f14c5e8be/1764900097"],["938072117","Digital SAT Prep Guide 2026",5,"Digital-SAT-SAT-Exam-Prep-2026","1-f","6ec18e248b/1798649145"],["867699509","Family Error Rate in Banking Analysis",5,"Unit-7-Progress-Check-FRQ","1-f","159d164466/1748318942"],["732107145","Unlimited Vacation Club Sales Training Guide",5,"Unlimited-Vacation-Club-Sales-Training-Manual","2-f","79ad99eec7/1715617759"],["528017616","CorelDRAW X7 Serial Numbers & Codes",5,"Corel-Draw-X7-Serial-Number-Activation-Code-Cracksmania-net","1-f","0a5d47a173/1789917818"],["923842369","Puma: Evaluating Athletic Footwear & Apparel",5,"Puma-Company-Limited","1-f","c0e07c5271/1758943987"],["920980225","ZIMSEC O Level Project Topics 2025",5,"ZIMSEC-O-Level-Projects","1-f","8766c3005e/1790228204"],["425462697","Mega Links Collection for Download",5,"Dragon-Ball","2-f","a85116ff90/1797439914"],["849853883","Clue On Stage HS Edition",6,"Clue-on-Stage-HS-Edition","2-f","bce901d7eb/1787059560"],["711294039","Brandon Lake's \"Gratitude\" Chords",6,"Gratitude-Live-Brandon-Lake-Chord-Chart-G-2-Column-Layout","2-f","22139fcffb/1791788498"],["558978851","The 48 Laws of Power (PDFDrive)",6,"The-48-Laws-of-Power-PDFDrive","1-f","f94da75d08/1797711020"],["495112641","1001 Songs",6,"1001-Songs","1-f","af6d6ffd17/1796961125"],["885986334","Kiss The Villain: Dark MM Romance",6,"Kiss-the-Villain-Rina-Kent","2-f","87d9235349/1790347508"],["880726728","Something Rotten Jr. Musical Script",6,"Something-Rotten-JR-Libretto-Formatted","2-f","f6f9e7f6ee/1788049263"],["459460618","The Manual of Nude Photography PDF",6,"The-Manual-of-Nude-Photography-pdf","1-f","4ec77aa737/1798432733"],["937417922","Living with Art: 13th Edition PDF Guide",6,"Living-With-Art-13th-edition-PDF","2-f","bb1c659e3e/1792279629"],["702358625","48 Laws of Power Overview",6,"48-Laws-of-Power-The-Robert-Greene-Joost-Elffers","2-f","74c1451e5e/1796105886"],["788276843","Ulta Beauty Dress Code Policy 2023",6,"Dress-Code","1-f","5bf9622385/1795239559"],["869130973","Raising Cane's Uniform Policy 2025",6,"Dress-and-Appearance-Guidelines-and-Uniform-Policy","1-f","78f584423d/1748557737"],["808121219","Overwatch Skin Codes and Prices",6,"Untitled-Pastecode-Io","2-f","352a10fe38/1786996646"],["970434990","Vampire: The Masquerade Succubus Club Guide",6,"V5-Live-From-The-Succubus-Club","2-f","cece6ce534/1783359572"],["745177727","Edinburgh Directions Activity Guide",6,"giving-directions-fun-activities-games-7171","1-f","741b51cfc4/1787146832"],["464525989","Brett Waterman: Career, Net Worth, Personal Life",6,"Brett-Waterman","1-f","136fb1c894/1710586026"],["368975775","Clothing and Accessories A-Z List",6,"Clothing-and-Accessories","2-f","2d3d378c84/1716991491"],["537738481","Become Someone Game Walkthrough Guide",6,"711821-Become-Someone-V5-Walkthrough","2-f","66060b5a84/1759796458"],["737741231","Moonwalk by Michael Jackson",6,"Pdfcoffee-com-Moonwalk-by-Michael-Jackson","1-f","1199dfd571/1793241752"],["967524341","Drive Mad Game Overview and Details",6,"Ultimate-Game-Stash-File","1-f","8b8b813e1b/1774028878"],["850318810","Heritage Project at Sizane High School",6,"Heritage-Studies-Project-Sizane-High-School-Full","1-f","aa91ae23ba/1788876576"],["628274839","Riddles with Answers for All Ages",6,"List-of-riddles","2-f","49247fbe60/1792421224"],["411390841","Bermuda Half Marathon Results 2023",6,"Bermuda-Half-Marathon-Derby-May-24-2019","1-f","6ba9d6beca/1558738461"],["1027776249","!mon Potongo (2024) (+FullMovie!) IBOMMA Mp4moviez Filmy4wap",6,"Mon-Potongo-2024-FullMovie-IBOMMA-Mp4moviez-Filmy4wap","1-f","ef16c29874/1786398313"],["1037889869","Things To Do Alone: To Remember Who You Are",6,"0de625b6-904f-423e-924d-7c81616d71b1-978d1e5a-22dd-40d7-a41c-dfd8b27cd9a7","2-f","dab2f962ad/1798143784"],["932349413","ZIMSEC O Level Maths Projects Overview",6,"Maths-Project-3","1-f","ae9c1cf861/1795675255"],["1051248148","FAMOSOS",6,"FAMOSOS","2-f","483c68952e/1781525015"],["537742423","BLS Manual 2020",7,"BLS-Manual-2020","1-f","f85a17bb70/1788086217"],["690114370","Saxon Algebra 2 Solutions Manual",7,"Algebra-2","1-f","0714739f6f/1794015654"],["477482730","11 Sexy Texting Games for Couples",7,"11-Fun-And-Sexy-Texting-Games-To-Play-With-Your-Partner-Love-Dignity","2-f","634bc87e39/1779605919"],["751701771","You Become What You Think: Insights for Growth",7,"YOU-BECOME-WHAT-YOU-THINK","2-f","8c74a1958c/1796375127"],["559085025","Demystifying Academic Writing Moves",7,"TheySayISay","2-f","2a69940f4c/1788736228"],["604567594","Introduction To Geometry",7,"Introduction-to-Geometry","1-f","dc14ead39d/1790251842"],["697566087","Olelo Noeau",7,"olelo-noeau","1-f","30d04bc70f/1790189748"],["575029260","The Art of Problem Solving Intermediate Algebra",7,"The-Art-of-Problem-Solving-Intermediate-Algebra","2-f","90aeec557e/1783480889"],["638451112","170+ Dirty Sleepover Questions To Ask Friends - Juicy, Spicy, Freaky 2022",7,"Untitled","1-f","a52b715cc1/1762917380"],["514925792","Iready at Home Math Answer Key",7,"iReady-At-Home-Math-answer-key","1-f","5d2790b316/1788620367"],["695606018","Nelson Chemistry 11 Textbook",7,"Nelson-Chemistry-11-Textbook","2-f","a1b3ee0dd4/1787697649"],["441480158","LED Digital Clock User Manual",7,"User-Manual-for-LED-Digital-Clock","2-f","3add63d883/1785294578"],["754400758","Exponential Functions Test: Topics 2.1-2.6",7,"Test-2-1-2-6-Exponential-Functions-and-Models","1-f","2ec487325d/1774340656"],["826840611","Blooket Cheats and Hacks by 05Konz",7,"Blooket-Hacks","1-f","78f9d398dc/1789442029"],["474106558","Alif Baa 3rd Edition-Compressed PDF",7,"Alif-baa-3rd-edition-compressed-pdf","1-f","e141998fc5/1797812143"],["752029915","AP Calculus Ab 2018 International Practice Exam FRQ Scoring Guidelines",7,"AP-Calculus-Ab-2018-International-Practice-Exam-Frq-Scoring-Guidelines","2-f","08c9e1634a/1778434544"],["913586526","AP Lit Practice Exam #1 Overview",7,"AP-English-Lit-PE1","2-f","24ab92bad1/1798696169"],["933124053","Jamaican Swear Words Explained",7,"Jamaican-Swear-Word-List","1-f","fba00e23ed/1789380858"],["736111368","Special Training in Human Body Animation",7,"Animation-Human-Body-Structure-Special-Training-in-Performance-Techniques","1-f","239a33c9a5/1798137427"],["729583486","2018 AP Calc. BC 2",7,"2018-AP-Calc-BC-2","2-f","0353ff8e29/1798314576"],["655504659","Ap Calculus Ab 2019 Practice Exam FRQ",7,"ap-calculus-ab-2019-practice-exam-frq","1-f","17fc6fe78a/1778485019"],["832344026","AP Lang 2020 Practice 2 PDF",7,"AP-Lang-2020-Practice-2-PDF","2-f","679bd28fd5/1795255261"],["723322461","Challenging Gaokao Math Sample Questions",7,"gaokao-mathematics-questions","1-f","57d8ee4306/1798307359"],["580740002","Lawsuit Against Huntsville Schools for Bullying",7,"Original-Complaint-in-Mountain-Gap-Elementary-lawsuit","1-f","406891f0cc/1693857603"],["860100256","Polar Function Graphs Worksheet A",7,"Worksheet-A-Key-Topic-3-14-Polar-Function-Graphs-1","1-f","a41e031221/1774484373"],["856952846","AP Precalculus Unit 2 MCQ Review",7,"Unit-2-MCQ-AP-Precalculus-Exam-Review-1","2-f","b49f89a8e6/1794834988"],["962513523","AP Precalculus Exam 3 MCQ Review",7,"AP-Precalculus-Test-Booklet-Practice-Exam-3-Mcq-Review","2-f","7ebca91212/1777524231"],["823411449","Sinusoidal Function Graphs Worksheet",7,"3-4-3-5-Sin-and-Cos-Funct-Graphs","1-f","6207cb2b32/1738592603"],["735524129","Online Stores Accepting Bank Payments",8,"Websites-That-Accept-Bank-Account-Payments-A-Complete-List","2-f","b35cc99b52/1793104733"],["942959690","Investigation of Burn Bags in Room 9582",8,"Comey-Burn-Bags","1-f","66458b139e/1763041065"],["968913638","Mobile Police Operation \"DIP Jingle\" Results",8,"Operation-DIP-Jingle","2-f","e1f7f2d022/1766173526"],["491653623","Reclaim Your Securities - 363pgs New Condensed",8,"2-Reclaim-Your-Securities-363pgs-New-condensed","1-f","5c30b29214/1781609127"],["871045947","Search Warrant Application for Buona Forchetta",8,"Buona-Forchetta-Search-Warrant-Application","2-f","3db9fa3c9e/1748925961"],["500379052","UCC1 Filing and Strawman Redemption Guide",8,"Filing-a-UCC1-With-the-Treasury-Department-and-Redeeming-Strawman-Account-HubPages-PDF-1","1-f","d4e88d65c6/1798357795"],["692136799","The Butchers Masquerade by Matt",8,"The-Butchers-Masquerade-by-Matt-Dinniman-pdfread-net","2-f","cd99ef3e94/1796455561"],["599913615","Notice of Extraneous Offenses: Taylor Parker",8,"Third-Supplement-to-Notice-of-Intent-to-Use-Extraneous-Offenses","1-f","8e14441d6e/1665962562"],["553731261","McKamey Manor Waiver Agreement",8,"mckamey-waiver","2-f","4ad0791064/1710575914"],["965048548","Federal Election Records Compliance Case",8,"Complaint-Us-v-Che-Alexander-of-Fulton-County","1-f","c998f6bf3d/1765550933"],["1069828234","Awakening Love... Reborn",8,"Awakening-Love-Reborn","2-f","898e9190aa/1795108943"],["920823384","Goolsby v. Toledo Fire Department Lawsuit",8,"KOMAKO-GOOLSBY-lawsuit","2-f","99b61f3b78/1758553247"],["889454157","Case 18CI1:25-cv-00036 Documents Summary",8,"Chris-Johnson-File","2-f","773162fff7/1752765805"],["852180716","Roblox 18+ Script for Players",8,"SEX-SCRIPT-18","1-f","31006beb01/1797671174"],["959309222","Road Closure Schedule for December 2025",8,"Road-Closure-Grid-2025-SATX-Marathon-Half-Marathon","1-f","3cb32618ed/1764619346"],["481868111","Joint and Solidary Obligations Explained",8,"Art-1207-1226-Joint-and-Solidary-Reviewer","2-f","87494fdcd4/1745390716"],["932563097","Contact List of Individuals with Emails",8,"758025087-DATA-SHEET-3-1","2-f","3c94498050/1794889281"],["1038830593","Criminal Complaint Against Igor Mykhaylovych Lytvynchuk",8,"Criminal-Complaint-against-Igor-Mykhaylovych-Lytvynchuk","2-f","090c0ff87a/1778768174"],["1054752634","Carone Indictment",8,"Carone-Indictment","2-f","655e3787ee/1783979362"],["1039174946","2026 IRONMAN Jacksonville Traffic Impacts",8,"2026-IRONMAN-Jacksonville-Traffic-Impacts","2-f","c504407a5b/1778795740"],["923638849","Rubin and Powers: BDSM Trafficking Case",8,"Rubin","2-f","3a45ecbfa2/1758899499"],["1014499997","ATF Says Brace Rule Case Is Moot, Warns Some Braced Pistols Still Face NFA Enforcement",8,"ATF-Says-Brace-Rule-Case-Is-Moot-Warns-Some-Braced-Pistols-Still-Face-NFA-Enforcement","1-f","e8f24a54a7/1774041387"],["1075221539","Jeanie Buss opposes Lakers stake sale: Letter",8,"Jeanie-Buss-opposes-Lakers-stake-sale-Letter","2-f","d34c2c96ae/1787002752"],["1044082111","David Rush Affidavit",8,"David-Rush-Affidavit","2-f","dd98d7a17c/1779939391"],["1042326828","Sit Rep, Western Inc 05-22",8,"Sit-Rep-Western-Inc-05-22","1-f","6fdd4a80bf/1779512103"],["1036166509","Lawsuit Filed Against Nix",8,"Lawsuit-filed-against-Nix","1-f","7a0a8b98b6/1782301480"],["919264293","Huntsville's 708 Bar & Grille Nuisance Case",8,"708-Bar-Grille-complaint","2-f","98165323b5/1758247506"],["914946552","Criminal Complaint: DeCarlos Brown Jr.",8,"US-v-Brown-September-9-2025-Criminal-Complaint","2-f","d0a73a7700/1757505365"],["137500062","Startup Planning Guide 2013 Edition",9,"The-Startup-Guide-Create-a-Business-Plan","1-f","65cf0c49ac/1796209496"],["175330313","Grant Proposal Development Guide",9,"How-to-Develop-and-Write-a-Grant-Proposal","2-f","f12082edb6/1798236314"],["96882378","Trademark License Agreement Overview",9,"Trademark-License-Agreement","2-f","1846521941/1784771139"],["82508680","Independent Contractor Agreement Template",9,"Independent-Contractor-Agreements","2-f","7815e9598c/1786473877"],["104915100","Company A Business Plan Overview",9,"Business-Plan-Template-Professional-Business-Plan","1-f","4053cb7751/1798717188"],["82508644","Noncompete Agreement Overview",9,"Noncompete-Agreement","2-f","5a7a47c58e/1793817039"],["137661156","Venture Capital Strategies for Startups",9,"The-Startup-Guide-Raising-Venture-Capital","2-f","694d99892c/1798637091"],["292143337","Startup Accelerator Program Guide",9,"Startup-Accelerator-Programmes-A-practice-guide","1-f","f858317374/1798138000"],["35749556","Salesforce CRM Getting Started Workbook",9,"Salesforce-CRM-getting-started-workbook","1-f","88cce8f32f/1746519708"],["56814951","Social Investment Guide for Entrepreneurs",9,"Social-Investment-Manual","2-f","00150cfa87/1776119233"],["92321805","RFP for Bumblebee Electric Aircraft Project",9,"Request-for-Proposal","1-f","c0e68d78ed/1766016521"],["90403141","Social Media Strategy for Libraries",9,"Social-Media-Strategy","1-f","405ab807eb/1798676283"]],scGroups=['財經理財','職涯成長','科學數學','健康生活','科技工程','商業管理','藝術','教學資源','法律','商用範本'];
+const scHome='https://www.scribd.com/docs',scState=new WeakMap();
+function scRoute(value){
+ let u;
+ try{u=new URL(value)}catch{return}
+ if(u.protocol!=='https:'||u.port||u.username||u.password||!/^((www|[a-z]{2}|m)\.)?scribd\.com$/.test(u.hostname))return;
+ const id=u.pathname.match(/^\/(?:document|doc|embeds|mobile\/doc)\/(\d{1,15})(?:\/|$)/i)?.[1];
+ if(id)return id;
+ if(/^\/(docs\/?)?$/.test(u.pathname))return 'list';
+}
+function scribdPage(value){
+ const id=scRoute(value);
+ if(!id)return false;
+ const site=document.createElement('section'),signal=controller.signal;
+ main.replaceChildren(site);
+ footer.replaceChildren();
+ if(id!=='list'){
+  const match=scribdDocs.find(x=>x[0]===id),title=match?.[1]||'Scribd 文件 '+id;
+  site.className='embeddedSite scView';
+  site.innerHTML='<div class="embeddedBar"><button class="scBack">'+icon("chevron-left")+'文件庫</button><span>'+esc(title)+'</span><button class="scFull">'+icon("maximize")+'全螢幕</button></div><div class="scFrame"></div><small>可讀頁數依 Scribd 授權而定。<a rel="noopener noreferrer" target="_blank" href="https://www.scribd.com/document/'+id+'">原站查看 ↗</a></small>';
+  const frame=document.createElement('iframe');
+  frame.title=title;frame.referrerPolicy="origin";
+  frame.sandbox="allow-scripts allow-same-origin allow-forms";
+  frame.src='https://www.scribd.com/embeds/'+id+'/content';
+  site.querySelector('.scFrame').append(frame);
+  site.querySelector('a').onclick=e=>e.stopPropagation();
+  site.querySelector('.scBack').onclick=()=>scRoute(t.stack[t.i-1])==='list'?action('back'):go(scHome);
+  edgeReader(site,site.querySelector('.scFull'));
+  function size(){if(!site.classList.contains('edge11'))site.style.height=Math.max(200,innerHeight-site.getBoundingClientRect().top)+'px'}
+  size();window.addEventListener('resize',size,{signal});
+  remember(value,title);icons();return true;
+ }
+ const state=scState.get(t)||{query:'',group:'',page:1};
+ scState.set(t,state);
+ site.className='scLibrary';
+ site.innerHTML='<div class="scHeading">'+icon('files')+'<h1>Scribd 文件庫</h1></div><form>'+icon('search')+'<input aria-label="搜尋文件或貼上 Scribd 網址" type="search" placeholder="搜尋標題或貼上 Scribd 網址"><button>開啟</button></form><div class="scOptions"><select aria-label="文件分類"><option value="">所有分類</option>'+scGroups.map((g,i)=>'<option value="'+i+'">'+g+'</option>').join('')+'</select><span role="status"></span></div><div class="scGrid"></div><div class="bfPager"><button>‹ 上一頁</button><b></b><button data-delta="1">下一頁 ›</button></div>';
+ const input=site.querySelector('input'),group=site.querySelector('select'),grid=site.querySelector('.scGrid'),pager=site.querySelector('.bfPager');
+ input.value=state.query;group.value=state.group;
+ const docLink=r=>'https://www.scribd.com/document/'+r[0]+'/'+r[3];
+ function render(){
+  const q=state.query.trim().toLowerCase(),rows=scribdDocs.filter(r=>(!state.group||state.group===String(r[2]))&&[r[0],r[1],scGroups[r[2]]].join(' ').toLowerCase().includes(q));
+  const total=Math.max(1,Math.ceil(rows.length/12));
+  state.page=Math.min(state.page,total);
+  site.querySelector('[role=status]').textContent='收錄 '+rows.length+' 份文件';
+  pager.hidden=total<2;
+  pager.querySelector('b').textContent=state.page+' / '+total;
+  pager.firstChild.disabled=state.page===1;pager.lastChild.disabled=state.page===total;
+  grid.replaceChildren();
+  if(!rows.length)grid.textContent=scRoute(q)?'按「開啟」閱讀這份文件。':'找不到符合的文件。也可以貼上 Scribd 文件網址。';
+  rows.slice((state.page-1)*12,state.page*12).forEach(r=>{
+   const b=document.createElement('button');
+   b.innerHTML='<div><img loading="lazy" referrerpolicy="no-referrer" alt="" src="https://imgv2-'+r[4]+'.scribdassets.com/img/document/'+r[0]+'/original/216x287/'+r[5]+'?v=1"></div><small>'+scGroups[r[2]]+'</small><b>'+esc(r[1])+'</b>';
+   b.querySelector('img').onerror=()=>b.firstChild.textContent='Scribd';
+   b.onclick=()=>go(docLink(r));grid.append(b);
+  });
+ }
+ pager.firstChild.onclick=()=>{state.page--;render();scrollTo(0,0)};
+ pager.lastChild.onclick=()=>{state.page++;render();scrollTo(0,0)};
+ input.oninput=group.onchange=()=>{state.page=1;state.group=group.value;state.query=input.value;render()};
+ site.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  const value=input.value.trim(),route=scRoute(value);
+  if(route&&route!=='list'){state.query='';go(value)}
+  else if(grid.childElementCount===1)grid.firstChild.click();
+  else input.blur();
+ };
+ remember(value,'Scribd 文件庫');render();icons();return true;
+}
+
 const adHosts13=["clickadu.tech","clickadu.com","exoclick.com","exosrv.com","juicyads.com","chnsrv.com"];
 function adUrl13(value){
  const name=new URL(value).hostname.replace(/\.$/,"");
@@ -115,7 +389,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=18";
+import {topics} from "./pages-index.js?recover=19";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -225,13 +499,13 @@ function forumPage(value){
    updating=false;
   }
  };
- let localUrls=[],activeTopic=topic;
+ let localUrls=[],activeTopic=topic,clearSaved;
  function releaseFiles(){
   localUrls.forEach(src=>URL.revokeObjectURL(src));
   localUrls=[];
  }
  function renderArticle(row,force=false){
-  activeTopic=row;
+  activeTopic=row;clearSaved?.();
   site.querySelector("h2").textContent=row.title;
   site.querySelector(".bfExcerpt").textContent=row.excerpt||"";
   const local=localUrls.length>0,count=row.images.length;
@@ -243,12 +517,13 @@ function forumPage(value){
   controls.hidden=!local&&!count&&!row.cover&&!advertised;
   controls.classList.toggle('bfLimited',!local&&(fragment||count<2));
   controls.querySelector('.bfSource').hidden=!local;
-  controls.querySelector('small').textContent=local?'依檔名排序，僅在本機開啟。離開這篇文章後會釋放檔案。':
+  controls.querySelector('small').textContent=local?'依檔名排序，按右側「收錄」保存到這台裝置。':
    (fragment?'標題標示 '+advertised+' 張，本站只收錄 '+count+' 張公開附圖。':'')+
-   (fragment||count<2?'原站登入狀態無法共用。已下載的圖片可在這裡開啟。':'已下載的圖片也可以在這裡連續觀看。');
+   (fragment||count<2?'可用原站收錄工具，或開啟下載的圖片。':'已下載的圖片也可以在這裡連續觀看。');
   const expand=site.querySelector('.bfExpand');
   const paths=local?localUrls:count?row.images:(row.cover?[row.cover]:[]);
   expand.hidden=!paths.length;
+  site.querySelector('.collect19').hidden=!paths.length;
   const old=Array.from(site.querySelectorAll(':scope > img,:scope > .bfMissing'));
   paths.forEach((path,n)=>{
    const img=document.createElement('img');
@@ -263,11 +538,22 @@ function forumPage(value){
   old.slice(paths.length).forEach(el=>el.remove());
  }
  if(topic){
-  site.innerHTML='<div class="bfTools"><button id="bfReturn">‹ 返回'+topic.section+'</button><button class="bfExpand">全螢幕</button></div><h2></h2><p class="bfExcerpt"></p><p class="bfCount"></p><small role="status"></small><div class="bfLocal"><small></small><input type="file" multiple hidden accept=".jpg,.jpeg,.webp,.png,.gif,.avif,.zip,.cbz"><button class="bfChoose">開啟圖片或 ZIP</button><button class="bfSource" hidden>回原帖附圖</button><div class="bfLocalError" role="alert"></div></div>';
+  site.innerHTML='<div class="bfTools"><button id="bfReturn">‹ 返回'+topic.section+'</button><button class="bfExpand">全螢幕</button></div><h2></h2><p class="bfExcerpt"></p><p class="bfCount"></p><small role="status"></small><div class="bfLocal"><small></small><input type="file" multiple hidden accept=".jpg,.jpeg,.webp,.png,.gif,.avif,.zip,.cbz"><button class="bfChoose">開啟本機圖片</button><button class="bfSource" hidden>回原帖附圖</button><div class="bfLocalError" role="alert"></div></div>';
   site.querySelector("#bfReturn").onclick=()=>go(host+sections[topic.section]);
   const expand=site.querySelector('.bfExpand'),pick=site.querySelector('.bfChoose'),files=site.querySelector('.bfLocal input'),error=site.querySelector('.bfLocalError');
   edgeReader(site,expand);
+  clearSaved=attachCollection(site,()=>({
+   title:activeTopic.title,source:value,
+   items:localUrls.length?[...localUrls]:(activeTopic.images.length?activeTopic.images:[activeTopic.cover]).filter(Boolean).map(path=>new URL(path,host).href)
+  }));
   events.signal.addEventListener('abort',releaseFiles,{once:true});
+  const tool=document.createElement('button');
+  tool.textContent='原站收錄工具';tool.className='bfSourceTool';
+  pick.before(tool);
+  tool.onclick=async()=>{
+   if(document.fullscreenElement===site)await document.exitFullscreen().catch(()=>{});
+   site.classList.remove('edge11');bookmarkHelp();
+  };
   pick.onclick=()=>files.click();
   files.onchange=async()=>{
    if(!files.files.length)return;
@@ -282,7 +568,7 @@ function forumPage(value){
     site.scrollTop=0;
    }catch(e){
     error.textContent=/^[\u4e00-\u9fff]/.test(e.message)?e.message:'無法開啟，請先解壓縮再選取圖片。';
-   }finally{files.value='';pick.disabled=false;pick.textContent='開啟圖片或 ZIP'}
+   }finally{files.value='';pick.disabled=false;pick.textContent='開啟本機圖片'}
   };
   site.querySelector('.bfSource').onclick=()=>{
    releaseFiles();error.textContent='';renderArticle(activeTopic);site.scrollIntoView();
@@ -333,29 +619,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=18";
-import { isWallImage } from "./taiwan-wall.js?recover=18";
-import { drawShelf } from "./album-shelf.js?recover=18";
-import { swim } from "./swim.js?recover=18";
-import { krContents } from "./kr-toc.js?recover=18";
-import { krKingdom, isKr } from "./kr.js?recover=18";
-import { chapterData, continuous } from "./kr-flow.js?recover=18";
-import { putDirectory, removeHost } from "./offline.js?recover=18";
-import { library } from "./library.js?recover=18";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=18";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=18";
-import { savedManga } from "./saved-manga.js?recover=18";
-import { catalog } from "./catalog.js?recover=18";
-import { fashion } from "./fashion.js?recover=18";
-import { localFilter } from "./engines.js?recover=18";
-import { autocomplete, searchSettings } from "./suggest.js?recover=18";
+} from "./account-sites.js?recover=19";
+import { isWallImage } from "./taiwan-wall.js?recover=19";
+import { drawShelf } from "./album-shelf.js?recover=19";
+import { swim } from "./swim.js?recover=19";
+import { krContents } from "./kr-toc.js?recover=19";
+import { krKingdom, isKr } from "./kr.js?recover=19";
+import { chapterData, continuous } from "./kr-flow.js?recover=19";
+import { putDirectory, removeHost } from "./offline.js?recover=19";
+import { library } from "./library.js?recover=19";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=19";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=19";
+import { savedManga } from "./saved-manga.js?recover=19";
+import { catalog } from "./catalog.js?recover=19";
+import { fashion } from "./fashion.js?recover=19";
+import { localFilter } from "./engines.js?recover=19";
+import { autocomplete, searchSettings } from "./suggest.js?recover=19";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=18";
-import { mountStrip } from "./strip.js?recover=18";
-import { install, showShortcut } from "./install.js?recover=18";
+} from "./paint.js?recover=19";
+import { mountStrip } from "./strip.js?recover=19";
+import { install, showShortcut } from "./install.js?recover=19";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -371,10 +657,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=18";
-import { sites } from "./sites.js?recover=18";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=18";
-import { waves } from "./waves.js?recover=18";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=19";
+import { sites } from "./sites.js?recover=19";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=19";
+import { waves } from "./waves.js?recover=19";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -527,7 +813,7 @@ function home() {
     modes() +
     '<div class="libSwitch">' +
     btn("comics", "library-big", "漫畫首頁") +
-    btn("comicMarks", "bookmark", "漫畫書籤") + '</div><div class="libSwitch">' + btn("hanList","library","韓漫選書") + btn("bfList","messages-square","冰楓論壇") +
+    btn("comicMarks", "bookmark", "漫畫書籤") + '</div><div class="libSwitch">' + btn("hanList","library","韓漫選書") + btn("bfList","messages-square","冰楓論壇") + '</div><div class="libSwitch extras19">' + btn("scribd19","files","Scribd 文件") + btn("saved19","images","我的收錄") +
     "</div>" +
     (recent
       ? '<button class="resumeRow" data-act="resume">' +
@@ -780,7 +1066,7 @@ async function openPage(reuse = false, device = false, imported = null) {
     return home();
   }
   if(!imported && /^https:\/\/krmanhua\.com\/zh-tw\/business\/comic\/manhua\/wangzhetianxia\/?$/.test(u)){t.stack[t.i]=krKingdom;t.mode=1;return openPage();}
-  if(!imported && forumPage(u))return;
+  if(!imported && (albumPage(u)||scribdPage(u)||forumPage(u)))return;
   if(!imported && (new URL(u).origin==="https://18comic.vip"||t.mode===0 || biliChapter(u))) return showEmbedded(u);
   main.innerHTML = '<div class="paper">正在讀取公開網頁…</div>';
   if (shelf(u) && !reuse && !imported) {
@@ -1884,6 +2170,8 @@ function explore(kind, preset) {
   else catalog(popup, db, save, preset);
 }
 function action(k) {
+  if(k==="saved19")return go(albumHome);
+  if(k==="scribd19")return go(scHome);
      if(k==="hanList")return go("https://18comic.vip/albums/hanman/sub/chinese");
      if(k==="bfList")return go("https://bingfong.com/forum.php?mod=pic");
   if (k === "igWall") return location.assign("./community.html?start=1");
@@ -2760,7 +3048,7 @@ if (
 ) {
   t.library = "comics";
   openPage();
-} else if (location.search === "?read=kr" && !location.hash) {
+} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){go(scHome)} else if (location.search === "?read=kr" && !location.hash) {
   history.replaceState(history.state, "", location.pathname);
   go(krKingdom);
 } else if (location.search === "?read=kingdom" && !location.hash) {
