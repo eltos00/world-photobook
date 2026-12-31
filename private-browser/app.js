@@ -14,10 +14,26 @@ function savedSet(){
 }
 async function readyPictures(){
  if(!navigator.serviceWorker||!window.caches)throw Error('這個瀏覽器未開放離線儲存。');
- if(!navigator.serviceWorker.controller){
-  await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(resolve,15000))]);
-  if(!navigator.serviceWorker.controller)throw Error('離線功能尚未就緒，請重開 Private Browser 後再試。');
- }
+ const sw=navigator.serviceWorker;
+ // ready may resolve before clients.claim(). Ask the actual controller, including
+ // when an older version is still active during a Pages update.
+ await new Promise((resolve,reject)=>{
+  function done(){
+   clearTimeout(timer);
+   sw.removeEventListener('controllerchange',ask);
+   sw.removeEventListener('message',answer);
+  }
+  function answer(e){
+   if(e.source===sw.controller&&e.data==='pb-pictures-ready'){done();resolve()}
+  }
+  function ask(){
+   try{sw.controller?.postMessage('pb-pictures-check')}catch{}
+  }
+  const timer=setTimeout(()=>{done();reject(Error('離線功能尚未就緒，請確認網路連線後重試。'))},45000);
+  sw.addEventListener('controllerchange',ask);
+  sw.addEventListener('message',answer);
+  ask();
+ });
  return caches.open(albumCache);
 }
 async function discardSet(key,cache){
@@ -28,6 +44,7 @@ async function discardSet(key,cache){
 }
 async function saveSet(title,source,items,notify){
  if(!items.length)throw Error('這篇沒有可收錄的圖片。');
+ notify(0,items.length);
  const cache=await readyPictures();
  const key=crypto.randomUUID(),pages=new Array(items.length).fill(false);
  let cursor=0,done=0;
@@ -75,7 +92,7 @@ function attachCollection(site,getInfo){
   const {title,source,items}=getInfo();
   try{
    label.textContent='儲存中';
-   const result=await saveSet(title,source,items,(n,total)=>label.textContent=n+'/'+total);
+   const result=await saveSet(title,source,items,(n,total)=>label.textContent=n?n+'/'+total:'準備中');
    stored=result.key;
    label.textContent='已收錄';
    note.textContent='已存 '+result.saved+' / '+result.total+' 張'+(result.saved<result.total?'，部分圖片無法載入':'')+'。點「已收錄」查看。';
@@ -164,7 +181,7 @@ function collectBfHere(destination){
  document.body.append(b);
 }
 function bookmarkHelp(){
- const dest=new URL('./?receive19=1',location.href).href;
+ const dest=new URL('./?receive19=1&recover=20',location.href).href;
  const code='javascript:'+encodeURIComponent('('+collectBfHere.toString()+')('+JSON.stringify(dest)+');void 0');
  popup('冰楓原站收錄工具','<div class="how19"><p>首次使用時，將下方工具加入瀏覽器書籤。</p><ol><li>複製書籤網址，在手機瀏覽器新增或編輯書籤，名稱填「冰楓收錄」，網址貼上剛才的內容。電腦也能拖曳下方連結到書籤列。</li><li>打開冰楓原站文章，從網址列輸入「冰楓收錄」，點選儲存的書籤。</li><li>按右側「收錄」，等待 Private Browser 顯示儲存結果。</li></ol><p>工具只傳送目前頁面可見文章中的冰楓附圖網址與標題。若瀏覽器停用書籤程式，請在站內直接收錄或開啟本機圖片。</p><button class="primary">複製書籤網址</button><a draggable="true">冰楓收錄</a><textarea readonly hidden aria-label="書籤網址"></textarea></div>');
  const box=section.querySelector('.how19'),a=box.querySelector('a');
@@ -389,7 +406,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=19";
+import {topics} from "./pages-index.js?recover=20";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -619,29 +636,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=19";
-import { isWallImage } from "./taiwan-wall.js?recover=19";
-import { drawShelf } from "./album-shelf.js?recover=19";
-import { swim } from "./swim.js?recover=19";
-import { krContents } from "./kr-toc.js?recover=19";
-import { krKingdom, isKr } from "./kr.js?recover=19";
-import { chapterData, continuous } from "./kr-flow.js?recover=19";
-import { putDirectory, removeHost } from "./offline.js?recover=19";
-import { library } from "./library.js?recover=19";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=19";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=19";
-import { savedManga } from "./saved-manga.js?recover=19";
-import { catalog } from "./catalog.js?recover=19";
-import { fashion } from "./fashion.js?recover=19";
-import { localFilter } from "./engines.js?recover=19";
-import { autocomplete, searchSettings } from "./suggest.js?recover=19";
+} from "./account-sites.js?recover=20";
+import { isWallImage } from "./taiwan-wall.js?recover=20";
+import { drawShelf } from "./album-shelf.js?recover=20";
+import { swim } from "./swim.js?recover=20";
+import { krContents } from "./kr-toc.js?recover=20";
+import { krKingdom, isKr } from "./kr.js?recover=20";
+import { chapterData, continuous } from "./kr-flow.js?recover=20";
+import { putDirectory, removeHost } from "./offline.js?recover=20";
+import { library } from "./library.js?recover=20";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=20";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=20";
+import { savedManga } from "./saved-manga.js?recover=20";
+import { catalog } from "./catalog.js?recover=20";
+import { fashion } from "./fashion.js?recover=20";
+import { localFilter } from "./engines.js?recover=20";
+import { autocomplete, searchSettings } from "./suggest.js?recover=20";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=19";
-import { mountStrip } from "./strip.js?recover=19";
-import { install, showShortcut } from "./install.js?recover=19";
+} from "./paint.js?recover=20";
+import { mountStrip } from "./strip.js?recover=20";
+import { install, showShortcut } from "./install.js?recover=20";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -657,10 +674,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=19";
-import { sites } from "./sites.js?recover=19";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=19";
-import { waves } from "./waves.js?recover=19";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=20";
+import { sites } from "./sites.js?recover=20";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=20";
+import { waves } from "./waves.js?recover=20";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
