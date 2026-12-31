@@ -2957,3 +2957,59 @@ body:has(.edge11,.scView) .web22,body.immersive .web22{display:none}
 .pdfTitle22 b{min-width:0;flex:1}
 
 .libMain button.libSaved22{color:#4540a3;background:#e8e9ff;padding:12px 15px;margin:0 0 14px;border-radius:12px}
+
+.destination25{background:#f0f1fe;border-radius:16px;margin:12px 0;padding:12px 14px;color:#343667}
+.destination25 label{display:flex;align-items:center;gap:12px}
+.destination25 label b{white-space:nowrap;font-size:15px}
+.destination25 select,.destination25 input{display:block;flex:1;width:100%;margin:0;font-size:16px;min-height:43px;border:1px solid #dddff0;background:white;border-radius:11px;padding:9px 10px}
+.destination25 input{margin-top:9px}
+.destination25 small{display:block;line-height:1.5;margin:7px 0 0;font-size:13px;color:#606584}
+.destination25 [hidden],.shelf25 [hidden],.manageFolder25 [hidden]{display:none!important}
+.shelf25,.manageFolder25{max-width:760px;padding:20px clamp(15px,4vw,26px) 112px}
+.shelf25 h1,.manageFolder25 h1{margin:0;letter-spacing:-.5px;font-size:24px;line-height:1.4}
+.shelf25 h2{font-size:17px;margin:0}
+.head25,.actions25,.batch25{display:flex;align-items:center;gap:8px}
+.head25{margin:0 0 9px;min-height:40px}
+.head25>:first-child,.batch25 b{margin-right:auto}
+.head25 button,.actions25 button,.batch25 button,.menu25 button{height:44px;margin:0;padding:8px;color:#4e47c2;font-weight:550}
+.head25 .tool19,.head25 .back25{background:none;padding:5px}
+.actions25{margin:8px 0 14px}
+.actions25 button{flex:1;background:#e8e9fe;border-radius:13px;padding:8px 5px;gap:5px}
+.actions25 button.filesImport22{background:#554bdc;color:white}
+.folders25{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,45%),1fr));gap:10px}
+.folders25 .folder25{min-width:0;padding:10px;text-align:left;justify-content:flex-start;gap:10px;border:1px solid #e1e3f1;background:white;border-radius:15px;box-shadow:0 3px 7px #28205404}
+.folder25 span,.album19 button:first-child,.album19 span{min-width:0}
+.folder25 b,.folder25 small,.album19 span b{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.folder25 small{margin-top:4px;font-size:12px;color:#747997}
+.cover25{position:relative;flex:none;display:grid;place-items:center;width:44px;height:43px;background:#e8eaff;border-radius:4px 9px 9px 9px;color:#514acc;margin-top:4px}
+.cover25:before{content:'';width:23px;height:6px;position:absolute;left:0;top:-4px;background:#c6c6fa;border-radius:5px 7px 0 0}
+.cover25 img{width:36px;height:35px;border-radius:6px;object-fit:cover}
+.cover25 .badge25{font-size:11px;font-weight:650}
+.head25.recent25{margin:18px 0 0}
+.shelf25 .album19{margin:7px 0;padding:2px 4px}
+.shelf25 .album19 button:first-child{gap:11px}
+.shelf25 .album19 img,.shelf25 .pdfMark22{height:58px;width:50px}
+.shelf25 .hint25{font-size:13px;color:#676c84;line-height:1.6}
+.menu25{display:grid;gap:8px}
+.menu25 button{background:#f0f1fe}
+.menu25 .remove25,.batch25 .remove25,.head25 .drop25{color:#b53d4b;background:#fff0f1}
+.manageFolder25 h1{margin:12px 0}
+.tiles25{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(125px,30%),1fr));gap:6px}
+.tiles25>button{display:flex;flex-direction:column;position:relative;overflow:hidden;padding:0;border-radius:11px;background:#e6e8fa;aspect-ratio:1;width:100%}
+.tiles25 img{height:100%;width:100%;object-fit:cover}
+.tiles25>button>span:last-child,.tiles25>button>span:not(.badge25){position:absolute;right:6px;top:6px;display:grid;place-items:center;height:23px;width:23px;border-radius:50%;border:2px solid white;background:#28325333;color:transparent;box-shadow:0 1px 4px #1a153626;font-weight:bold}
+.tiles25 button[aria-pressed=true]:after{position:absolute;content:'';inset:0;border:3px solid #534bd9;background:#6359de26;border-radius:inherit}
+.tiles25 button[aria-pressed=true] span:not(.badge25){background:#534bd9;color:white;z-index:1}
+.tiles25 .badge25{color:#ad473a;font-size:16px;font-weight:700}
+.tiles25 small{width:90%;text-overflow:ellipsis;overflow:hidden}
+.batch25{position:fixed;bottom:0;left:0;right:0;z-index:7;margin:auto;max-width:760px;background:white;border-top:1px solid #e5e6f4;padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 12px #26255d09}
+.batch25 b{font-size:15px}
+.batch25 button{min-width:78px;border-radius:12px}
+.batch25 .move25{background:#534bd9;color:white}
+.empty25{grid-column:1/-1;padding:34px 14px;text-align:center;color:#534bd9}
+.empty25 button{margin:auto}
+.picker22 .pickActions22{position:sticky;bottom:0;padding:10px 0 calc(10px + env(safe-area-inset-bottom));background:#f6f8fd;z-index:1}
+@media(max-width:350px){.actions25 svg{display:none}.head25 button{padding:6px}.tiles25{gap:4px}.cover25{width:38px}.folders25 .folder25{gap:6px}}
+.files22 label>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.files22 .thumb25{width:68px;height:68px;object-fit:cover;border-radius:9px;flex:none}
+.files22 .preview25{background:#ecefff;color:#4941bc;min-height:40px;flex:none}

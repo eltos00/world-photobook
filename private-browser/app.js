@@ -1,3 +1,259 @@
+// The original album IDs and cache paths stay stable even when individual
+// photos move. Missing folder IDs (including legacy albums) mean 未分類.
+const folderStore25='pb-folders-25';
+const neat25=s=>String(s||'').trim().replace(/\s+/g,' ').slice(0,160);
+function folders25(){
+ const rows=JSON.parse(localStorage.getItem(folderStore25)||'[]');
+ return rows.filter(r=>r&&/^[a-f0-9-]{36}$/.test(r.id)&&typeof r.name==='string');
+}
+function storeFolders25(rows){localStorage.setItem(folderStore25,JSON.stringify(rows))}
+function ensureFolder25(name){
+ const rows=folders25();
+ const match=rows.find(f=>f.name===name);
+ if(match)return match.id;
+ const id=crypto.randomUUID();
+ storeFolders25([{id,name},...rows]);
+ return id;
+}
+function fallback25(title){return neat25(title)||'未命名資料夾'}
+function folderField25(parent,title,preferred,move=false){
+ const field=document.createElement('div');
+ field.className='destination25';
+ const folders=folders25(),suggested=fallback25(title);
+ field.innerHTML='<label><b>'+ (move?'移動到':'收錄到')+'</b><select aria-label="選擇資料夾"><option value="new">新增資料夾</option><option value="none">未分類</option></select></label><input type="text" maxlength="160" autocomplete="off" aria-label="資料夾名稱"><small></small>';
+ const select=field.querySelector('select'),input=field.querySelector('input'),tip=field.querySelector('small');
+ for(const f of folders)select.add(new Option(f.name,f.id));
+ const existing=folders.find(f=>f.name===suggested);
+ select.value=preferred==='none'||folders.some(f=>f.id===preferred)?preferred:(move?'none':existing?.id||'new');
+ input.placeholder=move?'輸入新名稱':suggested;
+ function sync(){
+  tip.hidden=input.hidden=select.value!=='new';
+  tip.textContent=move?'輸入新資料夾名稱':'留空使用「'+suggested+'」，同名時放入原資料夾。';
+ }
+ select.onchange=sync;sync();parent.append(field);
+ return ()=>{
+  const id=select.value,name=neat25(input.value);
+  if(id==='new'&&(name||suggested)==='未分類')return ()=>'none';
+  if(move&&id==='new'&&!name){input.focus();tip.textContent='請先輸入資料夾名稱。';return null}
+  // Resolve on the first successful save, so cancelling or a failed
+  // download does not create an empty folder.
+  let resolved;
+  return ()=>resolved??=(id==='new'?ensureFolder25(name||suggested):id);
+ };
+}
+function askFolder25(title,preferred,move=false){
+ return new Promise(resolve=>{
+  popup(move?'移動所選項目':'選擇收錄位置','<div class="ask25"></div><button class="primary confirm25">'+(move?'移動':'確認收錄')+'</button>');
+  const get=folderField25(section.querySelector('.ask25'),title,preferred,move);
+  const cancel=()=>resolve(null);
+  dialog.addEventListener('close',cancel,{once:true});
+  section.querySelector('.confirm25').onclick=()=>{
+   const value=get();if(!value)return;
+   dialog.removeEventListener('close',cancel);dialog.close();resolve(value);
+  };
+ });
+}
+function folderURL25(id){return albumHome+'/folders/'+id}
+function editName25(label,current,commit){
+ popup(label,'<div class="rename25"><input aria-label="名稱" maxlength="160" placeholder="輸入名稱"><p role="status"></p></div><button class="primary confirm25">儲存</button>');
+ const input=section.querySelector('input'),ok=section.querySelector('.confirm25');
+ input.value=current;input.focus();input.select();
+ input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)ok.click()};
+ ok.onclick=()=>{
+  try{
+   const name=neat25(input.value)||current||'未命名資料夾';
+   commit(name);dialog.close();
+  }catch(e){section.querySelector('[role=status]').textContent=e.message||'無法儲存名稱。'}
+ };
+}
+function newFolder25(){
+ editName25('新增資料夾','',name=>{
+  if(name==='未分類'||folders25().some(f=>f.name===name))throw Error('已有同名資料夾，請使用其他名稱。');
+  go(folderURL25(ensureFolder25(name)));
+ });
+}
+function itemFolder25(a,n,ids){
+ const id=a.locations?.[n]??a.folder;
+ return ids.has(id)?id:'none';
+}
+function files25(sets,folders){
+ const ids=new Set(folders.map(f=>f.id)),entries=[];
+ for(const a of sets)a.pages.forEach((ok,n)=>{
+  if(ok)entries.push({a,n,folder:itemFolder25(a,n,ids)});
+ });
+ return entries;
+}
+function fileTile25(item){
+ if(!item)return icon('folder');
+ if(item.a.kind==='pdf')return '<span class="badge25">PDF</span>';
+ return '<img alt="" src="'+esc(storedPath(item.a.key,item.n))+'" loading="lazy">';
+}
+function renderShelf25(panel,sets){
+ const folders=folders25(),entries=files25(sets,folders);
+ panel.className='saved19 shelf25';
+ panel.innerHTML='<div class="head25"><h1>我的收錄</h1><button class="tool19" aria-label="設定全站收錄">'+icon('settings-2')+'</button></div>'+
+ '<input hidden type="file" multiple accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp">'+
+ '<div class="actions25"><button class="create25">'+icon('folder-plus')+'新增資料夾</button><button class="filesImport22">'+icon('upload')+'匯入圖片或 PDF</button></div>'+
+ '<div class="head25"><h2>資料夾</h2><button class="all25">選取圖片</button></div><div class="folders25"></div>'+
+ '<div class="head25 recent25"><h2>全部收錄</h2><small>'+sets.length+' 筆</small></div><div class="rows25"></div>'+
+ '<p class="hint25">檔案只存在這個瀏覽器，清除網站資料也會移除收錄。</p>';
+ panel.querySelector('.create25').onclick=newFolder25;
+ panel.querySelector('.tool19').onclick=setupCollector;
+ panel.querySelector('.filesImport22').onclick=()=>importLocal22(panel.querySelector('input'));
+ panel.querySelector('.all25').onclick=()=>go(folderURL25('all'));
+ panel.querySelector('.all25').disabled=!entries.length;
+ const grid=panel.querySelector('.folders25'),list=panel.querySelector('.rows25');
+ for(const f of [...folders,{id:'none',name:'未分類'}]){
+  const items=entries.filter(item=>item.folder===f.id);
+  if(f.id==='none'&&!items.length&&folders.length)continue;
+  const tile=document.createElement('button');tile.className='folder25';
+  tile.innerHTML='<div class="cover25">'+fileTile25(items[0])+'</div><span><b></b><small>'+items.length+' 個項目</small></span>';
+  tile.querySelector('b').textContent=f.name;tile.title=f.name;
+  tile.onclick=()=>go(folderURL25(f.id));grid.append(tile);
+ }
+ if(!sets.length)list.innerHTML='<p>收錄網頁圖片或匯入檔案後，就可以在這裡整理。</p>';
+ for(const a of sets){
+  const row=document.createElement('div');row.className='album19';
+  const pdf=a.kind==='pdf',count=a.pages.filter(Boolean).length;
+  const meta=pdf?'PDF · '+(a.pageCount?a.pageCount+' 頁 · ':'')+(a.size/1048576).toFixed(2)+' MB':count+' 張圖片';
+  row.innerHTML='<button>'+(pdf?'<b class="pdfMark22">PDF</b>':fileTile25({a,n:a.pages.indexOf(true)}))+'<span><b>'+esc(a.title)+'</b><small>'+meta+' · '+new Date(a.time).toLocaleDateString('zh-TW')+'</small></span></button><button aria-label="管理收錄">'+icon('ellipsis')+'</button>';
+  row.firstChild.onclick=()=>go(albumHome+'/'+a.key);
+  row.lastChild.onclick=()=>{
+   popup('管理收錄','<div class="menu25"><b>'+esc(a.title)+'</b><button class="albumName25">'+icon('pencil')+'重新命名</button><button class="manage25">'+icon('folder-input')+(pdf?'移動檔案':'挑選與移動圖片')+'</button><button class="remove25">'+icon('trash-2')+'刪除這筆收錄</button></div>');
+   section.querySelector('.albumName25').onclick=()=>editName25('重新命名收錄',a.title,name=>{
+    const data=JSON.parse(localStorage.getItem(albumPrefix+a.key));data.title=name;
+    localStorage.setItem(albumPrefix+a.key,JSON.stringify(data));albumPage(albumHome);
+   });
+   section.querySelector('.manage25').onclick=()=>go(folderURL25('set-'+a.key));
+   section.querySelector('.remove25').onclick=async()=>{
+    if(!confirm('刪除「'+a.title+'」？這會移除這筆收錄在所有資料夾中的檔案。'))return;
+    dialog.close();
+    try{await discardSet(a.key,await caches.open(albumCache));if(panel.isConnected)albumPage(albumHome)}
+    catch{toast('刪除未完成，請再試一次。')}
+   };
+  };
+  list.append(row);
+ }
+ icons();
+}
+// Delete exact cached slots, never renumber paths. Re-read records before
+// mutating so changes to other images in a second tab are preserved.
+async function applyFiles25(items,destination){
+ const groups=new Map();
+ for(const {a,n} of items){
+  if(!groups.has(a.key))groups.set(a.key,[]);
+  groups.get(a.key).push(n);
+ }
+ const cache=destination?null:await caches.open(albumCache);
+ let changed=0;
+ for(const [key,nums] of groups){
+  const a=JSON.parse(localStorage.getItem(albumPrefix+key));
+  if(!a)continue;
+  const valid=nums.filter(n=>a.pages[n]);
+  if(!valid.length)continue;
+  const all=valid.length===a.pages.filter(Boolean).length;
+  if(destination){
+   if(all){a.folder=destination;delete a.locations}
+   else{
+    a.locations??={};
+    for(const n of valid)a.locations[n]=destination;
+   }
+   localStorage.setItem(albumPrefix+key,JSON.stringify(a));
+  }else if(all)await discardSet(key,cache);
+  else{
+   for(const n of valid){a.pages[n]=null;if(a.locations)delete a.locations[n]}
+   localStorage.setItem(albumPrefix+key,JSON.stringify(a));
+   for(const n of valid)await cache.delete(storedPath(key,n));
+  }
+  changed+=valid.length;
+ }
+ return changed;
+}
+function renderFolder25(panel,sets,id,value,view){
+ const folders=folders25(),folder=folders.find(f=>f.id===id);
+ const album=id.startsWith('set-')?sets.find(a=>a.key===id.slice(4)):null;
+ if(!folder&&!album&&id!=='none'&&id!=='all')return renderShelf25(panel,sets);
+ const title=folder?.name||album?.title||(id==='none'?'未分類':'全部項目');
+ const items=files25(sets,folders).filter(x=>album?x.a===album:id==='all'||x.folder===id);
+ if(view==='view'){
+  panel.className='paper bfForum';
+  panel.innerHTML='<div class="bfTools"><button class="return25">‹ 返回挑選</button><button class="full25">全螢幕</button></div><h2>'+esc(title)+'</h2>';
+  panel.querySelector('.return25').onclick=()=>go(folderURL25(id));
+  edgeReader(panel,panel.querySelector('.full25'));
+  for(const item of items){
+   if(item.a.kind==='pdf'){
+    const b=document.createElement('button');b.textContent='PDF · '+item.a.title;
+    b.onclick=()=>go(albumHome+'/'+item.a.key);panel.append(b);
+   }else panel.insertAdjacentHTML('beforeend',fileTile25(item));
+  }
+  return;
+ }
+ const chosen=new Set();
+ panel.className='saved19 manageFolder25';
+ panel.innerHTML='<div class="head25"><button class="back25">'+icon('chevron-left')+'我的收錄</button>'+
+ (folder?'<button class="renameFolder25">重新命名</button><button class="drop25" aria-label="刪除資料夾">'+icon('trash-2')+'</button>':'')+
+ '</div><h1>'+esc(title)+'</h1><div class="head25"><small>'+items.length+' 個項目</small><button class="view25">連續瀏覽</button><button class="toggle25">全選</button></div>'+
+ '<div class="tiles25"></div><div class="batch25"><b></b><button class="move25">'+icon('folder-input')+'移動</button><button class="remove25">'+icon('trash-2')+'刪除</button></div>';
+ panel.querySelector('.back25').onclick=()=>go(albumHome);
+ if(folder){
+  panel.querySelector('.renameFolder25').onclick=()=>editName25('重新命名資料夾',title,name=>{
+   const rows=folders25();
+   if(name==='未分類'||rows.some(f=>f.name===name&&f.id!==id))throw Error('已有同名資料夾，請使用其他名稱。');
+   rows.find(f=>f.id===id).name=name;storeFolders25(rows);albumPage(value);
+  });
+  panel.querySelector('.drop25').onclick=()=>{
+   if(!confirm('刪除資料夾「'+title+'」？裡面的檔案會保留在「未分類」。'))return;
+   storeFolders25(folders25().filter(f=>f.id!==id));go(albumHome);
+  };
+ }
+ const grid=panel.querySelector('.tiles25'),toggle=panel.querySelector('.toggle25'),bar=panel.querySelector('.batch25');
+ const move=bar.querySelector('.move25'),del=bar.querySelector('.remove25');
+ function sync(){
+  bar.querySelector('b').textContent='已選 '+chosen.size+' 項';
+  move.disabled=del.disabled=!chosen.size;
+  toggle.textContent=chosen.size===items.length?'取消全選':'全選';
+ }
+ const browse=panel.querySelector('.view25');
+ browse.onclick=()=>go(folderURL25(id)+'/view');
+ if(!items.length){
+  browse.hidden=toggle.hidden=bar.hidden=true;
+  grid.innerHTML='<div class="empty25">'+icon('folder-open')+'<p>收錄時選擇這個資料夾，或從其他資料夾移入檔案。</p><button class="primary">挑選已有收錄</button></div>';
+  grid.querySelector('button').onclick=()=>go(folderURL25('all'));
+  if(!sets.length||id==='all')grid.querySelector('button').hidden=true;
+ }
+ items.forEach((item,i)=>{
+  const tile=document.createElement('button');
+  tile.setAttribute('aria-label',item.a.title+' · '+(item.n+1));tile.setAttribute('aria-pressed','false');
+  tile.innerHTML=fileTile25(item)+'<span>✓</span>'+(item.a.kind==='pdf'?'<small>'+esc(item.a.title)+'</small>':'');
+  tile.onclick=()=>{
+   if(chosen.has(item))chosen.delete(item);else chosen.add(item);
+   tile.setAttribute('aria-pressed',String(chosen.has(item)));sync();
+  };
+  grid.append(tile);
+ });
+ toggle.onclick=()=>{
+  const state=chosen.size!==items.length;chosen.clear();
+  items.forEach((item,i)=>{if(state)chosen.add(item);grid.children[i].setAttribute('aria-pressed',String(state))});sync();
+ };
+ async function change(moving){
+  const selected=[...chosen];
+  if(!selected.length)return;
+  const pick=moving?await askFolder25(title,folders.find(f=>!selected.every(x=>x.folder===f.id))?.id,true):null;
+  if(moving&&!pick)return;
+  if(!moving&&!confirm('確定永久刪除選取的 '+selected.length+' 個項目？其他圖片會保留。'))return;
+  if(!panel.isConnected)return;
+  panel.inert=true;
+  try{
+   const dest=pick?.();
+   const count=await applyFiles25(selected,dest);
+   const target=folders25().find(f=>f.id===dest)?.name||'未分類';
+   if(panel.isConnected){albumPage(value);toast(moving?'已移動 '+count+' 項至「'+target+'」':'已刪除 '+count+' 項')}
+  }catch{if(panel.isConnected){albumPage(value);toast('未能全部完成，請檢查裝置儲存空間。')}}
+ }
+ move.onclick=()=>change(true);del.onclick=()=>change(false);
+ sync();icons();
+}
+
 // Only explicit, visible media elements and links. Never inspect page scripts,
 // cookies, form values, canvas-based viewers, or child browsing contexts.
 function mediaOnPage(root,base,live){
@@ -34,12 +290,12 @@ function mediaOnPage(root,base,live){
  return [...entries.values()];
 }
 const maxPdf22=96*1024*1024;
-async function savePdf22(name,file,source){
+async function savePdf22(name,file,source,destination){
  const pageCount=await pdfInfo24(file);
  const cache=await caches.open(albumCache),key=crypto.randomUUID(),path=storedPath(key,0);
  const record={key,kind:'pdf',pageCount,title:name.slice(0,160)||'PDF 文件',source,pages:[true],time:Date.now(),size:file.size};
  await cache.put(path,new Response(file,{headers:{'Content-Type':'application/pdf'}}));
- try{localStorage.setItem(albumPrefix+key,JSON.stringify(record))}
+ try{localStorage.setItem(albumPrefix+key,JSON.stringify({...record,folder:destination()}))}
  catch(e){await cache.delete(path);throw e}
  return key;
 }
@@ -133,8 +389,12 @@ function pdfAlbum24(panel,doc,record,signal){
  trigger.onclick=()=>{
   popup('整份 PDF 轉圖集','<div class="scMenu23"><strong>'+esc(record.title)+'</strong><p>共 '+doc.numPages+' 頁，將依頁碼另存為 JPEG 圖集。會保留 PDF 原檔，需額外的裝置空間。</p><p role="status">轉換時請保持此頁開啟。</p><button class="convert24">開始轉換</button><button class="cancel24">取消</button></div>');
   const note=section.querySelector('[role=status]'),start=section.querySelector('.convert24'),cancel=section.querySelector('.cancel24');
+  const getFolder=folderField25(section.querySelector('.scMenu23'),record.title.replace(/\.pdf$/i,''),record.folder);
+  note.before(section.querySelector('.destination25'));
   cancel.onclick=()=>dialog.close();
   start.onclick=async()=>{
+   const destination=getFolder();
+   section.querySelectorAll('.destination25 input,.destination25 select').forEach(el=>el.disabled=true);
    start.disabled=true;trigger.disabled=true;
    const key=crypto.randomUUID(),canvas=document.createElement('canvas');
    let cache,job,cancelled=false,committed=false;
@@ -159,7 +419,7 @@ function pdfAlbum24(panel,doc,record,signal){
     }
     check();
     const title=record.title.replace(/\.pdf$/i,'')+' · 圖集';
-    localStorage.setItem(albumPrefix+key,JSON.stringify({key,title,source:'PDF',time:Date.now(),pages:Array(doc.numPages).fill(true)}));
+    localStorage.setItem(albumPrefix+key,JSON.stringify({key,title,folder:destination(),source:'PDF',time:Date.now(),pages:Array(doc.numPages).fill(true)}));
     committed=true;dialog.close();go(albumHome+'/'+key);
    }catch{
     if(!committed&&cache)await discardSet(key,cache).catch(()=>{});
@@ -227,13 +487,54 @@ function receive22(){
  addEventListener('message',listen,{signal});
  sender.postMessage('pb-media-ready',origin);
 }
-function picker22(panel,{items,title,origin,read,close=()=>{}}){
+function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{}}){
  panel.className='saved19 picker22';
  const groups=['img','pdf'].map(type=>items.filter(x=>x.type===type));
  const selected=new Set(items);
+ // Older collector scripts transfer a file only once. Reuse that response
+ // when the user saves a previewed picture, without persisting unselected media.
+ const previews=new Map(),signal=controller.signal;
+ function showThumb(entry,label){
+  if(entry.type!=='img')return;
+  const image=document.createElement('img');
+  image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';image.className='thumb25';
+  image.onerror=()=>image.remove();
+  function draw(src){image.src=src;label.append(image)}
+  function objectThumb(file){
+   const src=URL.createObjectURL(file);
+   signal.addEventListener('abort',()=>URL.revokeObjectURL(src),{once:true});
+   return src;
+  }
+  if(entry.file||entry.url){
+   if(!entry.thumb)entry.thumb=entry.file?objectThumb(entry.file):entry.url;
+   draw(entry.thumb);return;
+  }
+  const preview=document.createElement('button');
+  preview.className='preview25';preview.type='button';preview.textContent='預覽';label.append(preview);
+  async function load(){
+   preview.disabled=true;preview.textContent='讀取中';
+   if(!previews.has(entry))previews.set(entry,Promise.resolve(read(entry)).then(async response=>{
+    if(response?.type==='opaque')return {response};
+    if(!response?.ok)return {};
+    const blob=await response.blob();
+    return signal.aborted?{}:{response:new Response(blob),src:objectThumb(blob)};
+   }).catch(()=>({})));
+   const data=await previews.get(entry);
+   if(!data.src){preview.textContent='無預覽';return}
+   preview.remove();draw(data.src);
+  }
+  preview.onclick=e=>{e.preventDefault();e.stopPropagation();load()};
+  if(previews.has(entry))load();
+ }
+ async function readPicture(entry){
+  if(previews.has(entry))return (await previews.get(entry)).response;
+  return read(entry);
+ }
  let group=groups[0].length?0:1;
  panel.innerHTML='<div class="scHeading">'+icon('bookmark-plus')+'<h1>收錄到本機</h1></div><p class="source22">'+esc(title)+'<br><small>'+esc(origin)+'</small></p><div class="choice22"><button>圖片（'+groups[0].length+'）</button><button>PDF（'+groups[1].length+'）</button></div><div class="pickTop22"><b></b><button></button></div><div class="files22"></div><p role="status">只儲存勾選項目。完成前請保留原分頁。</p><div class="pickActions22"><button>取消</button><button class="primary"></button></div>';
  icons();
+ const getFolder=folderField25(panel,folderTitle);
+ panel.querySelector('.choice22').before(panel.querySelector('.destination25'));
  const tabs=[...panel.querySelectorAll('.choice22 button')],toggle=panel.querySelector('.pickTop22 button'),list=panel.querySelector('.files22');
  const [cancel,submit]=panel.querySelectorAll('.pickActions22 button'),note=panel.querySelector('[role=status]');
  cancel.onclick=()=>{close(0);go(albumHome)};
@@ -252,7 +553,7 @@ function picker22(panel,{items,title,origin,read,close=()=>{}}){
    label.innerHTML='<input type="checkbox"><small>'+(i+1)+'</small><span>'+esc(entry.name)+'</span>';
    const box=label.firstChild;box.checked=selected.has(entry);
    box.onchange=()=>{if(box.checked)selected.add(entry);else selected.delete(entry);sync()};
-   list.append(label);
+   showThumb(entry,label);list.append(label);
   });sync();
  }
  toggle.onclick=()=>{const all=groups[group].every(x=>selected.has(x));for(const x of groups[group])if(all)selected.delete(x);else selected.add(x);render()};
@@ -260,17 +561,18 @@ function picker22(panel,{items,title,origin,read,close=()=>{}}){
  submit.onclick=async()=>{
   const chosen=groups[group].filter(x=>selected.has(x));
   if(!chosen.length)return;
-  panel.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+  const destination=getFolder();
+  panel.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
   let saved=0,key='',pdfError='';
   const progress=(n,total)=>{note.textContent='處理中 · '+n+' / '+total+'，請保留原分頁。'};
   try{
    if(!group){
-    const r=await saveSet(title,origin,chosen,progress,{media:read});
+    const r=await saveSet(title,origin,chosen,progress,{media:readPicture},destination);
     saved=r.saved;key=r.key;
    }else{
     for(const [i,entry] of chosen.entries()){
      progress(i,chosen.length);
-     try{key=await savePdf22(entry.name,await read(entry),origin);saved++}catch(error){if(chosen.length===1)pdfError=error.message}
+     try{key=await savePdf22(entry.name,await read(entry),origin,destination);saved++}catch(error){if(chosen.length===1)pdfError=error.message}
     }
    }
   }catch{}
@@ -292,13 +594,13 @@ async function directRead22(entry){
  if(!r.ok)throw Error();
  return r.blob();
 }
-function importLocal22(input){
+function importLocal22(input,folderTitle){
  input.onchange=()=>{
   const items=Array.from(input.files).filter(f=>/\.pdf$/i.test(f.name)||imageType22(f)).map(file=>({type:/\.pdf$/i.test(file.name)?'pdf':'img',name:file.name,file}));
   input.value='';
   if(!items.length){toast('請選擇 PDF 或圖片檔案');return}
   const panel=document.createElement('section');main.replaceChildren(panel);
-  picker22(panel,{items,title:items[0].name,origin:'本機檔案',read:directRead22});
+  picker22(panel,{items,title:items[0].name,folderTitle:folderTitle||items[0].name.replace(/\.[^.]+$/,''),origin:'本機檔案',read:directRead22});
  };
  input.click();
 }
@@ -333,11 +635,14 @@ function collectionEntry22(value){
   site.className='saved19';
   site.innerHTML='<div class="scHeading">'+icon('file-text')+'<h1>PDF 文件</h1></div><p>'+esc(u.hostname)+'</p><p class="fileTitle22">'+esc(u.pathname.split('/').pop())+'</p><button class="openPdf22">收錄並閱讀</button>'+btn("externalOnly","external-link","原站開啟")+'<p role="status"></p>';
   const button=site.querySelector('.openPdf22'),note=site.querySelector('[role=status]');
+  const getFolder=folderField25(site,u.pathname.split('/').pop().replace(/\.pdf$/i,'')||u.hostname);
+  button.before(site.querySelector('.destination25'));
   button.onclick=async()=>{
+   const destination=getFolder();
    button.disabled=true;note.textContent='正在讀取 PDF…';
    try{
     const file=await directRead22({type:'pdf',url:value});
-    const key=await savePdf22(u.pathname.split('/').pop(),file,u.origin);
+    const key=await savePdf22(u.pathname.split('/').pop(),file,u.origin,destination);
     if(site.isConnected)go(albumHome+'/'+key);
    }catch{
     note.textContent='無法直接收錄。可在原站下載，再從「我的收錄」匯入。';
@@ -425,13 +730,13 @@ async function discardSet(key,cache){
  await Promise.all(keys.filter(r=>r.url.startsWith(prefix)).map(r=>cache.delete(r)));
  localStorage.removeItem(albumPrefix+key);
 }
-async function saveSet(title,source,items,notify,channel=null){
+async function saveSet(title,source,items,notify,channel=null,destination){
  if(!items.length)throw Error('這篇沒有可收錄的圖片。');
  notify(0,items.length);
  const cache=await readyPictures();
  const key=crypto.randomUUID(),pages=new Array(items.length).fill(false);
  let cursor=0,done=0;
- const write=()=>localStorage.setItem(albumPrefix+key,JSON.stringify({title,key,source,pages,time:Date.now()}));
+ const write=()=>localStorage.setItem(albumPrefix+key,JSON.stringify({title,key,source,pages,folder:destination(),time:Date.now()}));
  async function worker(){
   while(cursor<items.length){
    const n=cursor++,item=items[n],path=storedPath(key,n);
@@ -481,8 +786,10 @@ function attachCollection(site,getInfo){
   busy=true;button.disabled=true;note.hidden=true;
   const {title,source,items}=getInfo();
   try{
+   const destination=await askFolder25(title);
+   if(!destination||!site.isConnected)return;
    label.textContent='儲存中';
-   const result=await saveSet(title,source,items,(n,total)=>label.textContent=n?n+'/'+total:'準備中');
+   const result=await saveSet(title,source,items,(n,total)=>label.textContent=n?n+'/'+total:'準備中',null,destination);
    stored=result.key;
    label.textContent='已收錄';
    note.textContent='已存 '+result.saved+' / '+result.total+' 張'+(result.saved<result.total?'，部分圖片無法載入':'')+'。點「已收錄」查看。';
@@ -501,11 +808,12 @@ function albumPage(value){
  if(a?.kind==='pdf'){pdfReader22(panel,a,controller.signal);return true}
  if(a){
   panel.className='paper bfForum';
-  panel.innerHTML='<div class="bfTools"><button class="savedBack">‹ 我的收錄</button><button class="savedFull">全螢幕</button></div><h2>'+esc(a.title)+'</h2><p>本機收錄 '+a.pages.filter(Boolean).length+' / '+a.pages.length+' 張</p>';
+  panel.innerHTML='<div class="bfTools"><button class="savedBack">‹ 我的收錄</button><button class="savedFull">全螢幕</button></div><h2>'+esc(a.title)+'</h2><p>本機收錄 '+a.pages.filter(Boolean).length+' / '+a.pages.filter(v=>v!==null).length+' 張</p>';
   panel.querySelector('.savedBack').onclick=()=>go(albumHome);
   const full=panel.querySelector('.savedFull');
   edgeReader(panel,full);
   a.pages.forEach((ok,n)=>{
+   if(ok===null)return;
    const missing=()=>{const text=document.createElement('div');text.className='missing19';text.textContent='第 '+(n+1)+' 張未儲存';return text};
    if(!ok){panel.append(missing());return}
    const img=document.createElement('img');
@@ -515,29 +823,11 @@ function albumPage(value){
   if(navigator.userActivation?.isActive)full.click();
   return true;
  }
- panel.className='saved19';
- panel.innerHTML='<div class="scHeading">'+icon('folder-heart')+'<h1>我的收錄</h1></div><p>儲存在此瀏覽器。清除網站資料也會移除收錄。</p><input hidden type="file" multiple accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"><button class="filesImport22">匯入圖片或 PDF</button><button class="tool19">設定全站收錄</button>';
- panel.querySelector('.tool19').onclick=setupCollector;
- panel.querySelector('.filesImport22').onclick=()=>importLocal22(panel.querySelector('input'));
- if(!sets.length)panel.insertAdjacentHTML('beforeend','<p>在網頁右側點「收錄」，或在這裡匯入手機上的圖片與 PDF。</p>'+btn('bfList','images','前往冰楓論壇'));
- for(const album of sets){
-  const row=document.createElement('div');
-  row.className='album19';
-  row.innerHTML='<button><img alt="" loading="lazy"><span>'+esc(album.title)+'<small>'+album.pages.filter(Boolean).length+' / '+album.pages.length+' 張 · '+new Date(album.time).toLocaleDateString('zh-TW')+'</small></span></button><button aria-label="刪除收錄">'+icon('trash-2')+'</button>';
-  const img=row.querySelector('img');
-  if(album.kind==='pdf'){
-   const badge=document.createElement('b');badge.className='pdfMark22';badge.textContent='PDF';img.replaceWith(badge);
-   row.querySelector('small').textContent='PDF · '+(album.pageCount?album.pageCount+' 頁 · ':'')+(album.size/1048576).toFixed(2)+' MB · '+new Date(album.time).toLocaleDateString('zh-TW');
-  }else{img.src=storedPath(album.key,album.pages.indexOf(true));img.onerror=()=>img.hidden=true}
-  row.firstChild.onclick=()=>go(albumHome+'/'+album.key);
-  row.lastChild.onclick=async()=>{
-   if(!confirm('確定刪除「'+album.title+'」的本機收錄？'))return;
-   try{await discardSet(album.key,await caches.open(albumCache));if(panel.isConnected)albumPage(value)}
-   catch{toast('無法刪除，請再試一次')}
-  };
-  panel.append(row);
+ if(key.startsWith('folders/')){
+  const [,id,view]=key.split('/');
+  renderFolder25(panel,sets,id,value,view);return true;
  }
- icons();return true;
+ renderShelf25(panel,sets);return true;
 }
 function batchPictures(port){
  const pending=new Map();
@@ -589,7 +879,9 @@ function receiveBf(){
    if(path)links[i]=new URL(path,origin).href;
   });
   try{
-   const result=await saveSet(title,origin,modern?links:[...new Set(links)],(n,total)=>note.textContent='已處理 '+n+' / '+total+' 張，請保留原站分頁。',channel);
+   const destination=await askFolder25(title);
+   if(!destination||!panel.isConnected){channel?.complete(0);if(panel.isConnected)go(albumHome);return}
+   const result=await saveSet(title,origin,modern?links:[...new Set(links)],(n,total)=>note.textContent='已處理 '+n+' / '+total+' 張，請保留原站分頁。',channel,destination);
    channel?.complete(result.saved);
    if(panel.isConnected)go(albumHome+'/'+result.key);
   }catch(e){channel?.complete(0);note.textContent=e.message}
@@ -636,7 +928,7 @@ function scOriginal24(menu,title){
    const item={file:blob,name,type:pdf?'pdf':'img'};
    reset();scrollTo(0,0);
    const panel=document.createElement('section');main.replaceChildren(panel);
-   picker22(panel,{items:[item],title:name,origin:url.origin,read:directRead22});
+   picker22(panel,{items:[item],title:name,folderTitle:title,origin:url.origin,read:directRead22});
   }catch{note.textContent='未取得可讀的圖片或 PDF。若需登入或網站限制讀取，請先下載再匯入。'}
   finally{submit.disabled=false}
  };
@@ -743,12 +1035,12 @@ function scCollector23(site,value,doc,title){
   if(choose)choose.onclick=()=>{
    reset();scrollTo(0,0);
    const panel=document.createElement('section');main.replaceChildren(panel);
-   picker22(panel,{items:covers,title:title+' · 封面縮圖',origin:new URL(value).origin,read:directRead22});
+   picker22(panel,{items:covers,title:title+' · 封面縮圖',folderTitle:title,origin:new URL(value).origin,read:directRead22});
   };
   const input=section.querySelector('input[type=file]');
   section.querySelector('.scFiles23').onclick=()=>{
    input.addEventListener('change',()=>{if(input.files.length){dialog.close();reset();scrollTo(0,0)}},{once:true});
-   importLocal22(input);
+   importLocal22(input,title);
   };
   const star=section.querySelector('.scMark23');
   if(star)star.onclick=()=>mark(value,title);
@@ -872,7 +1164,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=24";
+import {topics} from "./pages-index.js?recover=25";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -1102,29 +1394,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=24";
-import { isWallImage } from "./taiwan-wall.js?recover=24";
-import { drawShelf } from "./album-shelf.js?recover=24";
-import { swim } from "./swim.js?recover=24";
-import { krContents } from "./kr-toc.js?recover=24";
-import { krKingdom, isKr } from "./kr.js?recover=24";
-import { chapterData, continuous } from "./kr-flow.js?recover=24";
-import { putDirectory, removeHost } from "./offline.js?recover=24";
-import { library } from "./library.js?recover=24";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=24";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=24";
-import { savedManga } from "./saved-manga.js?recover=24";
-import { catalog } from "./catalog.js?recover=24";
-import { fashion } from "./fashion.js?recover=24";
-import { localFilter } from "./engines.js?recover=24";
-import { autocomplete, searchSettings } from "./suggest.js?recover=24";
+} from "./account-sites.js?recover=25";
+import { isWallImage } from "./taiwan-wall.js?recover=25";
+import { drawShelf } from "./album-shelf.js?recover=25";
+import { swim } from "./swim.js?recover=25";
+import { krContents } from "./kr-toc.js?recover=25";
+import { krKingdom, isKr } from "./kr.js?recover=25";
+import { chapterData, continuous } from "./kr-flow.js?recover=25";
+import { putDirectory, removeHost } from "./offline.js?recover=25";
+import { library } from "./library.js?recover=25";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=25";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=25";
+import { savedManga } from "./saved-manga.js?recover=25";
+import { catalog } from "./catalog.js?recover=25";
+import { fashion } from "./fashion.js?recover=25";
+import { localFilter } from "./engines.js?recover=25";
+import { autocomplete, searchSettings } from "./suggest.js?recover=25";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=24";
-import { mountStrip } from "./strip.js?recover=24";
-import { install, showShortcut } from "./install.js?recover=24";
+} from "./paint.js?recover=25";
+import { mountStrip } from "./strip.js?recover=25";
+import { install, showShortcut } from "./install.js?recover=25";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -1140,10 +1432,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=24";
-import { sites } from "./sites.js?recover=24";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=24";
-import { waves } from "./waves.js?recover=24";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=25";
+import { sites } from "./sites.js?recover=25";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=25";
+import { waves } from "./waves.js?recover=25";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -3531,7 +3823,7 @@ if (
 ) {
   t.library = "comics";
   openPage();
- } else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){history.replaceState(history.state,"",location.pathname);go(navigator.onLine?scLaunch24(paramsAtLaunch.get("scribd")):albumHome)} else if (location.search === "?read=kr" && !location.hash) {
+ } else if(paramsAtLaunch.has("collections")){history.replaceState(history.state,"",location.pathname);go(albumHome)} else if(["bingfong","collect"].includes(paramsAtLaunch.get("setup"))){go(albumHome);setupCollector()} else if(paramsAtLaunch.has("receive22")){receive22()} else if(paramsAtLaunch.has("receive19")){receiveBf()} else if(paramsAtLaunch.has("scribd")){history.replaceState(history.state,"",location.pathname);go(navigator.onLine?scLaunch24(paramsAtLaunch.get("scribd")):albumHome)} else if (location.search === "?read=kr" && !location.hash) {
   history.replaceState(history.state, "", location.pathname);
   go(krKingdom);
 } else if (location.search === "?read=kingdom" && !location.hash) {
