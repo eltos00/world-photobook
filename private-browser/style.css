@@ -2901,6 +2901,15 @@ body .edge11>.edgeExit:focus-visible{outline:3px solid #927cff}
 .setup21 .get21{background:#554edb;color:#fff;font-size:16px;font-weight:600}
 .demo21{display:flex;align-items:center;gap:12px;background:#f0f2ff;border-radius:12px;padding:12px 14px;color:#464591}
 .demo21 span{margin-left:auto;padding:9px 12px;border-radius:16px;background:#4841cb;color:white;font-weight:600}
+.scHome23{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:14px;color:#656b82;margin-top:12px}
+.scHome23 a{color:#4942c0;padding:5px 0}
+.scLibrary>button.scSave23,.scView>button.scSave23{position:fixed;z-index:8;right:max(7px,env(safe-area-inset-right));top:43%;display:flex;align-items:center;justify-content:center;border:1px solid #ffffff70;border-radius:16px;background:#4941d7f2;color:white;box-shadow:0 3px 12px #22245b35;font-size:15px;font-weight:600;width:50px;height:52px;padding:0}
+.scView.edge11>button.scSave23{top:calc(40% + 52px);opacity:.65}
+.scMenu23{display:grid;gap:10px;padding:6px 0}
+.scMenu23 button{display:flex;gap:10px;align-items:center;justify-content:flex-start;padding:14px 16px;background:#eeefff;color:#393692;font-size:16px}
+.scMenu23 button:first-of-type{background:#5149da;color:white}
+.scMenu23 p{margin:4px 0;color:#656b82;font-size:14px;line-height:1.65}
+.scMenu23 input[hidden]{display:none}
 
 button.web22{position:fixed;right:max(7px,env(safe-area-inset-right));top:43%;z-index:5;background:#4841cae8;color:white;min-height:50px;padding:10px;border:1px solid #fff6;box-shadow:0 3px 14px #18184033;border-radius:16px;font-weight:600}
 body:has(.edge11,.scView) .web22,body.immersive .web22{display:none}

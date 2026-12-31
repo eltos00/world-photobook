@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Private Browser · 網頁圖片與 PDF 收錄
 // @namespace    https://eltos00.github.io/world-photobook/private-browser/
-// @version      1.0.0
+// @version      1.0.1
 // @description  在一般網頁右側顯示收錄，點選後可將當頁圖片或 PDF 存入 Private Browser。本機儲存，不上傳檔案。
 // @match        https://*/*
 // @match        http://*/*
@@ -13,7 +13,7 @@
 (function(){
  'use strict';
  if(self!==top||!document.body||!/^https?:$/.test(location.protocol)||document.getElementById('pb-media22'))return;
- const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=22');
+ const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=23');
  if(location.origin===destination.origin&&location.pathname.startsWith(destination.pathname))return;
  // Preserve Bingfong's one-tap album collector.
  
@@ -24,7 +24,7 @@
   (location.pathname==='/forum.php'&&new URLSearchParams(location.search).get('mod')==='viewthread');
  const listPage=/^\/forum-/.test(location.pathname)||(location.pathname==='/forum.php'&&['forumdisplay','pic'].includes(new URLSearchParams(location.search).get('mod')));
  if(!(thread||listPage)||document.getElementById('pb-collect-here'))return;
- const destination='https://eltos00.github.io/world-photobook/private-browser/?receive19=1&recover=22';
+ const destination='https://eltos00.github.io/world-photobook/private-browser/?receive19=1&recover=23';
  const target=new URL(destination).origin;
  const button=document.createElement('button');
  button.type='button';
@@ -142,6 +142,23 @@ function mediaOnPage(root,base,live){
  b.title='將當頁圖片或 PDF 收錄至 Private Browser';
  b.style.cssText='all:initial;display:block!important;position:fixed!important;z-index:2147483646!important;right:max(7px,env(safe-area-inset-right))!important;top:'+(bf?'calc(43% + 60px)':'43%')+'!important;box-sizing:border-box!important;background:#483fcaed!important;border:1px solid #ffffff55!important;border-radius:17px!important;min-width:48px!important;padding:15px 8px!important;box-shadow:0 3px 14px #20203b33!important;color:white!important;text-align:center!important;font:600 15px/1.35 system-ui,sans-serif!important;cursor:pointer!important';
  document.body.append(b);
+ // Scribd replaces its root containers during client-side navigation.
+ if(/(^|\.)scribd\.com$/i.test(location.hostname)){
+  const attach=()=>{
+   if(!document.body||b.isConnected||document.getElementById(b.id))return;
+   document.body.append(b);
+  };
+  const watch=new MutationObserver(attach);
+  function observe(){
+   watch.disconnect();
+   if(document.body)watch.observe(document.body,{childList:true});
+   attach();
+  }
+  const root=new MutationObserver(observe);
+  root.observe(document.documentElement,{childList:true});
+  addEventListener('pageshow',observe);
+  observe();
+ }
  b.addEventListener('click',e=>{
   if(!e.isTrusted||b.disabled)return;
   e.preventDefault();e.stopPropagation();

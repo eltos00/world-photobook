@@ -255,7 +255,7 @@ function setupCollector(){
  box.querySelector('input').onchange=e=>box.querySelector('.get21').hidden=!e.target.checked;
  const copy=box.querySelector('.copy22');
  if(copy)copy.onclick=async()=>{
-  const url=new URL('./?setup=collect&recover=22',location.href).href;
+  const url=new URL('./?setup=collect&recover=23',location.href).href;
   try{await navigator.clipboard.writeText(url);copy.textContent='已複製，請貼到 Firefox 網址列'}catch{prompt('請複製這個網址',url)}
  };
  for(const a of box.querySelectorAll('a')){a.target='_blank';a.rel='noopener noreferrer';a.onclick=e=>e.stopPropagation()}
@@ -544,7 +544,7 @@ function scRoute(value){
  if(u.protocol!=='https:'||u.port||u.username||u.password||!/^((www|[a-z]{2}|m)\.)?scribd\.com$/.test(u.hostname))return;
  const id=u.pathname.match(/^\/(?:document|doc|embeds|mobile\/doc)\/(\d{1,15})(?:\/|$)/i)?.[1];
  if(id)return id;
- if(/^\/(docs\/?)?$/.test(u.pathname))return 'list';
+ if(/^\/(?:(?:home|docs)\/?)?$/.test(u.pathname))return 'list';
 }
 function scribdPage(value){
  const id=scRoute(value);
@@ -566,12 +566,15 @@ function scribdPage(value){
   edgeReader(site,site.querySelector('.scFull'));
   function size(){if(!site.classList.contains('edge11'))site.style.height=Math.max(200,innerHeight-site.getBoundingClientRect().top)+'px'}
   size();window.addEventListener('resize',size,{signal});
+  scCollector23(site,value,match,title);
   remember(value,title);icons();return true;
  }
  const state=scState.get(t)||{query:'',group:'',page:1};
  scState.set(t,state);
  site.className='scLibrary';
- site.innerHTML='<div class="scHeading">'+icon('files')+'<h1>Scribd 寫真集</h1></div><form>'+icon('search')+'<input aria-label="搜尋寫真或貼上 Scribd 網址" type="search" placeholder="搜尋寫真或貼上 Scribd 網址"><button>開啟</button></form><div class="scOptions"><select aria-label="寫真地區"><option value="">全部地區</option>'+scGroups.map((g,i)=>'<option value="'+i+'">'+g+'</option>').join('')+'</select><span role="status"></span></div><div class="scGrid"></div><div class="bfPager"><button>‹ 上一頁</button><b></b><button data-delta="1">下一頁 ›</button></div>';
+ site.innerHTML='<div class="scHeading">'+icon('files')+'<h1>Scribd 寫真集</h1></div><div class="scHome23"><span>站內精選 · 公開封面</span><a href="https://www.scribd.com/home" target="_blank" rel="noopener noreferrer">Scribd 原站 ↗</a></div><form>'+icon('search')+'<input aria-label="搜尋寫真或貼上 Scribd 網址" type="search" placeholder="搜尋寫真或貼上 Scribd 網址"><button>開啟</button></form><div class="scOptions"><select aria-label="寫真地區"><option value="">全部地區</option>'+scGroups.map((g,i)=>'<option value="'+i+'">'+g+'</option>').join('')+'</select><span role="status"></span></div><div class="scGrid"></div><div class="bfPager"><button>‹ 上一頁</button><b></b><button data-delta="1">下一頁 ›</button></div>';
+ site.querySelector('.scHome23 a').onclick=e=>e.stopPropagation();
+ scCollector23(site,value,null,'Scribd 寫真集');
  const input=site.querySelector('input'),group=site.querySelector('select'),grid=site.querySelector('.scGrid'),pager=site.querySelector('.bfPager');
  input.value=state.query;group.value=state.group;
  const docLink=r=>'https://www.scribd.com/document/'+r[0]+'/'+r[3];
@@ -598,11 +601,48 @@ function scribdPage(value){
  site.querySelector('form').onsubmit=e=>{
   e.preventDefault();
   const value=input.value.trim(),route=scRoute(value);
-  if(route&&route!=='list'){state.query='';go(value)}
+  if(route){state.query='';state.page=1;go(value)}
   else if(grid.childElementCount===1)grid.firstChild.click();
   else input.blur();
  };
  remember(value,'Scribd 寫真集');render();icons();return true;
+}
+
+// The cross-origin reader exposes neither page images nor PDF bytes.
+// Offer only covers from the displayed catalog, links and user-selected files.
+function scCollector23(site,value,doc,title){
+ const saveButton=document.createElement('button');
+ saveButton.type='button';saveButton.className='scSave23';saveButton.textContent='收錄';
+ site.append(saveButton);
+ saveButton.onclick=async()=>{
+  if(document.fullscreenElement===site)await document.exitFullscreen().catch(()=>{});
+  if(site.classList.contains('edge11'))site.querySelector('.edgeExit')?.click();
+  if(!site.isConnected)return;
+  const covers=doc?[{type:'img',name:doc[1],url:doc[4]}]:
+   [...site.querySelectorAll('.scGrid button img')].map(img=>({type:'img',name:img.closest('button').querySelector('b').textContent,url:img.src}));
+  const reader=site.classList.contains('scView');
+  const bookmarked=db.marks.some(x=>x.url===value);
+  popup('收錄到本機','<div class="scMenu23">'+
+   (covers.length?'<button class="scCovers23">'+icon('images')+(reader?'收錄這本的公開封面':'選取本頁封面（'+covers.length+' 張）')+'</button>':'')+
+   '<input hidden type="file" multiple accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp">'+
+   '<button class="scFiles23">'+icon('files')+'匯入圖片或 PDF</button>'+
+   (reader?'<button class="scMark23" '+(bookmarked?'disabled':'')+'>'+icon('bookmark')+(bookmarked?'已加入書籤':'將文件網址加入書籤')+'</button>':'')+
+   btn("saved19","folder-heart","我的收錄")+
+   '<p>封面不含文件內頁。若 Scribd 提供 PDF 下載，請下載後再匯入。</p></div>');
+  const choose=section.querySelector('.scCovers23');
+  if(choose)choose.onclick=()=>{
+   reset();scrollTo(0,0);
+   const panel=document.createElement('section');main.replaceChildren(panel);
+   picker22(panel,{items:covers,title:title+' · 公開封面',origin:new URL(value).origin,read:directRead22});
+  };
+  const input=section.querySelector('input');
+  section.querySelector('.scFiles23').onclick=()=>{
+   input.addEventListener('change',()=>{if(input.files.length){dialog.close();reset();scrollTo(0,0)}},{once:true});
+   importLocal22(input);
+  };
+  const star=section.querySelector('.scMark23');
+  if(star)star.onclick=()=>mark(value,title);
+ };
 }
 
 const adHosts13=["clickadu.tech","clickadu.com","exoclick.com","exosrv.com","juicyads.com","chnsrv.com"];
@@ -722,7 +762,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=22";
+import {topics} from "./pages-index.js?recover=23";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -952,29 +992,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=22";
-import { isWallImage } from "./taiwan-wall.js?recover=22";
-import { drawShelf } from "./album-shelf.js?recover=22";
-import { swim } from "./swim.js?recover=22";
-import { krContents } from "./kr-toc.js?recover=22";
-import { krKingdom, isKr } from "./kr.js?recover=22";
-import { chapterData, continuous } from "./kr-flow.js?recover=22";
-import { putDirectory, removeHost } from "./offline.js?recover=22";
-import { library } from "./library.js?recover=22";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=22";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=22";
-import { savedManga } from "./saved-manga.js?recover=22";
-import { catalog } from "./catalog.js?recover=22";
-import { fashion } from "./fashion.js?recover=22";
-import { localFilter } from "./engines.js?recover=22";
-import { autocomplete, searchSettings } from "./suggest.js?recover=22";
+} from "./account-sites.js?recover=23";
+import { isWallImage } from "./taiwan-wall.js?recover=23";
+import { drawShelf } from "./album-shelf.js?recover=23";
+import { swim } from "./swim.js?recover=23";
+import { krContents } from "./kr-toc.js?recover=23";
+import { krKingdom, isKr } from "./kr.js?recover=23";
+import { chapterData, continuous } from "./kr-flow.js?recover=23";
+import { putDirectory, removeHost } from "./offline.js?recover=23";
+import { library } from "./library.js?recover=23";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=23";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=23";
+import { savedManga } from "./saved-manga.js?recover=23";
+import { catalog } from "./catalog.js?recover=23";
+import { fashion } from "./fashion.js?recover=23";
+import { localFilter } from "./engines.js?recover=23";
+import { autocomplete, searchSettings } from "./suggest.js?recover=23";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=22";
-import { mountStrip } from "./strip.js?recover=22";
-import { install, showShortcut } from "./install.js?recover=22";
+} from "./paint.js?recover=23";
+import { mountStrip } from "./strip.js?recover=23";
+import { install, showShortcut } from "./install.js?recover=23";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -990,10 +1030,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=22";
-import { sites } from "./sites.js?recover=22";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=22";
-import { waves } from "./waves.js?recover=22";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=23";
+import { sites } from "./sites.js?recover=23";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=23";
+import { waves } from "./waves.js?recover=23";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
