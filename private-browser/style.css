@@ -3013,3 +3013,31 @@ body:has(.edge11,.scView) .web22,body.immersive .web22{display:none}
 .files22 label>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .files22 .thumb25{width:68px;height:68px;object-fit:cover;border-radius:9px;flex:none}
 .files22 .preview25{background:#ecefff;color:#4941bc;min-height:40px;flex:none}
+
+.head25 .browserHome26,.scHeading .browserHome26,.bfTools .browserHome26{display:flex;align-items:center;gap:6px;min-height:42px;padding:8px 11px;background:#e9eafe;color:#4842b9;border-radius:13px;font-size:14px;font-weight:550}
+.browserHome26 svg.lucide,.quickRename26 svg.lucide,.renameFolder25 svg.lucide{width:18px;height:18px}
+.scHeading .browserHome26{margin-left:auto}
+.folderCard26{min-width:0;position:relative}
+.folderCard26 .folder25{width:100%;padding-right:43px;min-height:77px}
+.folderCard26:only-child{grid-column:1/-1}
+.folderCard26:only-child .folder25{padding:12px 52px 12px 14px;gap:14px}
+.quickRename26{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:42px;height:44px;color:#514ac5}
+.folderCard26:only-child .quickRename26{right:8px;background:#f0f0ff;border-radius:12px}
+.folderCard26:not(:only-child) .folder25{flex-direction:column;align-items:flex-start;gap:8px;padding:12px}
+.folderCard26:not(:only-child) .quickRename26{top:12px;transform:none}
+.folderCard26 .folder25 span{max-width:100%}
+.folderCard26 .folder25 b{font-size:15px}
+.folderTitle26{display:flex;align-items:center;gap:6px;margin:10px 0}
+.folderTitle26 h1{flex:1;min-width:0;margin:0}
+.folderTitle26 button{height:42px;gap:5px;color:#4e47c2}
+.folderTitle26 .drop25{color:#b53d4b;background:#fff0f1}
+.bfForum>.browserHome26{display:none}
+body .bfForum.edge11>.browserHome26{display:flex;position:fixed;top:calc(40% + 52px);right:max(6px,env(safe-area-inset-right));width:44px;height:44px;z-index:10002;opacity:.2;border-radius:50%;color:white;background:#17193199;border:1px solid #ffffff75}
+body .bfForum.edge11>.browserHome26:is(:focus-visible,:active){opacity:1}
+.bfForum .bfTools:has(.browserHome26){flex-wrap:wrap;gap:4px}
+@media(max-width:380px){
+ .bfForum .bfTools:has(.browserHome26) button{padding-inline:6px;font-size:14px}
+ .scHeading:has(.browserHome26){gap:5px}
+ .picker22 .scHeading h1{font-size:19px}
+ .picker22 .scHeading>svg{display:none}
+}

@@ -1,6 +1,6 @@
 const topInset=()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)||0;
-import { painter } from "./paint.js?recover=25";
-import { load } from "./core.js?recover=25";
+import { painter } from "./paint.js?recover=26";
+import { load } from "./core.js?recover=26";
 
 // Keep one flow box per page. Loading or discarding pixels never reorders the boxes.
 export function mountStrip(

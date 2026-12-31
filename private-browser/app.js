@@ -1,5 +1,25 @@
 // The original album IDs and cache paths stay stable even when individual
 // photos move. Missing folder IDs (including legacy albums) mean 未分類.
+// A label for the catch-all folder keeps old records and their cache keys untouched.
+const defaultLabel26='pb-default-folder-label';
+function defaultName26(){return localStorage.getItem(defaultLabel26)||'未分類'}
+function homeButton26(compact=false){
+ return '<button type="button" class="browserHome26" data-act="browserHome26" aria-label="回到瀏覽器首頁" title="回到瀏覽器首頁">'+icon('house')+(compact?'':'<span>瀏覽器首頁</span>')+'</button>';
+}
+function renameFolder26(id,current,onRename){
+ editName25('重新命名資料夾',current,name=>{
+  const rows=folders25();
+  if((id!=='none'&&name===defaultName26())||rows.some(f=>f.id!==id&&f.name===name))
+   throw Error('已有同名資料夾，請使用其他名稱。');
+  if(id==='none')localStorage.setItem(defaultLabel26,name);
+  else{
+   const f=rows.find(f=>f.id===id);
+   if(!f)throw Error('找不到這個資料夾，請重新開啟「我的收錄」。');
+   f.name=name;storeFolders25(rows);
+  }
+  onRename(name);
+ });
+}
 const folderStore25='pb-folders-25';
 const neat25=s=>String(s||'').trim().replace(/\s+/g,' ').slice(0,160);
 function folders25(){
@@ -20,7 +40,7 @@ function folderField25(parent,title,preferred,move=false){
  const field=document.createElement('div');
  field.className='destination25';
  const folders=folders25(),suggested=fallback25(title);
- field.innerHTML='<label><b>'+ (move?'移動到':'收錄到')+'</b><select aria-label="選擇資料夾"><option value="new">新增資料夾</option><option value="none">未分類</option></select></label><input type="text" maxlength="160" autocomplete="off" aria-label="資料夾名稱"><small></small>';
+ field.innerHTML='<label><b>'+ (move?'移動到':'收錄到')+'</b><select aria-label="選擇資料夾"><option value="new">新增資料夾</option><option value="none">'+esc(defaultName26())+'</option></select></label><input type="text" maxlength="160" autocomplete="off" aria-label="資料夾名稱"><small></small>';
  const select=field.querySelector('select'),input=field.querySelector('input'),tip=field.querySelector('small');
  for(const f of folders)select.add(new Option(f.name,f.id));
  const existing=folders.find(f=>f.name===suggested);
@@ -33,7 +53,7 @@ function folderField25(parent,title,preferred,move=false){
  select.onchange=sync;sync();parent.append(field);
  return ()=>{
   const id=select.value,name=neat25(input.value);
-  if(id==='new'&&(name||suggested)==='未分類')return ()=>'none';
+  if(id==='new'&&(name||suggested)===defaultName26())return ()=>'none';
   if(move&&id==='new'&&!name){input.focus();tip.textContent='請先輸入資料夾名稱。';return null}
   // Resolve on the first successful save, so cancelling or a failed
   // download does not create an empty folder.
@@ -68,7 +88,7 @@ function editName25(label,current,commit){
 }
 function newFolder25(){
  editName25('新增資料夾','',name=>{
-  if(name==='未分類'||folders25().some(f=>f.name===name))throw Error('已有同名資料夾，請使用其他名稱。');
+  if(name===defaultName26()||folders25().some(f=>f.name===name))throw Error('已有同名資料夾，請使用其他名稱。');
   go(folderURL25(ensureFolder25(name)));
  });
 }
@@ -91,7 +111,7 @@ function fileTile25(item){
 function renderShelf25(panel,sets){
  const folders=folders25(),entries=files25(sets,folders);
  panel.className='saved19 shelf25';
- panel.innerHTML='<div class="head25"><h1>我的收錄</h1><button class="tool19" aria-label="設定全站收錄">'+icon('settings-2')+'</button></div>'+
+ panel.innerHTML='<div class="head25"><h1>我的收錄</h1>'+homeButton26()+'<button class="tool19" aria-label="設定全站收錄">'+icon('settings-2')+'</button></div>'+
  '<input hidden type="file" multiple accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp">'+
  '<div class="actions25"><button class="create25">'+icon('folder-plus')+'新增資料夾</button><button class="filesImport22">'+icon('upload')+'匯入圖片或 PDF</button></div>'+
  '<div class="head25"><h2>資料夾</h2><button class="all25">選取圖片</button></div><div class="folders25"></div>'+
@@ -103,13 +123,17 @@ function renderShelf25(panel,sets){
  panel.querySelector('.all25').onclick=()=>go(folderURL25('all'));
  panel.querySelector('.all25').disabled=!entries.length;
  const grid=panel.querySelector('.folders25'),list=panel.querySelector('.rows25');
- for(const f of [...folders,{id:'none',name:'未分類'}]){
+ for(const f of [...folders,{id:'none',name:defaultName26()}]){
   const items=entries.filter(item=>item.folder===f.id);
-  if(f.id==='none'&&!items.length&&folders.length)continue;
+  if(f.id==='none'&&!items.length&&folders.length&&f.name==='未分類')continue;
   const tile=document.createElement('button');tile.className='folder25';
   tile.innerHTML='<div class="cover25">'+fileTile25(items[0])+'</div><span><b></b><small>'+items.length+' 個項目</small></span>';
   tile.querySelector('b').textContent=f.name;tile.title=f.name;
-  tile.onclick=()=>go(folderURL25(f.id));grid.append(tile);
+  const card=document.createElement('div');card.className='folderCard26';
+  const rename=document.createElement('button');rename.className='quickRename26';rename.innerHTML=icon('pencil');
+  rename.title='重新命名資料夾';rename.setAttribute('aria-label','重新命名資料夾「'+f.name+'」');
+  rename.onclick=()=>renameFolder26(f.id,f.name,()=>albumPage(albumHome));
+  tile.onclick=()=>go(folderURL25(f.id));card.append(tile,rename);grid.append(card);
  }
  if(!sets.length)list.innerHTML='<p>收錄網頁圖片或匯入檔案後，就可以在這裡整理。</p>';
  for(const a of sets){
@@ -173,13 +197,13 @@ function renderFolder25(panel,sets,id,value,view){
  const folders=folders25(),folder=folders.find(f=>f.id===id);
  const album=id.startsWith('set-')?sets.find(a=>a.key===id.slice(4)):null;
  if(!folder&&!album&&id!=='none'&&id!=='all')return renderShelf25(panel,sets);
- const title=folder?.name||album?.title||(id==='none'?'未分類':'全部項目');
+ let title=folder?.name||album?.title||(id==='none'?defaultName26():'全部項目');
  const items=files25(sets,folders).filter(x=>album?x.a===album:id==='all'||x.folder===id);
  if(view==='view'){
   panel.className='paper bfForum';
-  panel.innerHTML='<div class="bfTools"><button class="return25">‹ 返回挑選</button><button class="full25">全螢幕</button></div><h2>'+esc(title)+'</h2>';
+  panel.innerHTML='<div class="bfTools"><button class="return25">‹ 返回挑選</button>'+homeButton26()+'<button class="full25">全螢幕</button></div><h2>'+esc(title)+'</h2>';
   panel.querySelector('.return25').onclick=()=>go(folderURL25(id));
-  edgeReader(panel,panel.querySelector('.full25'));
+  collectionReader26(panel,panel.querySelector('.full25'));
   for(const item of items){
    if(item.a.kind==='pdf'){
     const b=document.createElement('button');b.textContent='PDF · '+item.a.title;
@@ -191,18 +215,21 @@ function renderFolder25(panel,sets,id,value,view){
  const chosen=new Set();
  panel.className='saved19 manageFolder25';
  panel.innerHTML='<div class="head25"><button class="back25">'+icon('chevron-left')+'我的收錄</button>'+
- (folder?'<button class="renameFolder25">重新命名</button><button class="drop25" aria-label="刪除資料夾">'+icon('trash-2')+'</button>':'')+
- '</div><h1>'+esc(title)+'</h1><div class="head25"><small>'+items.length+' 個項目</small><button class="view25">連續瀏覽</button><button class="toggle25">全選</button></div>'+
+ homeButton26()+'</div><div class="folderTitle26"><h1>'+esc(title)+'</h1>'+
+ (folder||id==='none'?'<button class="renameFolder25">'+icon('pencil')+'重新命名</button>':'')+
+ (folder?'<button class="drop25" aria-label="刪除資料夾">'+icon('trash-2')+'</button>':'')+
+ '</div><div class="head25"><small>'+items.length+' 個項目</small><button class="view25">連續瀏覽</button><button class="toggle25">全選</button></div>'+
  '<div class="tiles25"></div><div class="batch25"><b></b><button class="move25">'+icon('folder-input')+'移動</button><button class="remove25">'+icon('trash-2')+'刪除</button></div>';
  panel.querySelector('.back25').onclick=()=>go(albumHome);
- if(folder){
-  panel.querySelector('.renameFolder25').onclick=()=>editName25('重新命名資料夾',title,name=>{
-   const rows=folders25();
-   if(name==='未分類'||rows.some(f=>f.name===name&&f.id!==id))throw Error('已有同名資料夾，請使用其他名稱。');
-   rows.find(f=>f.id===id).name=name;storeFolders25(rows);albumPage(value);
+ if(folder||id==='none'){
+  panel.querySelector('.renameFolder25').onclick=()=>renameFolder26(id,title,name=>{
+   title=name;
+   panel.querySelector('h1').textContent=name;
   });
+ }
+ if(folder){
   panel.querySelector('.drop25').onclick=()=>{
-   if(!confirm('刪除資料夾「'+title+'」？裡面的檔案會保留在「未分類」。'))return;
+   if(!confirm('刪除資料夾「'+title+'」？裡面的檔案會保留在「'+defaultName26()+'」。'))return;
    storeFolders25(folders25().filter(f=>f.id!==id));go(albumHome);
   };
  }
@@ -246,12 +273,18 @@ function renderFolder25(panel,sets,id,value,view){
   try{
    const dest=pick?.();
    const count=await applyFiles25(selected,dest);
-   const target=folders25().find(f=>f.id===dest)?.name||'未分類';
+   const target=folders25().find(f=>f.id===dest)?.name||defaultName26();
    if(panel.isConnected){albumPage(value);toast(moving?'已移動 '+count+' 項至「'+target+'」':'已刪除 '+count+' 項')}
   }catch{if(panel.isConnected){albumPage(value);toast('未能全部完成，請檢查裝置儲存空間。')}}
  }
  move.onclick=()=>change(true);del.onclick=()=>change(false);
  sync();icons();
+}
+
+function collectionReader26(panel,full){
+ edgeReader(panel,full);
+ panel.insertAdjacentHTML('beforeend',homeButton26(true));
+ icons();
 }
 
 // Only explicit, visible media elements and links. Never inspect page scripts,
@@ -531,7 +564,7 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{}}
   return read(entry);
  }
  let group=groups[0].length?0:1;
- panel.innerHTML='<div class="scHeading">'+icon('bookmark-plus')+'<h1>收錄到本機</h1></div><p class="source22">'+esc(title)+'<br><small>'+esc(origin)+'</small></p><div class="choice22"><button>圖片（'+groups[0].length+'）</button><button>PDF（'+groups[1].length+'）</button></div><div class="pickTop22"><b></b><button></button></div><div class="files22"></div><p role="status">只儲存勾選項目。完成前請保留原分頁。</p><div class="pickActions22"><button>取消</button><button class="primary"></button></div>';
+ panel.innerHTML='<div class="scHeading">'+icon('bookmark-plus')+'<h1>收錄到本機</h1>'+homeButton26()+'</div><p class="source22">'+esc(title)+'<br><small>'+esc(origin)+'</small></p><div class="choice22"><button>圖片（'+groups[0].length+'）</button><button>PDF（'+groups[1].length+'）</button></div><div class="pickTop22"><b></b><button></button></div><div class="files22"></div><p role="status">只儲存勾選項目。完成前請保留原分頁。</p><div class="pickActions22"><button>取消</button><button class="primary"></button></div>';
  icons();
  const getFolder=folderField25(panel,folderTitle);
  panel.querySelector('.choice22').before(panel.querySelector('.destination25'));
@@ -808,10 +841,10 @@ function albumPage(value){
  if(a?.kind==='pdf'){pdfReader22(panel,a,controller.signal);return true}
  if(a){
   panel.className='paper bfForum';
-  panel.innerHTML='<div class="bfTools"><button class="savedBack">‹ 我的收錄</button><button class="savedFull">全螢幕</button></div><h2>'+esc(a.title)+'</h2><p>本機收錄 '+a.pages.filter(Boolean).length+' / '+a.pages.filter(v=>v!==null).length+' 張</p>';
+  panel.innerHTML='<div class="bfTools"><button class="savedBack">‹ 我的收錄</button>'+homeButton26()+'<button class="savedFull">全螢幕</button></div><h2>'+esc(a.title)+'</h2><p>本機收錄 '+a.pages.filter(Boolean).length+' / '+a.pages.filter(v=>v!==null).length+' 張</p>';
   panel.querySelector('.savedBack').onclick=()=>go(albumHome);
   const full=panel.querySelector('.savedFull');
-  edgeReader(panel,full);
+  collectionReader26(panel,full);
   a.pages.forEach((ok,n)=>{
    if(ok===null)return;
    const missing=()=>{const text=document.createElement('div');text.className='missing19';text.textContent='第 '+(n+1)+' 張未儲存';return text};
@@ -1164,7 +1197,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=25";
+import {topics} from "./pages-index.js?recover=26";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -1394,29 +1427,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=25";
-import { isWallImage } from "./taiwan-wall.js?recover=25";
-import { drawShelf } from "./album-shelf.js?recover=25";
-import { swim } from "./swim.js?recover=25";
-import { krContents } from "./kr-toc.js?recover=25";
-import { krKingdom, isKr } from "./kr.js?recover=25";
-import { chapterData, continuous } from "./kr-flow.js?recover=25";
-import { putDirectory, removeHost } from "./offline.js?recover=25";
-import { library } from "./library.js?recover=25";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=25";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=25";
-import { savedManga } from "./saved-manga.js?recover=25";
-import { catalog } from "./catalog.js?recover=25";
-import { fashion } from "./fashion.js?recover=25";
-import { localFilter } from "./engines.js?recover=25";
-import { autocomplete, searchSettings } from "./suggest.js?recover=25";
+} from "./account-sites.js?recover=26";
+import { isWallImage } from "./taiwan-wall.js?recover=26";
+import { drawShelf } from "./album-shelf.js?recover=26";
+import { swim } from "./swim.js?recover=26";
+import { krContents } from "./kr-toc.js?recover=26";
+import { krKingdom, isKr } from "./kr.js?recover=26";
+import { chapterData, continuous } from "./kr-flow.js?recover=26";
+import { putDirectory, removeHost } from "./offline.js?recover=26";
+import { library } from "./library.js?recover=26";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=26";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=26";
+import { savedManga } from "./saved-manga.js?recover=26";
+import { catalog } from "./catalog.js?recover=26";
+import { fashion } from "./fashion.js?recover=26";
+import { localFilter } from "./engines.js?recover=26";
+import { autocomplete, searchSettings } from "./suggest.js?recover=26";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=25";
-import { mountStrip } from "./strip.js?recover=25";
-import { install, showShortcut } from "./install.js?recover=25";
+} from "./paint.js?recover=26";
+import { mountStrip } from "./strip.js?recover=26";
+import { install, showShortcut } from "./install.js?recover=26";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -1432,10 +1465,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=25";
-import { sites } from "./sites.js?recover=25";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=25";
-import { waves } from "./waves.js?recover=25";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=26";
+import { sites } from "./sites.js?recover=26";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=26";
+import { waves } from "./waves.js?recover=26";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),
@@ -2945,6 +2978,7 @@ function explore(kind, preset) {
   else catalog(popup, db, save, preset);
 }
 function action(k) {
+  if(k==="browserHome26"){t.library=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});return go("")}
   if(k==="saved19")return go(albumHome);
   if(k==="scribd19")return go(scHome);
      if(k==="hanList")return go("https://18comic.vip/albums/hanman/sub/chinese");
