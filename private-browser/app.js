@@ -1,5 +1,96 @@
-// Pixnoy can require an interactive, same-origin challenge on any route.
-// Only a user gesture opens the top-level page. Never embed the challenge.
+// Keep CDN query strings in memory. They are part of some image addresses.
+function pixImage28(raw,base){
+ try{
+  if(!raw||typeof raw!=='string'||raw.length>8192)return '';
+  const u=new URL(raw,base);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!/(^|\.)(pixnoy\.com|cdninstagram\.com|fbcdn\.net)$/.test(u.hostname))return '';
+  if(/^\/(?:cdn-cgi|login|oauth|accounts|api|profile|post)(?:\/|$)/i.test(u.pathname))return '';
+  u.hash='';return u.href;
+ }catch{return ''}
+}
+function pixPageURL28(raw,base){
+ try{
+  const u=new URL(raw,base);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||! /^(www\.)?pixnoy\.com$/.test(u.hostname))return '';
+  const path=u.pathname.match(/^\/(profile\/[a-z0-9_.]{1,30}|post\/[a-z0-9_-]{1,60})\/?$/i);
+  return path?'https://www.pixnoy.com/'+path[1]+'/':'';
+ }catch{return ''}
+}
+function pixEnabled28(){
+ document.dispatchEvent(new Event('pb-pix-check'));
+ return document.documentElement.getAttribute('data-pb-pixnoy')==='1';
+}
+function pixRequest28(url,kind,signal){
+ return new Promise((resolve,reject)=>{
+  const id=crypto.randomUUID(),event='pb-pix-response-'+id;
+  const end=()=>{clearTimeout(timer);document.removeEventListener(event,onMessage);signal.removeEventListener('abort',stop)};
+  const stop=()=>{end();reject(Error('timeout'))};
+  function onMessage(e){
+   end();
+   try{
+    const {status,payload}=JSON.parse(e.detail);
+    if(status!==200||typeof payload!=='string')throw Error(String(status));
+    resolve(payload);
+   }catch(err){reject(err)}
+  }
+  const timer=setTimeout(stop,25000);
+  if(signal.aborted)return stop();
+  signal.addEventListener('abort',stop,{once:true});
+  document.addEventListener(event,onMessage,{once:true});
+  document.dispatchEvent(new CustomEvent('pb-pix-request',{detail:JSON.stringify({id,kind,url})}));
+ });
+}
+async function pixRead28(entry,signal=controller.signal){
+ if(imageType22(entry.file))return new Response(entry.file);
+ const src=pixImage28(entry.url);
+ if(!src)throw Error('無法辨識這張圖片的來源。');
+ const opts={credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])};
+ if(pixEnabled28()){
+  try{
+   const data=await pixRequest28(src,'image',signal);
+   if(!/^data:image\/(jpeg|png|webp|avif|gif|bmp);base64,/i.test(data))throw Error();
+   const file=await (await fetch(data,{signal})).blob();
+   if(imageType22(file))return new Response(file);
+  }catch{if(signal.aborted)throw Error('已停止讀取。')}
+ }
+ // The browser can cache a display-only image. saveSet verifies the local copy
+ // with an image decode before counting it as saved.
+ return fetch(src,{...opts,mode:'no-cors'});
+}
+async function pixDocument28(url,signal){
+ if(!pixPageURL28(url))throw Error('path');
+ let html;
+ if(pixEnabled28())html=await pixRequest28(url,'page',signal);
+ else{
+  const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+  if(!response.ok)throw Error(String(response.status));
+  if(Number(response.headers.get('content-length'))>5242880)throw Error('413');
+  html=await response.text();
+ }
+ if(html.length>5242880)throw Error('413');
+ if(/<title[^>]*>\s*(?:Just a moment|Attention Required)|id=["']challenge-running/i.test(html))throw Error('403');
+ // Parse into an inert template. Never attach remote markup, scripts or frames.
+ const tmp=document.createElement('template');tmp.innerHTML=html;
+ const root=tmp.content,items=[],seen=new Set(),isPost=url.includes('/post/');
+ const container=root.querySelector('main,[role=main]')||root;
+ const title=(root.querySelector('title')?.textContent||'').trim().slice(0,160);
+ for(const img of container.querySelectorAll('img,video[poster]')){
+  if(img.closest('nav,footer,aside,header,[hidden],.avatar,.logo,.related,.suggestions,.advertisement,[aria-hidden=true]'))continue;
+  if(img.classList.contains('avatar')||img.classList.contains('logo'))continue;
+  const attr=k=>img.getAttribute(k);
+  if(['width','height'].some(k=>Number(attr(k))>0&&Number(attr(k))<60))continue;
+  const raw=[attr('data-src'),attr('data-original'),attr('data-lazy-src'),attr('poster'),attr('src'),(attr('srcset')||'').split(',').pop().trim().split(/\s+/)[0]];
+  const src=raw.map(s=>pixImage28(s,url)).find(Boolean);
+  if(!src||seen.has(src)||/\/(?:logo|loading|placeholder|blank|avatar)\./i.test(new URL(src).pathname))continue;
+  const post=pixPageURL28(img.closest('a[href]')?.getAttribute('href')||'',url);
+  if(!isPost&&post.includes('/profile/'))continue;
+  items.push({url:src,name:(attr('alt')||'圖片 '+(items.length+1)).slice(0,115),type:'img',post:post.includes('/post/')?post:''});
+  seen.add(src);
+  if(items.length>=150)break;
+ }
+ if(!items.length)throw Error('empty');
+ return {title,items};
+}
 const pixRoot27='https://www.pixnoy.com/';
 function pixHandle27(raw){
  const value=raw.trim();
@@ -26,29 +117,117 @@ function pixPage27(value){
  main.replaceChildren(panel);footer.replaceChildren();
  panel.innerHTML='<div class="pixNav27">'+homeButton26()+btn('saved19','folder-heart','我的收錄')+'</div>'+
  '<div class="pixBox27"><div class="pixBrand27"><span>P</span>Pixnoy</div>'+
- '<h1>搜尋 Instagram 帳號</h1>'+
- '<form novalidate><label>'+icon('at-sign')+'<input aria-label="Instagram 帳號或個人檔案網址" placeholder="帳號或個人檔案網址" type="search" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>'+
- '<p role="alert" hidden></p><button class="primary" type="submit">'+icon('search')+'搜尋並開啟 Pixnoy '+icon('arrow-up-right')+'</button></form>'+
- '<p class="pixHelp27">結果會在新分頁開啟。若 Pixnoy 要求驗證，請在該分頁完成。</p>'+
- '<div class="pixResult27" hidden><span>沒有開啟新分頁？</span><a target="_self" rel="noreferrer">在目前分頁查看</a></div></div>'+
- '<a class="pixSite27" target="_blank" rel="noopener noreferrer"></a>';
- const form=panel.querySelector('form'),field=form.querySelector('input'),error=form.querySelector('[role=alert]');
- const result=panel.querySelector('.pixResult27'),sameTab=result.querySelector('a'),site=panel.querySelector('.pixSite27');
- const original=new URL(value);original.protocol='https:';
- site.href=original.href;site.textContent=original.pathname==='/'?'開啟 Pixnoy 原站 ↗':'開啟原始 Pixnoy 連結 ↗';
- field.value=pixHandle27(value);
- field.oninput=()=>{error.hidden=result.hidden=true;sameTab.removeAttribute('href')};
+ '<h1>站內搜尋與看圖</h1><form novalidate><label>'+icon('at-sign')+'<input aria-label="IG 帳號或 Pixnoy 貼文網址" placeholder="IG 帳號或 Pixnoy 貼文網址" type="search" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>'+
+ '<button class="primary" type="submit">'+icon('search')+'站內搜尋</button></form>'+
+ '<p class="pixHelp27" role="status" aria-live="polite"></p><div class="pxTools28"><button class="setup28">'+icon('settings-2')+'設定站內讀取</button><button class="import28">'+icon('images')+'匯入圖片</button></div><input type="file" multiple hidden accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/bmp"></div>'+
+ '<div class="local28"></div><div class="pixGallery28"></div>';
+ const form=panel.querySelector('form'),field=form.querySelector('input'),note=panel.querySelector('[role=status]'),gallery=panel.querySelector('.pixGallery28'),local=panel.querySelector('.local28');
+ const initial=pixPageURL28(value);
+ field.value=pixHandle27(value)||(initial.includes('/post/')?initial:'');
+ const outer=controller.signal;
+ let active,previous;
+ const ready=()=>pixEnabled28()?'站內讀取已啟用。可輸入帳號、個人頁或貼文網址。':'若無法讀取公開頁，請先設定 Pixnoy 站內讀取。';
+ note.textContent=ready();
+ panel.querySelector('.setup28').onclick=()=>{
+  const enabled=pixEnabled28();
+  popup('Pixnoy 站內讀取','<div class="scMenu23 pxSetup28"><b>'+(enabled?'已啟用站內讀取':'首次使用請安裝 Pixnoy 專用腳本')+'</b>'+
+   '<p>在已啟用 Violentmonkey 的 Firefox 中安裝一次，再重新整理此頁。原本的全站收錄腳本可繼續保留。</p>'+
+   '<p>專用腳本只在 Private Browser 執行。搜尋時會連線到 Pixnoy 和圖片來源，不傳登入資料。若原站要求驗證，會停止讀取。</p>'+
+   '<a class="primary" download href="./pixnoy-reader.user.js">安裝 Pixnoy 站內讀取</a><button class="copyPix28">複製安裝網址</button><p>若未出現安裝畫面，可複製網址，在 Violentmonkey 選「從網址安裝」。</p>'+
+   '<details><summary>曾經從 Pixnoy 原站收錄失敗？</summary><p>舊版可能漏掉帶參數的圖片。若也會從原站收錄，請更新全站收錄腳本。</p><a download href="./web-collector.user.js">更新全站收錄</a></details></div>');
+  section.querySelector('.copyPix28').onclick=async e=>{
+   const button=e.currentTarget,url=section.querySelector('.pxSetup28 a.primary').href;
+   try{await navigator.clipboard.writeText(url);button.textContent='已複製安裝網址'}catch{prompt('請複製安裝網址',url)}
+  };
+  for(const a of section.querySelectorAll('a'))a.onclick=e=>e.stopPropagation();
+ };
+ panel.querySelector('.import28').onclick=()=>importLocal22(panel.querySelector('[type=file]'),field.value.trim()?'Pixnoy · '+field.value.trim():'Pixnoy');
+ function localMatches(name){
+  local.replaceChildren();
+  if(!name)return;
+  for(const album of savedSet()){
+   if(album.kind==='pdf'||!album.title.toLowerCase().includes(name))continue;
+   const row=document.createElement('button');row.textContent='本機 · '+album.title;
+   row.onclick=()=>go(albumHome+'/'+album.key);local.append(row);
+  }
+ }
+ function display(data){
+  gallery.innerHTML='<div class="pxActions28"><button class="pxReturn28" hidden>‹ 帳號</button><b></b><button class="pxView28">連續看圖</button><button class="primary pxSave28">收錄</button></div><div class="pxGrid28"></div>';
+  const grid=gallery.querySelector('.pxGrid28'),back=gallery.querySelector('.pxReturn28'),view=gallery.querySelector('.pxView28'),save=gallery.querySelector('.pxSave28');
+  back.hidden=!previous;back.onclick=()=>{const last=previous;previous=null;display(last)};
+  gallery.querySelector('b').textContent=data.items.length+' 張';
+  view.onclick=()=>{view.textContent=grid.classList.toggle('large28')?'縮圖':'連續看圖'};
+  save.onclick=()=>{
+   const chosen=data.items.filter(item=>!item.failed);
+   if(!chosen.length){note.textContent='沒有可讀取的圖片，請重新搜尋或匯入已下載的圖片。';return}
+   gallery.replaceChildren();
+   const picker=document.createElement('section');gallery.append(picker);
+   picker22(picker,{items:chosen,title:data.title,origin:data.url,read:entry=>pixRead28(entry,outer),onCancel:()=>display(data)});
+   picker.scrollIntoView({block:'start'});
+  };
+  note.textContent=data.title;
+  let queue=Promise.resolve();
+  for(const item of data.items){
+   const tile=document.createElement('button'),img=new Image();
+   tile.title=item.post&&item.post!==data.url?'開啟貼文':'放大圖片';
+   img.alt=item.name;img.referrerPolicy='no-referrer';img.loading='lazy';
+   img.onload=()=>{item.failed=false};
+   img.onerror=()=>{
+    if(!tile.isConnected)return;
+    if(!item.file&&!img.dataset.retried&&pixEnabled28()){
+     img.dataset.retried='1';
+     queue=queue.then(async()=>{
+      if(!tile.isConnected||outer.aborted)return;
+      try{
+       const response=await pixRead28(item,outer);
+       if(response.ok&&tile.isConnected){
+        const file=await response.blob();
+        if(imageType22(file)&&tile.isConnected){
+         item.file=file;item.thumb=URL.createObjectURL(file);objects.push(item.thumb);
+         img.src=item.thumb;return;
+        }
+       }
+      }catch{}
+      img.onerror();
+     });
+     return;
+    }
+    item.failed=true;tile.classList.add('failed28');
+    tile.textContent=item.post&&item.post!==data.url?'查看貼文':'無法載入';
+   };
+   img.src=item.thumb||item.url;tile.append(img);grid.append(tile);
+   tile.onclick=()=>{
+    if(item.post&&item.post!==data.url){load(item.post,data);return}
+    if(grid.classList.toggle('large28'))view.textContent='縮圖';else view.textContent='連續看圖';
+    tile.scrollIntoView({block:'center'});
+   };
+  }
+ }
+ async function load(url,parent){
+  active?.abort();const job=active=new AbortController();
+  const signal=AbortSignal.any([job.signal,outer]);
+  const name=pixHandle27(url);
+  localMatches(name);
+  if(!parent){previous=null;gallery.replaceChildren()}
+  note.textContent='正在讀取 Pixnoy 公開頁…';
+  try{
+   const data=await pixDocument28(url,signal);
+   if(signal.aborted||!panel.isConnected)return;
+   previous=parent;
+   const title=data.title||('Pixnoy · '+(name?'@'+name:'貼文'));
+   display({...data,url,title});
+  }catch(error){
+   if(signal.aborted||!panel.isConnected)return;
+   const messages={'403':'Pixnoy 要求原站驗證，無法在站內取得這一頁。','401':'原站要求登入，無法讀取這一頁。','404':'找不到這個公開帳號或貼文。','429':'Pixnoy 暫時限制請求，請稍後再試。',empty:'這頁沒有提供可直接讀取的公開圖片。'};
+   note.textContent=messages[error.message]||(pixEnabled28()?'無法讀取 Pixnoy，可能是原站驗證或連線限制。':'原站無法直接讀取，請點「設定站內讀取」安裝專用腳本。');
+  }
+ }
  form.onsubmit=e=>{
   e.preventDefault();e.stopPropagation();
-  const name=pixHandle27(field.value);
-  if(!name){
-   error.textContent='請輸入 IG 帳號（可含 @）或個人檔案網址。';
-   error.hidden=false;field.focus();return;
-  }
-  error.hidden=true;field.value=name;field.blur();
-  const target=pixRoot27+'profile/'+encodeURIComponent(name)+'/';
-  sameTab.href=target;result.hidden=false;
-  window.open(target,'_blank','noopener,noreferrer');
+  const raw=field.value.trim(),name=pixHandle27(raw);
+  const url=name?pixRoot27+'profile/'+name+'/':pixPageURL28(raw,pixRoot27);
+  if(!url||(!name&&!url.includes('/post/'))){note.textContent='請輸入 IG 帳號、個人頁或 Pixnoy 貼文網址。';field.focus();return}
+  field.blur();field.value=name||url;load(url,null);
  };
  remember(value,'Pixnoy');icons();return true;
 }
@@ -370,8 +549,10 @@ function mediaOnPage(root,base,live){
   if(live&&(!el.getClientRects().length||getComputedStyle(el).visibility==='hidden'||(el.checkVisibility&&!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))))continue;
   const attr=k=>el.getAttribute(k)||'';
   if(el.tagName==='IMG'){
-   if(live&&el.complete&&el.naturalWidth>0&&Math.min(el.naturalWidth,el.naturalHeight)<16)continue;
-   add((live&&el.currentSrc)||attr('src')||attr('data-src'),'img',attr('alt'));
+   if(live&&el.complete&&el.naturalWidth>0&&Math.min(el.naturalWidth,el.naturalHeight)<16&&!attr('data-src')&&!attr('data-original'))continue;
+   const actual=(live&&el.currentSrc)||attr('src');
+   const lazy=attr('data-src')||attr('data-original')||attr('data-lazy-src');
+   add(lazy&&(!actual||/^(?:data:image|.*\/(?:loading|placeholder|blank)\.)/i.test(actual))?lazy:actual,'img',attr('alt'));
   }else if(el.tagName==='VIDEO')add(attr('poster'),'img');
   else if(['A','IFRAME','OBJECT','EMBED'].includes(el.tagName)){
    const url=attr('href')||attr('data')||attr('src');
@@ -556,6 +737,7 @@ function receive22(){
   window.opener=null;
   const port=e.ports[0],{items,title}=e.data;
   if(!Array.isArray(items)||items.length>1500||!items.every(o=>o&&['img','pdf'].includes(o.type)&&typeof o.name==='string'&&o.name.length<=120)){fail();port.close();return}
+  const pixOrigin=/^https:\/\/(www\.)?pixnoy\.com$/.test(origin);
   const pending=new Map();
   port.onmessage=({data})=>pending.get(data?.n)?.(data);
   function read(entry){
@@ -566,6 +748,10 @@ function receive22(){
      clearTimeout(timer);pending.delete(n);
      if(entry.type==='pdf')resolve(data.blob);
      else if(imageType22(data.blob))resolve(new Response(data.blob));
+     else if(pixOrigin&&pixImage28(data.pixImage)){
+      entry.pixURL=pixImage28(data.pixImage);
+      resolve(pixRead28({url:entry.pixURL},signal));
+     }
      else{
       const url=publicImage22(data.publicImage);
       resolve(url?fetch(url,{mode:'no-cors',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)}):null);
@@ -577,12 +763,12 @@ function receive22(){
   let closed=false;
   function close(saved){if(!closed){closed=true;port.postMessage({done:true,saved});port.close()}}
   signal.addEventListener('abort',()=>close(0),{once:true});
-  picker22(panel,{items:items.map((o,index)=>({...o,index})),title:String(title||new URL(origin).hostname).slice(0,160),origin,read,close});
+  picker22(panel,{items:items.map((o,index)=>({...o,index})),title:String(title||new URL(origin).hostname).slice(0,160),origin,read,close,oldPix:pixOrigin&&!e.data.pixVersion});
  }
  addEventListener('message',listen,{signal});
  sender.postMessage('pb-media-ready',origin);
 }
-function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{}}){
+function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},onCancel,oldPix=false}){
  panel.className='saved19 picker22';
  const groups=['img','pdf'].map(type=>items.filter(x=>x.type===type));
  const selected=new Set(items);
@@ -609,7 +795,7 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{}}
   async function load(){
    preview.disabled=true;preview.textContent='讀取中';
    if(!previews.has(entry))previews.set(entry,Promise.resolve(read(entry)).then(async response=>{
-    if(response?.type==='opaque')return {response};
+    if(response?.type==='opaque')return {response,src:entry.pixURL};
     if(!response?.ok)return {};
     const blob=await response.blob();
     return signal.aborted?{}:{response:new Response(blob),src:objectThumb(blob)};
@@ -632,7 +818,8 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{}}
  panel.querySelector('.choice22').before(panel.querySelector('.destination25'));
  const tabs=[...panel.querySelectorAll('.choice22 button')],toggle=panel.querySelector('.pickTop22 button'),list=panel.querySelector('.files22');
  const [cancel,submit]=panel.querySelectorAll('.pickActions22 button'),note=panel.querySelector('[role=status]');
- cancel.onclick=()=>{close(0);go(albumHome)};
+ if(oldPix)note.textContent='使用中的全站收錄腳本較舊。請更新至 1.1.0 或以上，再重新載入貼文。';
+ cancel.onclick=()=>{close(0);if(onCancel)onCancel();else go(albumHome)};
  function sync(){
   const all=groups[group].every(x=>selected.has(x));
   const count=groups[group].filter(x=>selected.has(x)).length;
@@ -670,14 +857,23 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{}}
      try{key=await savePdf22(entry.name,await read(entry),origin,destination);saved++}catch(error){if(chosen.length===1)pdfError=error.message}
     }
    }
-  }catch{}
+  }catch(err){
+   if(/空間|離線|儲存空間/.test(err.message))pdfError=err.message;
+   else if(oldPix)pdfError='舊版沒有傳回可儲存的圖片，請更新全站收錄腳本，重新整理後再收錄。';
+   else if(/pixnoy\.com/.test(origin))pdfError='沒有可儲存的圖片。圖片連結可能已過期，或 Pixnoy 限制了讀取。請重新搜尋。';
+  }
   close(saved);
   if(!panel.isConnected)return;
   if(saved===chosen.length){
    go(saved===1||!group?albumHome+'/'+key:albumHome);
   }else{
    note.textContent='已收錄 '+saved+' / '+chosen.length+'。'+(pdfError||'部分檔案可能受原站限制、超過大小上限或空間不足。請在原站下載後匯入。');
-   cancel.textContent='我的收錄';cancel.disabled=false;submit.hidden=true;
+   cancel.textContent=onCancel?'返回看圖':'我的收錄';cancel.disabled=false;submit.hidden=true;
+   panel.querySelector('.browserHome26').disabled=false;
+   if(oldPix){
+    const update=document.createElement('a');update.textContent='更新全站收錄';update.href='./web-collector.user.js';update.download='web-collector.user.js';
+    note.after(update);
+   }
   }
  };
 }
@@ -1259,7 +1455,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=27";
+import {topics} from "./pages-index.js?recover=28";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -1489,29 +1685,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=27";
-import { isWallImage } from "./taiwan-wall.js?recover=27";
-import { drawShelf } from "./album-shelf.js?recover=27";
-import { swim } from "./swim.js?recover=27";
-import { krContents } from "./kr-toc.js?recover=27";
-import { krKingdom, isKr } from "./kr.js?recover=27";
-import { chapterData, continuous } from "./kr-flow.js?recover=27";
-import { putDirectory, removeHost } from "./offline.js?recover=27";
-import { library } from "./library.js?recover=27";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=27";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=27";
-import { savedManga } from "./saved-manga.js?recover=27";
-import { catalog } from "./catalog.js?recover=27";
-import { fashion } from "./fashion.js?recover=27";
-import { localFilter } from "./engines.js?recover=27";
-import { autocomplete, searchSettings } from "./suggest.js?recover=27";
+} from "./account-sites.js?recover=28";
+import { isWallImage } from "./taiwan-wall.js?recover=28";
+import { drawShelf } from "./album-shelf.js?recover=28";
+import { swim } from "./swim.js?recover=28";
+import { krContents } from "./kr-toc.js?recover=28";
+import { krKingdom, isKr } from "./kr.js?recover=28";
+import { chapterData, continuous } from "./kr-flow.js?recover=28";
+import { putDirectory, removeHost } from "./offline.js?recover=28";
+import { library } from "./library.js?recover=28";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=28";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=28";
+import { savedManga } from "./saved-manga.js?recover=28";
+import { catalog } from "./catalog.js?recover=28";
+import { fashion } from "./fashion.js?recover=28";
+import { localFilter } from "./engines.js?recover=28";
+import { autocomplete, searchSettings } from "./suggest.js?recover=28";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=27";
-import { mountStrip } from "./strip.js?recover=27";
-import { install, showShortcut } from "./install.js?recover=27";
+} from "./paint.js?recover=28";
+import { mountStrip } from "./strip.js?recover=28";
+import { install, showShortcut } from "./install.js?recover=28";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -1527,10 +1723,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=27";
-import { sites } from "./sites.js?recover=27";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=27";
-import { waves } from "./waves.js?recover=27";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=28";
+import { sites } from "./sites.js?recover=28";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=28";
+import { waves } from "./waves.js?recover=28";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),

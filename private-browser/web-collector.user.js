@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Private Browser · 網頁圖片與 PDF 收錄
 // @namespace    https://eltos00.github.io/world-photobook/private-browser/
-// @version      1.0.1
+// @version      1.1.0
 // @description  在一般網頁右側顯示收錄，點選後可將當頁圖片或 PDF 存入 Private Browser。本機儲存，不上傳檔案。
 // @match        https://*/*
 // @match        http://*/*
@@ -13,7 +13,7 @@
 (function(){
  'use strict';
  if(self!==top||!document.body||!/^https?:$/.test(location.protocol)||document.getElementById('pb-media22'))return;
- const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=23');
+ const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=28');
  if(location.origin===destination.origin&&location.pathname.startsWith(destination.pathname))return;
  // Preserve Bingfong's one-tap album collector.
  
@@ -99,7 +99,25 @@
  };
 })();
 
- // Only explicit, visible media elements and links. Never inspect page scripts,
+ // Keep CDN query strings in memory. They are part of some image addresses.
+function pixImage28(raw,base){
+ try{
+  if(!raw||typeof raw!=='string'||raw.length>8192)return '';
+  const u=new URL(raw,base);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!/(^|\.)(pixnoy\.com|cdninstagram\.com|fbcdn\.net)$/.test(u.hostname))return '';
+  if(/^\/(?:cdn-cgi|login|oauth|accounts|api|profile|post)(?:\/|$)/i.test(u.pathname))return '';
+  u.hash='';return u.href;
+ }catch{return ''}
+}
+function pixPageURL28(raw,base){
+ try{
+  const u=new URL(raw,base);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||! /^(www\.)?pixnoy\.com$/.test(u.hostname))return '';
+  const path=u.pathname.match(/^\/(profile\/[a-z0-9_.]{1,30}|post\/[a-z0-9_-]{1,60})\/?$/i);
+  return path?'https://www.pixnoy.com/'+path[1]+'/':'';
+ }catch{return ''}
+}
+// Only explicit, visible media elements and links. Never inspect page scripts,
 // cookies, form values, canvas-based viewers, or child browsing contexts.
 function mediaOnPage(root,base,live){
  const entries=new Map();
@@ -120,8 +138,10 @@ function mediaOnPage(root,base,live){
   if(live&&(!el.getClientRects().length||getComputedStyle(el).visibility==='hidden'||(el.checkVisibility&&!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))))continue;
   const attr=k=>el.getAttribute(k)||'';
   if(el.tagName==='IMG'){
-   if(live&&el.complete&&el.naturalWidth>0&&Math.min(el.naturalWidth,el.naturalHeight)<16)continue;
-   add((live&&el.currentSrc)||attr('src')||attr('data-src'),'img',attr('alt'));
+   if(live&&el.complete&&el.naturalWidth>0&&Math.min(el.naturalWidth,el.naturalHeight)<16&&!attr('data-src')&&!attr('data-original'))continue;
+   const actual=(live&&el.currentSrc)||attr('src');
+   const lazy=attr('data-src')||attr('data-original')||attr('data-lazy-src');
+   add(lazy&&(!actual||/^(?:data:image|.*\/(?:loading|placeholder|blank)\.)/i.test(actual))?lazy:actual,'img',attr('alt'));
   }else if(el.tagName==='VIDEO')add(attr('poster'),'img');
   else if(['A','IFRAME','OBJECT','EMBED'].includes(el.tagName)){
    const url=attr('href')||attr('data')||attr('src');
@@ -135,6 +155,7 @@ function mediaOnPage(root,base,live){
  return [...entries.values()];
 }
 
+ const pix=/^(www\.)?pixnoy\.com$/.test(location.hostname)&&location.protocol==="https:";
  const bf=document.getElementById('pb-collect-here');
  if(bf&&!document.querySelector('a[href*=".pdf" i],a[type="application/pdf"],iframe[src*=".pdf" i],embed[type="application/pdf"],object[type="application/pdf"]'))return;
  const b=document.createElement('button');
@@ -187,6 +208,16 @@ function mediaOnPage(root,base,live){
     if(!Number.isInteger(n)||!list[n]||used.has(n))return;
     used.add(n);
     const {url,type}=list[n];
+    // Reuse readable, already loaded pixels if the network URL expired.
+    // Cross-origin images without CORS remain protected by canvas security.
+    function loadedCopy(){
+     const img=Array.from(document.images).find(el=>el.complete&&el.naturalWidth>15&&(el.currentSrc||el.src)===url);
+     if(!img||img.naturalWidth*img.naturalHeight>12000000)return null;
+     const canvas=document.createElement('canvas');
+     canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+     canvas.getContext('2d').drawImage(img,0,0);
+     return new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    }
     try{
      const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(28000)});
      const max=(type==='pdf'?96:48)*1024*1024;
@@ -197,13 +228,21 @@ function mediaOnPage(root,base,live){
      if(type==='pdf'&&(await blob.slice(0,5).text())!=='%PDF-')throw Error();
      port1.postMessage({n,blob});return;
     }catch{}
+    if(pix&&type==='img'){
+     try{
+      const copy=await loadedCopy();
+      if(copy&&copy.size>0&&copy.size<=48*1024*1024){port1.postMessage({n,blob:copy});return}
+     }catch{}
+     const media=pixImage28(url);
+     if(media){port1.postMessage({n,pixImage:media});return}
+    }
     // Public CDN images often permit display but not script access. Only share
     // clean HTTPS image links for this fallback. Do not relay URL parameters.
     const u=new URL(url);
     const fallback=type==='img'&&u.protocol==='https:'&&!u.search&&u.origin!==source&&/\.(png|gif|jpe?g|webp|avif|bmp)$/i.test(u.pathname);
     port1.postMessage({n,publicImage:fallback?url:''});
    };
-   tab.postMessage({type:'pb-media-list',title:document.title.slice(0,160),items:list.map(({type,name})=>({type,name}))},destination.origin,[port2]);
+   tab.postMessage({type:'pb-media-list',pixVersion:pix?28:0,title:document.title.slice(0,160),items:list.map(({type,name})=>({type,name}))},destination.origin,[port2]);
   }
   addEventListener('message',connect);
  },true);

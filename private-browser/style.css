@@ -3062,3 +3062,25 @@ body .bfForum.edge11>.browserHome26:is(:focus-visible,:active){opacity:1}
 .pix27 [hidden]{display:none}
 .pix27 a{color:#5146ba}
 .pixSite27{display:block;padding:18px 0;text-align:center;font-size:15px}
+.pxTools28,.pxActions28{display:flex;gap:6px;align-items:center;justify-content:space-between}
+.pxTools28{margin-top:12px;flex-wrap:wrap}
+.pxTools28 button,.pxActions28 button,.local28 button{background:#ecefff;color:#4940b2;min-height:42px}
+.pxTools28 button{flex:1}
+.pixHelp27{overflow-wrap:anywhere}
+.pxSetup28 a{padding:12px;text-align:center;border-radius:12px}
+.pxSetup28 summary{padding-top:10px}
+.pxActions28{padding:12px 0;font-size:14px}
+.pxActions28 .pxSave28{background:#554bdc;color:white;font-size:15px;width:auto;height:42px;padding:8px 17px}
+.pxGrid28{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.pxGrid28 button{padding:0;overflow:hidden;aspect-ratio:1;width:100%;border-radius:9px;background:#e6e9ff;color:#4c4b91}
+.pxGrid28 img{width:100%;height:100%;object-fit:cover}
+.pxGrid28.large28{display:block}
+.pxGrid28.large28 button{aspect-ratio:auto;margin-bottom:6px;min-height:54px}
+.pxGrid28.large28 img{height:auto;object-fit:contain}
+.local28 button{white-space:normal;overflow-wrap:anywhere;margin-top:10px;width:100%}
+.pixGallery28 .picker22{padding:22px 0}
+.pixGallery28 .scHeading>svg{display:none}
+.pixGallery28 .scHeading h1{font-size:18px}
+.pixGallery28 .primary{width:auto}
+@media(max-width:365px){.pxTools28 button svg{display:none}.pxActions28 button{padding:7px}.pxActions28 .pxSave28{padding:6px 9px}}
+.pxSetup28 .copyPix28:first-of-type{background:#edefff;color:#454199;justify-content:center}
