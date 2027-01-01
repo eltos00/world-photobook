@@ -2956,6 +2956,8 @@ body:has(.edge11,.scView) .web22,body.immersive .web22{display:none}
 .pdfTitle22 button.pdfAlbum24{flex:none;font-size:14px;padding:5px 9px;color:#4540ae;background:#e3e5ff;border-radius:10px;white-space:nowrap}
 .pdfTitle22 b{min-width:0;flex:1}
 
+.setup22 a.update32,.saved19 a.update32{display:flex;align-items:center;justify-content:center;min-height:48px;padding:12px;border-radius:14px;color:white;background:#554bdc;text-decoration:none;margin:12px 0;font-weight:600}
+
 .libMain button.libSaved22{color:#4540a3;background:#e8e9ff;padding:12px 15px;margin:0 0 14px;border-radius:12px}
 
 .destination25{background:#f0f1fe;border-radius:16px;margin:12px 0;padding:12px 14px;color:#343667}

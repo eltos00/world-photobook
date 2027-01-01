@@ -1,7 +1,7 @@
-import {catalog} from "./pages-index.js?recover=31";
-import {directoryAt} from "./offline.js?recover=31";
+import {catalog} from "./pages-index.js?recover=32";
+import {directoryAt} from "./offline.js?recover=32";
 // Use the reader's public pagination, never derive image names from filenames.
-import { load, extract, resolve, media } from "./core.js?recover=31";
+import { load, extract, resolve, media } from "./core.js?recover=32";
 export const krKingdom =
   "https://krmanhua.com/zh-tw/business/comic/manhua/wangzhetianxia/16492.html";
 function identify(value) {

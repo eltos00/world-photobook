@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Private Browser · 網頁圖片與 PDF 收錄
 // @namespace    https://eltos00.github.io/world-photobook/private-browser/
-// @version      1.2.0
+// @version      1.3.0
 // @description  在一般網頁右側顯示收錄，點選後可將當頁圖片、影片或 PDF 存入 Private Browser。本機儲存，不上傳檔案。
 // @match        https://*/*
 // @match        http://*/*
@@ -13,7 +13,7 @@
 (function(){
  'use strict';
  if(self!==top||!document.body||!/^https?:$/.test(location.protocol)||document.getElementById('pb-media22'))return;
- const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=31');
+ const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=32');
  if(location.origin===destination.origin&&location.pathname.startsWith(destination.pathname))return;
  // Preserve Bingfong's one-tap album collector.
  
@@ -181,8 +181,22 @@ function pixVideo31(el,base,live){
 }
 // Only explicit, visible media elements and links. Never inspect page scripts,
 // cookies, form values, canvas-based viewers, or child browsing contexts.
+function v2Album32(raw){
+ try{
+  const u=new URL(raw);
+  return /^https:\/\/(?:www\.)?v2ph\.com$/.test(u.origin)&&/^\/album\/[\w-]+\.html\/?$/i.test(u.pathname);
+ }catch{return false}
+}
+function v2Photo32(raw,base){
+ if(!raw)return '';
+ try{
+  const u=new URL(raw,base);
+  if(u.origin!=='https://cdn.v2ph.com'||u.username||u.password||!/^\/photos\/[\w.-]+\.(?:jpe?g|webp|png|avif)$/i.test(u.pathname))return '';
+  u.hash='';return u.href;
+ }catch{return ''}
+}
 function mediaOnPage(root,base,live){
- const entries=new Map();
+ const entries=new Map(),album=v2Album32(base);
  function add(raw,type,caption=''){
   if(!raw||entries.size>=1500)return;
   let u;try{u=new URL(raw,base)}catch{return}
@@ -199,6 +213,13 @@ function mediaOnPage(root,base,live){
   if(el.closest('[hidden],[aria-hidden="true"],noscript,template'))continue;
   if(live&&(!el.getClientRects().length||getComputedStyle(el).visibility==='hidden'||(el.checkVisibility&&!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))))continue;
   const attr=k=>el.getAttribute(k)||'';
+  if(album){
+   // V2PH mixes a site logo and related album cards into each page.
+   if(!el.matches('img.album-photo,.album-photo img,.photos-list img')||el.closest('.card,.album-photos,nav,header,footer,aside'))continue;
+   const url=[live&&el.currentSrc,attr('data-src'),attr('data-original'),attr('data-lazy-src'),attr('src')].map(raw=>v2Photo32(raw,base)).find(Boolean);
+   if(url)add(url,'img',attr('alt')||'相片 '+(entries.size+1));
+   continue;
+  }
   const video=videoSource31(el,base,live,live);
   if(video)add(video,'video',attr('title')||attr('aria-label')||attr('download')||(el.tagName==='A'?el.textContent:''));
   if(el.tagName==='IMG'){
@@ -247,8 +268,12 @@ function mediaOnPage(root,base,live){
  b.addEventListener('click',e=>{
   if(!e.isTrusted||b.disabled)return;
   e.preventDefault();e.stopPropagation();
+  const album=v2Album32(location.href);
+  const page=Number(new URL(location.href).searchParams.get('page'))||1;
+  const v2page=album&&Number.isSafeInteger(page)&&page>0?page:0;
+  const title=album?(document.querySelector('meta[property="og:title"]')?.content||document.querySelector('h1')?.textContent||document.title).trim():document.title;
   const list=mediaOnPage(document,location.href,true);
-  if(!list.length){alert('這一頁沒有找到可收錄的圖片、影片或 PDF 連結。請先展開內容，或將檔案下載後匯入「我的收錄」。');return}
+  if(!list.length){alert(album?'這一頁沒有可收錄的相簿照片。請確認原站已顯示照片，再按收錄。':'這一頁沒有找到可收錄的圖片、影片或 PDF 連結。請先展開內容，或將檔案下載後匯入「我的收錄」。');return}
   const source=location.origin;
   destination.hash=encodeURIComponent(source);
   const tab=window.open(destination.href,'_blank');
@@ -276,6 +301,22 @@ function mediaOnPage(root,base,live){
      try{port1.postMessage({n,blob:await downloadVideo31(url)})}
      catch{port1.postMessage({n,pixVideo:pix?pixImage28(url):''})}
      return;
+    }
+    if(album){
+     // Fetch on the source site, using the browser's own origin referrer.
+     // Do not forward album URLs, CDN parameters or credentials to the receiver.
+     const src=v2Photo32(url,location.href);
+     try{
+      if(!src||type!=='img')throw Error();
+      const res=await fetch(src,{mode:'cors',credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',
+       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(28000)});
+      if(res.status!==200||Number(res.headers.get('content-length'))>48*1024*1024)throw Error();
+      const blob=await res.blob();
+      if(!blob.size||blob.size>48*1024*1024||!/^image\/(jpeg|png|webp|avif)$/i.test(blob.type))throw Error();
+      port1.postMessage({n,blob});return;
+     }catch{
+      used.delete(n);port1.postMessage({n,v2Failed:true});return;
+     }
     }
     // Reuse readable, already loaded pixels if the network URL expired.
     // Cross-origin images without CORS remain protected by canvas security.
@@ -311,7 +352,7 @@ function mediaOnPage(root,base,live){
     const fallback=type==='img'&&u.protocol==='https:'&&!u.search&&u.origin!==source&&/\.(png|gif|jpe?g|webp|avif|bmp)$/i.test(u.pathname);
     port1.postMessage({n,publicImage:fallback?url:''});
    };
-   tab.postMessage({type:'pb-media-list',pixVersion:pix?28:0,title:document.title.slice(0,160),items:list.map(({type,name})=>({type,name}))},destination.origin,[port2]);
+   tab.postMessage({type:'pb-media-list',pixVersion:pix?28:0,v2page,collectorVersion:32,title:title.slice(0,160),items:list.map(({type,name})=>({type,name}))},destination.origin,[port2]);
   }
   addEventListener('message',connect);
  },true);
