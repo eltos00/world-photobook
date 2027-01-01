@@ -92,38 +92,44 @@ async function pixDocument28(url,signal){
  return {title,items};
 }
 
-function tabStatus29(){
+function hasSingle30(){
  document.dispatchEvent(new Event('pb-pix-check'));
- return document.documentElement.getAttribute('data-pb-tab29')||'';
+ return document.documentElement.dataset.pbSingle30==='ready';
 }
-function tabSearch29(url,signal,onWait){
+function receivePix30(id,signal){
  return new Promise((resolve,reject)=>{
-  const id=crypto.randomUUID(),key='pb-pix-tab-result-'+id;
-  function cleanup(){
-   clearTimeout(timer);clearTimeout(hint);document.removeEventListener(key,handle);
-   signal.removeEventListener('abort',cancel);
-   document.dispatchEvent(new CustomEvent('pb-pix-tab-cancel',{detail:id}));
-  }
-  function cancel(){cleanup();reject(Error('paused'))}
-  function handle(e){
-   cleanup();
+  const event='pb-pix-batch30-'+id;
+  const stop=()=>{
+   document.removeEventListener(event,receive);signal.removeEventListener('abort',fail);
+   clearInterval(interval);clearTimeout(timeout);
+  };
+  const fail=()=>{stop();reject(Error('missing'))};
+  function receive(e){
+   if(typeof e.detail!=='string'||e.detail.length>12000000)return;
    try{
-    const result=JSON.parse(e.detail);
-    if(result.status!=='ok')throw Error(result.status);
+    const batch=JSON.parse(e.detail);
+    if(batch.id!==id||!(batch.until>Date.now())||!Array.isArray(batch.items))return;
     const items=[];
-    for(const item of result.items.slice(0,150)){
-     const src=pixImage28(item.url),post=pixPageURL28(item.post);
-     if(src)items.push({url:src,post:post.includes('/post/')?post:'',name:String(item.name||'圖片 '+(items.length+1)).slice(0,115),type:'img'});
+    for(const row of batch.items.slice(0,150)){
+     const url=pixImage28(row.url),post=pixPageURL28(row.post);
+     let file;
+     if(typeof row.copy==='string'&&row.copy.startsWith('data:image/png;base64,')&&row.copy.length<=4194304){
+      try{
+       const bytes=Uint8Array.from(atob(row.copy.slice(22)),c=>c.charCodeAt(0));
+       if(bytes.length>16&&bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)file=new Blob([bytes],{type:'image/png'});
+      }catch{}
+     }
+     if(file||url)items.push({type:'img',url,file,name:String(row.name||'圖片 '+(items.length+1)).slice(0,115),post:post.includes('/post/')?post:''});
     }
-    if(!items.length)throw Error('empty');
-    resolve({title:String(result.title||'').slice(0,160),items});
-   }catch(err){reject(err)}
+    if(!items.length){fail();return}
+    stop();
+    document.dispatchEvent(new CustomEvent('pb-pix-done30',{detail:id}));
+    resolve({items,url:pixPageURL28(batch.url)||pixRoot27,title:String(batch.title||'Pixnoy').slice(0,160)});
+   }catch{fail()}
   }
-  const timer=setTimeout(cancel,90000),hint=setTimeout(onWait,6000);
-  if(signal.aborted)return cancel();
-  signal.addEventListener('abort',cancel,{once:true});
-  document.addEventListener(key,handle,{once:true});
-  document.dispatchEvent(new CustomEvent('pb-pix-tab-search',{detail:JSON.stringify({id,url})}));
+  const ask=()=>document.dispatchEvent(new CustomEvent('pb-pix-take30',{detail:id}));
+  const timeout=setTimeout(fail,5000),interval=setInterval(ask,200);
+  document.addEventListener(event,receive);signal.addEventListener('abort',fail,{once:true});ask();
  });
 }
 const pixRoot27='https://www.pixnoy.com/';
@@ -154,60 +160,49 @@ function pixPage27(value){
  '<div class="pixBox27"><div class="pixBrand27"><span>P</span>Pixnoy</div>'+
  '<h1>站內搜尋與看圖</h1><form novalidate><label>'+icon('at-sign')+'<input aria-label="IG 帳號或 Pixnoy 貼文網址" placeholder="IG 帳號或 Pixnoy 貼文網址" type="search" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>'+
  '<button class="primary" type="submit">'+icon('search')+'站內搜尋</button></form>'+
- '<p class="pixHelp27" role="status" aria-live="polite"></p><div class="link29" hidden></div><div class="pxTools28"><button class="setup28">'+icon('settings-2')+'設定站內讀取</button><button class="import28">'+icon('images')+'匯入圖片</button></div><input type="file" multiple hidden accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/bmp"></div>'+
+ '<p class="pixHelp27" role="status" aria-live="polite"></p><div class="take30" hidden></div><div class="pxTools28"><button class="setup28">'+icon('settings-2')+'收錄設定</button><button class="import28">'+icon('images')+'匯入圖片</button></div><input type="file" multiple hidden accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/bmp"></div>'+
  '<div class="local28"></div><div class="pixGallery28"></div>';
  const form=panel.querySelector('form'),field=form.querySelector('input'),note=panel.querySelector('[role=status]'),gallery=panel.querySelector('.pixGallery28'),local=panel.querySelector('.local28');
  const initial=pixPageURL28(value);
  field.value=pixHandle27(value)||(initial.includes('/post/')?initial:'');
  const outer=controller.signal;
  let active,previous;
- const box=panel.querySelector('.link29'),setup=panel.querySelector('.setup28');
+ const box=panel.querySelector('.take30'),setup=panel.querySelector('.setup28');
  let lastUrl=initial||pixRoot27;
- const ready=()=>tabStatus29()==='linked'?'已連接 Pixnoy 分頁，可以站內搜尋。':pixEnabled28()?'輸入帳號、個人頁或貼文網址。若需驗證，可連接已開啟的 Pixnoy 分頁。':'可先試用站內搜尋。若原站要求驗證，請連接 Pixnoy 分頁。';
+ const ready=()=>hasSingle30()?'收錄已就緒。也可以在 Pixnoy 貼文按「收錄到 PB」。':'輸入帳號或貼文網址。已下載的圖片可直接匯入。';
  function instructions(){
-  const status=tabStatus29(),linked=status==='linked';
-  box.hidden=false;
-  box.innerHTML=linked?
-   '<b>已連接 Pixnoy</b><p>請保留所選分頁。搜尋時會更新該分頁，不會建立新分頁。連接最多維持 30 分鐘。</p><button class="stop29">中斷連接</button>':
-   '<b>從已驗證的分頁讀取</b>'+
-   (!status?'<p>請先在 Firefox 的 Violentmonkey '+(pixEnabled28()?'更新':'安裝')+' Pixnoy 站內讀取 2.0，再重新整理這兩個分頁。</p><button class="install29">設定 Pixnoy 2.0</button>':'<p>站內讀取 2.0 已就緒。</p>')+
-   '<ol><li>切到同一個 Firefox 裡的 Pixnoy 分頁，確認可以看到圖片。</li><li>點右下角「連接此分頁」並確認。</li><li>切回這裡，點「站內搜尋」。</li></ol><button class="copy29">複製 Pixnoy 網址</button>';
-  if(linked){
-   box.querySelector('.stop29').onclick=()=>{
-    active?.abort();document.dispatchEvent(new Event('pb-pix-disconnect'));note.textContent='已中斷連接。';instructions();
-   };
-  }else{
-   const install=box.querySelector('.install29');
-   if(install)install.onclick=showInstall;
-   box.querySelector('.copy29').onclick=async e=>{
-    const b=e.currentTarget,name=pixHandle27(field.value);
-    const url=name?pixRoot27+'profile/'+name+'/':pixPageURL28(field.value.trim())||lastUrl;
-    try{await navigator.clipboard.writeText(url);b.textContent='已複製，請貼到 Pixnoy 分頁'}catch{prompt('請複製網址',url)}
-   };
-  }
- }
- function showInstall(){
-  popup('Pixnoy 站內讀取 2.0','<div class="scMenu23 pxSetup28"><b>使用 Firefox 和 Violentmonkey</b>'+
-   '<p>安裝或更新後，重新整理 Private Browser 和 Pixnoy。若出現程式碼，請用「複製安裝網址」，在 Violentmonkey 選「從網址安裝」。</p>'+
-   '<a class="primary" href="./pixnoy-reader.user.js" download>安裝或更新至 2.0</a><button class="copyPix28">複製安裝網址</button>'+
-   '<p>新版本只在這兩個網站執行。連接後，Pixnoy 分頁會開啟你指定的公開帳號或貼文。頁面標題、貼文連結、圖片網址及可讀取的圖片透過腳本在本機傳遞，不會複製 Cookie 或密碼。</p>'+
-   '<p>只有你手動連接的分頁會接收搜尋。請勿關閉該分頁，隨時可中斷。</p></div>');
-  section.querySelector('.copyPix28').onclick=async e=>{
-   const button=e.currentTarget,url=section.querySelector('.pxSetup28 a.primary').href;
-   try{await navigator.clipboard.writeText(url);button.textContent='已複製安裝網址'}catch{prompt('請複製安裝網址',url)}
+  const installed=hasSingle30();
+  box.hidden=false;setup.lastChild.textContent='收起說明';
+  box.innerHTML=(installed?
+   '<b>同一個分頁收錄</b><p>看到照片後，按右下角「收錄到 PB」，即可回來選圖和資料夾。</p>':
+   '<b>從 Pixnoy 帶回圖片</b><p>在 Firefox 用 Violentmonkey '+(pixEnabled28()?'更新':'安裝')+'一次，重新整理後就能在原站按「收錄到 PB」。</p><a class="install30" href="./pixnoy-reader.user.js">安裝或更新至 3.0</a><button class="help30">看到程式碼？</button>')+
+   '<button class="original30">在此分頁開啟原站</button>';
+  const help=box.querySelector('.help30');
+  if(help)help.onclick=async()=>{
+   const url=box.querySelector('.install30').href;
+   try{await navigator.clipboard.writeText(url);help.textContent='已複製，請到 Violentmonkey 選「從網址安裝」'}catch{prompt('請複製後到 Violentmonkey 選「從網址安裝」',url)}
   };
-  section.querySelector('a').onclick=e=>e.stopPropagation();
+  box.querySelector('.original30').onclick=()=>{
+   const name=pixHandle27(field.value);
+   const url=name?pixRoot27+'profile/'+name+'/':pixPageURL28(field.value.trim())||(!field.value.trim()?lastUrl:'');
+   if(!url){note.textContent='請輸入 IG 帳號或 Pixnoy 貼文網址。';return}
+   location.assign(url);
+  };
  }
  function connection(){
-  const state=tabStatus29();
-  setup.lastChild.textContent=state==='linked'?'已連接 · 管理':'連接分頁';
+  setup.lastChild.textContent=box.hidden?'收錄設定':'收起說明';
   if(!box.hidden)instructions();
-  if(state==='linked'&&!gallery.children.length&&!active)note.textContent=ready();
+  if(!active&&!gallery.children.length&&!panel.dataset.take)note.textContent=ready();
  }
  note.textContent=ready();connection();
- setup.onclick=()=>{if(box.hidden)instructions();else box.hidden=true};
+ setup.onclick=()=>{
+  if(box.hidden)instructions();else {box.hidden=true;setup.lastChild.textContent='收錄設定'}
+ };
  window.addEventListener('focus',connection,{signal:outer});
  if(document.readyState!=='complete')window.addEventListener('load',connection,{signal:outer,once:true});
+ const installed30=new MutationObserver(connection);
+ installed30.observe(document.documentElement,{attributes:true,attributeFilter:['data-pb-single30']});
+ outer.addEventListener('abort',()=>installed30.disconnect(),{once:true});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)connection()},{signal:outer});
  panel.querySelector('.import28').onclick=()=>importLocal22(panel.querySelector('[type=file]'),field.value.trim()?'Pixnoy · '+field.value.trim():'Pixnoy');
  function localMatches(name){
@@ -219,20 +214,21 @@ function pixPage27(value){
    row.onclick=()=>go(albumHome+'/'+album.key);local.append(row);
   }
  }
+ function choose(data,chosen=data.items){
+  if(!chosen.length){note.textContent='沒有可讀取的圖片，請重新搜尋或匯入已下載的圖片。';return}
+  gallery.replaceChildren();
+  const picker=document.createElement('section');gallery.append(picker);
+  picker22(picker,{items:chosen,title:data.title,origin:data.url,read:entry=>pixRead28(entry,outer),onCancel:()=>display(data),standalone:true});
+  picker.querySelector('.pickActions22 button').textContent='先看圖';
+  picker.scrollIntoView({block:'start'});
+ }
  function display(data){
   gallery.innerHTML='<div class="pxActions28"><button class="pxReturn28" hidden>‹ 帳號</button><b></b><button class="pxView28">連續看圖</button><button class="primary pxSave28">收錄</button></div><div class="pxGrid28"></div>';
   const grid=gallery.querySelector('.pxGrid28'),back=gallery.querySelector('.pxReturn28'),view=gallery.querySelector('.pxView28'),save=gallery.querySelector('.pxSave28');
   back.hidden=!previous;back.onclick=()=>{const last=previous;previous=null;display(last)};
   gallery.querySelector('b').textContent=data.items.length+' 張';
   view.onclick=()=>{view.textContent=grid.classList.toggle('large28')?'縮圖':'連續看圖'};
-  save.onclick=()=>{
-   const chosen=data.items.filter(item=>!item.failed);
-   if(!chosen.length){note.textContent='沒有可讀取的圖片，請重新搜尋或匯入已下載的圖片。';return}
-   gallery.replaceChildren();
-   const picker=document.createElement('section');gallery.append(picker);
-   picker22(picker,{items:chosen,title:data.title,origin:data.url,read:entry=>pixRead28(entry,outer),onCancel:()=>display(data)});
-   picker.scrollIntoView({block:'start'});
-  };
+  save.onclick=()=>choose(data,data.items.filter(item=>!item.failed));
   note.textContent=data.title;
   let queue=Promise.resolve();
   for(const item of data.items){
@@ -263,6 +259,7 @@ function pixPage27(value){
     item.failed=true;tile.classList.add('failed28');
     tile.textContent=item.post&&item.post!==data.url?'查看貼文':'無法載入';
    };
+   if(item.file&&!item.thumb){item.thumb=URL.createObjectURL(item.file);objects.push(item.thumb)}
    img.src=item.thumb||item.url;tile.append(img);grid.append(tile);
    tile.onclick=()=>{
     if(item.post&&item.post!==data.url){load(item.post,data);return}
@@ -278,22 +275,19 @@ function pixPage27(value){
   localMatches(name);
   if(!parent){previous=null;gallery.replaceChildren()}
   lastUrl=url;
-  const linked=tabStatus29()==='linked';
-  box.hidden=true;
-  note.textContent=linked?'正在等候已連接的 Pixnoy 分頁…':'正在讀取 Pixnoy 公開頁…';
+  box.hidden=true;setup.lastChild.textContent='收錄設定';
+  note.textContent='正在讀取 Pixnoy 公開頁…';
   try{
-   const data=linked?await tabSearch29(url,signal,()=>{
-    if(!signal.aborted)note.textContent='手機可能暫停了背景分頁。請切到已連接的 Pixnoy 分頁，完成原站驗證後再切回。';
-   }):await pixDocument28(url,signal);
+   const data=await pixDocument28(url,signal);
    if(signal.aborted||!panel.isConnected)return;
    previous=parent;
    const title=data.title||('Pixnoy · '+(name?'@'+name:'貼文'));
    display({...data,url,title});
   }catch(error){
    if(signal.aborted||!panel.isConnected)return;
-   active=null;
-   const messages={'403':'Pixnoy 要求原站驗證。請改用已驗證的分頁。',verify:'請先在已連接的 Pixnoy 分頁完成驗證。',redirect:'原站轉到其他頁面，請檢查連接的分頁。',paused:'連接分頁沒有回應。請確認它仍開著並已通過原站驗證。',disconnected:'分頁已中斷，請重新連接。','401':'原站要求登入，無法讀取這一頁。','404':'找不到這個公開帳號或貼文。','429':'Pixnoy 暫時限制請求，請稍後再試。',empty:'這頁沒有提供可直接讀取的公開圖片。'};
-   note.textContent=messages[error.message]||(pixEnabled28()?'無法讀取 Pixnoy，可能是原站驗證或連線限制。':'原站無法直接讀取，請連接 Pixnoy 分頁。');
+   const messages={'403':'Pixnoy 要求在原站驗證。','401':'Pixnoy 要求登入。','404':'找不到這個公開帳號或貼文。','429':'Pixnoy 暫時限制請求，請稍後再試。',empty:'這頁沒有提供可直接讀取的公開圖片。'};
+   note.textContent=messages[error.message]||'無法直接讀取這一頁。';
+   if(parent)field.value=url;
    if(!['404','429'].includes(error.message))instructions();
   }
  }
@@ -304,6 +298,24 @@ function pixPage27(value){
   if(!url||(!name&&!url.includes('/post/'))){note.textContent='請輸入 IG 帳號、個人頁或 Pixnoy 貼文網址。';field.focus();return}
   field.blur();field.value=name||url;load(url,null);
  };
+ panel.addEventListener('take-pix30',async e=>{
+  if(!/^[a-f0-9-]{36}$/.test(e.detail))return;
+  panel.dataset.take='1';
+  note.textContent='正在整理圖片…';
+  try{
+   const batch=await receivePix30(e.detail,outer);
+   if(outer.aborted||active)return;
+   field.value=pixHandle27(batch.url)||(batch.url===pixRoot27?'':batch.url);
+   lastUrl=batch.url;
+   note.textContent='已帶回 '+batch.items.length+' 張候選圖片，請選擇要保存的項目。';
+   choose(batch);
+  }catch{
+   if(outer.aborted||active)return;
+   note.textContent='找不到這批圖片，請回原站再按一次「收錄到 PB」。';
+   instructions();
+  }
+ },{once:true});
+ panel.addEventListener('show-pix30',instructions);
  remember(value,'Pixnoy');icons();return true;
 }
 function pixLaunch27(){
@@ -313,7 +325,9 @@ function pixLaunch27(){
  go(pixRoot27);
  const field=main.querySelector('.pix27 input');
  if(field&&name)field.value=name;
- if(field&&args.has('setup'))main.querySelector('.pix27 .setup28').click();
+ const panel=main.querySelector('.pix27');
+ if(panel&&args.has('take'))panel.dispatchEvent(new CustomEvent('take-pix30',{detail:args.get('take')}));
+ else if(panel&&args.has('setup'))panel.dispatchEvent(new Event('show-pix30'));
 }
 
 // The original album IDs and cache paths stay stable even when individual
@@ -845,7 +859,7 @@ function receive22(){
  addEventListener('message',listen,{signal});
  sender.postMessage('pb-media-ready',origin);
 }
-function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},onCancel,oldPix=false}){
+function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},onCancel,standalone=false,oldPix=false}){
  panel.className='saved19 picker22';
  const groups=['img','pdf'].map(type=>items.filter(x=>x.type===type));
  const selected=new Set(items);
@@ -895,6 +909,7 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},
  panel.querySelector('.choice22').before(panel.querySelector('.destination25'));
  const tabs=[...panel.querySelectorAll('.choice22 button')],toggle=panel.querySelector('.pickTop22 button'),list=panel.querySelector('.files22');
  const [cancel,submit]=panel.querySelectorAll('.pickActions22 button'),note=panel.querySelector('[role=status]');
+ if(standalone)note.textContent='只儲存勾選項目。原站限制的圖片可能無法下載。';
  if(oldPix)note.textContent='使用中的全站收錄腳本較舊。請更新至 1.1.0 或以上，再重新載入貼文。';
  cancel.onclick=()=>{close(0);if(onCancel)onCancel();else go(albumHome)};
  function sync(){
@@ -923,7 +938,7 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},
   const destination=getFolder();
   panel.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
   let saved=0,key='',pdfError='';
-  const progress=(n,total)=>{note.textContent='處理中 · '+n+' / '+total+'，請保留原分頁。'};
+  const progress=(n,total)=>{note.textContent='處理中 · '+n+' / '+total+(standalone?'':'，請保留原分頁。')};
   try{
    if(!group){
     const r=await saveSet(title,origin,chosen,progress,{media:readPicture},destination);
@@ -1532,7 +1547,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=29";
+import {topics} from "./pages-index.js?recover=30";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -1762,29 +1777,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=29";
-import { isWallImage } from "./taiwan-wall.js?recover=29";
-import { drawShelf } from "./album-shelf.js?recover=29";
-import { swim } from "./swim.js?recover=29";
-import { krContents } from "./kr-toc.js?recover=29";
-import { krKingdom, isKr } from "./kr.js?recover=29";
-import { chapterData, continuous } from "./kr-flow.js?recover=29";
-import { putDirectory, removeHost } from "./offline.js?recover=29";
-import { library } from "./library.js?recover=29";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=29";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=29";
-import { savedManga } from "./saved-manga.js?recover=29";
-import { catalog } from "./catalog.js?recover=29";
-import { fashion } from "./fashion.js?recover=29";
-import { localFilter } from "./engines.js?recover=29";
-import { autocomplete, searchSettings } from "./suggest.js?recover=29";
+} from "./account-sites.js?recover=30";
+import { isWallImage } from "./taiwan-wall.js?recover=30";
+import { drawShelf } from "./album-shelf.js?recover=30";
+import { swim } from "./swim.js?recover=30";
+import { krContents } from "./kr-toc.js?recover=30";
+import { krKingdom, isKr } from "./kr.js?recover=30";
+import { chapterData, continuous } from "./kr-flow.js?recover=30";
+import { putDirectory, removeHost } from "./offline.js?recover=30";
+import { library } from "./library.js?recover=30";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=30";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=30";
+import { savedManga } from "./saved-manga.js?recover=30";
+import { catalog } from "./catalog.js?recover=30";
+import { fashion } from "./fashion.js?recover=30";
+import { localFilter } from "./engines.js?recover=30";
+import { autocomplete, searchSettings } from "./suggest.js?recover=30";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=29";
-import { mountStrip } from "./strip.js?recover=29";
-import { install, showShortcut } from "./install.js?recover=29";
+} from "./paint.js?recover=30";
+import { mountStrip } from "./strip.js?recover=30";
+import { install, showShortcut } from "./install.js?recover=30";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -1800,10 +1815,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=29";
-import { sites } from "./sites.js?recover=29";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=29";
-import { waves } from "./waves.js?recover=29";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=30";
+import { sites } from "./sites.js?recover=30";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=30";
+import { waves } from "./waves.js?recover=30";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),

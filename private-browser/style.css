@@ -3043,7 +3043,7 @@ body .bfForum.edge11>.browserHome26:is(:focus-visible,:active){opacity:1}
 }
 
 .pix27{max-width:580px;margin:0 auto;padding:16px clamp(14px,4vw,26px) 48px}
-.pixNav27,.pixNav27 button,.pixBrand27,.pixBrand27 span,.pix27 label,.pix27 .primary,.pixResult27{display:flex;align-items:center}
+.pixNav27,.pixNav27 button,.pixBrand27,.pixBrand27 span,.pix27 form label,.pix27 .primary,.pixResult27{display:flex;align-items:center}
 .pixNav27{justify-content:space-between;margin-bottom:20px}
 .pixNav27 button{color:#4a42b4;gap:7px;min-height:42px}
 .pixBox27{background:white;border:1px solid #e4e6f4;box-shadow:0 12px 36px #3038750a;padding:clamp(16px,5vw,26px);border-radius:22px}
@@ -3051,9 +3051,9 @@ body .bfForum.edge11>.browserHome26:is(:focus-visible,:active){opacity:1}
 .pixBrand27 span{justify-content:center;border-radius:13px;background:linear-gradient(140deg,#665afa,#a63fd4 65%,#ef6fba);color:white;width:37px;height:37px;font-size:23px;font-style:italic}
 .pixBox27 h1{font-size:clamp(19px,5.5vw,24px);line-height:1.4;margin:23px 0 14px}
 .pix27 form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-.pix27 label{gap:9px;background:#f6f7fd;border:1px solid #dfe2ef;color:#65698e;border-radius:13px;padding:0 13px}
-.pix27 label:focus-within{border-color:#6758e9;box-shadow:0 0 0 3px #665ae91c}
-.pix27 input{flex:1;min-width:0;height:52px;outline:none;font-size:16px;color:#1a2140}
+.pix27 form label{gap:9px;background:#f6f7fd;border:1px solid #dfe2ef;color:#65698e;border-radius:13px;padding:0 13px}
+.pix27 form label:focus-within{border-color:#6758e9;box-shadow:0 0 0 3px #665ae91c}
+.pix27 form input{flex:1;min-width:0;height:52px;outline:none;font-size:16px;color:#1a2140}
 .pix27 .primary{width:100%;height:50px;font-size:16px;gap:9px}
 .pix27 [role=alert]{color:#a52845;margin:0;font-size:14px}
 .pixHelp27,.pixResult27{font-size:14px;line-height:1.65;color:#606887}
@@ -3084,10 +3084,19 @@ body .bfForum.edge11>.browserHome26:is(:focus-visible,:active){opacity:1}
 .pixGallery28 .primary{width:auto}
 @media(max-width:365px){.pxTools28 button svg{display:none}.pxActions28 button{padding:7px}.pxActions28 .pxSave28{padding:6px 9px}}
 .pxSetup28 .copyPix28:first-of-type{background:#edefff;color:#454199;justify-content:center}
-.link29{padding:14px;background:#f4f5ff;border-radius:15px;line-height:1.55;font-size:14px;color:#40476e}
-.link29 b{color:#20234d;font-size:16px}
-.link29 p{margin:7px 0 10px}
-.link29 ol{padding-left:21px;margin:12px 0}
-.link29 li{margin:6px 0}
-.link29 button{min-height:42px;color:#463db5;background:#e4e6ff;width:100%;white-space:normal}
-.link29 button.install29{background:#524ada;color:white}
+.take30{padding:14px;background:#f4f5ff;border-radius:15px;line-height:1.55;font-size:14px;color:#40476e}
+.take30 b{color:#20234d;font-size:16px}
+.take30 p{margin:7px 0 10px}
+.take30 ol{padding-left:21px;margin:12px 0}
+.take30 li{margin:6px 0}
+.take30 button{min-height:42px;color:#463db5;background:#e4e6ff;width:100%;white-space:normal}
+.take30{margin-top:12px}
+.take30 a.install30,.take30 button.original30{display:flex;justify-content:center;align-items:center;border-radius:12px;min-height:46px;padding:8px;font-weight:600;text-decoration:none}
+.take30 a.install30,.take30 button.original30:only-of-type{background:#524ada;color:white}
+.take30 button.help30{background:transparent;font-size:13px;line-height:1.55;height:auto}
+.pixGallery28:has(.picker22){min-height:85dvh}
+.pixGallery28 .files22 input{flex:none;width:21px;height:21px}
+.pixGallery28 .pickActions22 .primary{width:auto}
+.pixGallery28 .source22{overflow-wrap:anywhere}
+.pixGallery28 .files22 label{min-height:58px}
+.pixGallery28 .destination25 input{width:100%}
