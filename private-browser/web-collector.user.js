@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Private Browser · 網頁圖片與 PDF 收錄
 // @namespace    https://eltos00.github.io/world-photobook/private-browser/
-// @version      1.3.0
-// @description  在一般網頁右側顯示收錄，點選後可將當頁圖片、影片或 PDF 存入 Private Browser。本機儲存，不上傳檔案。
+// @version      1.4.0
+// @description  在一般網頁右側顯示收錄，點選後可將微圖坊整本相簿或當頁圖片、影片與 PDF 存入 Private Browser。本機儲存，不上傳檔案。
 // @match        https://*/*
 // @match        http://*/*
 // @exclude      https://eltos00.github.io/world-photobook/private-browser/*
@@ -13,7 +13,7 @@
 (function(){
  'use strict';
  if(self!==top||!document.body||!/^https?:$/.test(location.protocol)||document.getElementById('pb-media22'))return;
- const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=32');
+ const destination=new URL('https://eltos00.github.io/world-photobook/private-browser/?receive22=1&recover=33');
  if(location.origin===destination.origin&&location.pathname.startsWith(destination.pathname))return;
  // Preserve Bingfong's one-tap album collector.
  
@@ -240,12 +240,89 @@ function mediaOnPage(root,base,live){
  return [...entries.values()];
 }
 
+ // All album page requests stay on the V2PH origin. Only the currently
+// requested page's ordered photo IDs and individual image files cross the port.
+function v2Info33(root,base){
+ const current=new URL(base);
+ let last=Number(current.searchParams.get('page'))||1,total=0;
+ for(const link of root.querySelectorAll('.pagination a[href]')){
+  let u;try{u=new URL(link.getAttribute('href'),base)}catch{continue}
+  if(u.origin!==current.origin||u.pathname!==current.pathname)continue;
+  const page=Number(u.searchParams.get('page')||1);
+  if(Number.isSafeInteger(page)&&page>last)last=page;
+ }
+ for(const dd of root.querySelectorAll('dl dd')){
+  const n=dd.textContent.trim().replace(/,/g,'').match(/^(\d+)\s*(?:張|张|枚|photos?|pictures?|images?)$/i);
+  if(n){total=Number(n[1]);break}
+ }
+ return {id:current.pathname.split('/')[2].slice(0,-5),last,total};
+}
+async function v2Blob33(url){
+ const src=v2Photo32(url,location.href);
+ if(!src)throw Error('image');
+ const res=await fetch(src,{mode:'cors',credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',
+  redirect:'error',cache:'no-store',signal:AbortSignal.timeout(28000)});
+ if(res.status===429)throw Error('limit');
+ if(res.status!==200||Number(res.headers.get('content-length'))>48*1024*1024)throw Error('image');
+ const blob=await res.blob();
+ if(!blob.size||blob.size>48*1024*1024||!/^image\/(jpeg|png|webp|avif)$/i.test(blob.type))throw Error('image');
+ return blob;
+}
+function v2Source33(base,initial,list){
+ const start=new URL(base),info=v2Info33(document,base);
+ // On phones there may be only a Next link. Estimates are for display
+ // only. Each response determines which actual page numbers are reachable.
+ info.mobile=!!document.querySelector('.pagination.justify-content-between')||
+  (!!document.querySelector('.pagination')&&!document.querySelector('.pagination .active'));
+ info.estimate=info.mobile&&initial===1&&info.total&&list.length?Math.ceil(info.total/list.length):0;
+ let page=0,photos=[],busy=false;
+ async function request(data){
+  if(busy)throw Error('busy');
+  const n=data.page;
+  if(!Number.isSafeInteger(n)||n<1||n>info.last)throw Error('page');
+  busy=true;
+  try{
+   if(data.action==='image'){
+    if(n!==page||!Number.isSafeInteger(data.index)||!photos[data.index])throw Error('image');
+    return {blob:await v2Blob33(photos[data.index].url)};
+   }
+   if(data.action!=='page')throw Error('page');
+   let rows;
+   if(n===initial)rows=list;
+   else{
+    // Never accept a URL, arbitrary query string or credentials from the other tab.
+    const u=new URL(start.pathname,start.origin);
+    if(n!==1)u.searchParams.set('page',n);
+    if(start.searchParams.has('hl'))u.searchParams.set('hl',start.searchParams.get('hl'));
+    const r=await fetch(u,{mode:'same-origin',credentials:'same-origin',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(22000)});
+    if(r.status===429)throw Error('limit');
+    if(r.type==='opaqueredirect'||[401,403].includes(r.status))throw Error('login');
+    if(!r.ok||!r.headers.get('content-type')?.includes('text/html'))throw Error('page');
+    const template=document.createElement('template');
+    template.innerHTML=await r.text();
+    const root=template.content;
+    if(root.querySelector('.restricted-login-page,.restricted-login-form-card,#challenge-form,#challenge-running,form[action*="/login"] input[type=password]'))throw Error('login');
+    const active=root.querySelector('.pagination .active')?.textContent.trim();
+    if(active&&/^\d+$/.test(active)&&Number(active)!==n)throw Error('page');
+    const extra=v2Info33(root,u.href);
+    info.last=Math.max(info.last,extra.last);
+    info.total=info.total||extra.total;
+    rows=mediaOnPage(root,u.href,false);
+   }
+   if(!rows.length)throw Error('empty');
+   page=n;photos=rows;
+   return {ids:photos.map(x=>new URL(x.url).pathname.split('/').pop()),last:info.last,total:info.total};
+  }finally{busy=false}
+ }
+ return {info,request};
+}
+
  const pix=/^(www\.)?pixnoy\.com$/.test(location.hostname)&&location.protocol==="https:";
  const bf=document.getElementById('pb-collect-here');
  if(bf&&!document.querySelector('video,a[href*=".mp4" i],a[href*=".webm" i],a[href*=".pdf" i],a[type="application/pdf"],iframe[src*=".pdf" i],embed[type="application/pdf"],object[type="application/pdf"]'))return;
  const b=document.createElement('button');
  b.id='pb-media22';b.type='button';b.textContent=bf?'影音 / PDF':'收錄';
- b.title='將當頁圖片、影片或 PDF 收錄至 Private Browser';
+ b.title='將微圖坊整本相簿或當頁圖片、影片與 PDF 收錄至 Private Browser';
  b.style.cssText='all:initial;display:block!important;position:fixed!important;z-index:2147483646!important;right:max(7px,env(safe-area-inset-right))!important;top:'+(bf?'calc(43% + 60px)':'43%')+'!important;box-sizing:border-box!important;background:#483fcaed!important;border:1px solid #ffffff55!important;border-radius:17px!important;min-width:48px!important;padding:15px 8px!important;box-shadow:0 3px 14px #20203b33!important;color:white!important;text-align:center!important;font:600 15px/1.35 system-ui,sans-serif!important;cursor:pointer!important';
  document.body.append(b);
  // Scribd replaces its root containers during client-side navigation.
@@ -274,6 +351,7 @@ function mediaOnPage(root,base,live){
   const title=album?(document.querySelector('meta[property="og:title"]')?.content||document.querySelector('h1')?.textContent||document.title).trim():document.title;
   const list=mediaOnPage(document,location.href,true);
   if(!list.length){alert(album?'這一頁沒有可收錄的相簿照片。請確認原站已顯示照片，再按收錄。':'這一頁沒有找到可收錄的圖片、影片或 PDF 連結。請先展開內容，或將檔案下載後匯入「我的收錄」。');return}
+  const book=v2page?v2Source33(location.href,v2page,list):null;
   const source=location.origin;
   destination.hash=encodeURIComponent(source);
   const tab=window.open(destination.href,'_blank');
@@ -293,6 +371,12 @@ function mediaOnPage(root,base,live){
    port1.onmessage=async e=>{
     alive();
     if(e.data?.done){finish(e.data.saved?'已存 '+e.data.saved:'收錄');return}
+    if(book&&Number.isSafeInteger(e.data?.bookRequest)){
+     const bookReply=e.data.bookRequest;
+     try{port1.postMessage({bookReply,...await book.request(e.data)})}
+     catch(err){port1.postMessage({bookReply,error:String(err.message).slice(0,80)})}
+     return;
+    }
     const n=e.data?.n;
     if(!Number.isInteger(n)||!list[n]||used.has(n))return;
     used.add(n);
@@ -305,18 +389,9 @@ function mediaOnPage(root,base,live){
     if(album){
      // Fetch on the source site, using the browser's own origin referrer.
      // Do not forward album URLs, CDN parameters or credentials to the receiver.
-     const src=v2Photo32(url,location.href);
-     try{
-      if(!src||type!=='img')throw Error();
-      const res=await fetch(src,{mode:'cors',credentials:'omit',referrerPolicy:'strict-origin-when-cross-origin',
-       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(28000)});
-      if(res.status!==200||Number(res.headers.get('content-length'))>48*1024*1024)throw Error();
-      const blob=await res.blob();
-      if(!blob.size||blob.size>48*1024*1024||!/^image\/(jpeg|png|webp|avif)$/i.test(blob.type))throw Error();
-      port1.postMessage({n,blob});return;
-     }catch{
-      used.delete(n);port1.postMessage({n,v2Failed:true});return;
-     }
+     try{port1.postMessage({n,blob:await v2Blob33(url)})}
+     catch{used.delete(n);port1.postMessage({n,v2Failed:true})}
+     return;
     }
     // Reuse readable, already loaded pixels if the network URL expired.
     // Cross-origin images without CORS remain protected by canvas security.
@@ -352,7 +427,7 @@ function mediaOnPage(root,base,live){
     const fallback=type==='img'&&u.protocol==='https:'&&!u.search&&u.origin!==source&&/\.(png|gif|jpe?g|webp|avif|bmp)$/i.test(u.pathname);
     port1.postMessage({n,publicImage:fallback?url:''});
    };
-   tab.postMessage({type:'pb-media-list',pixVersion:pix?28:0,v2page,collectorVersion:32,title:title.slice(0,160),items:list.map(({type,name})=>({type,name}))},destination.origin,[port2]);
+   tab.postMessage({type:'pb-media-list',pixVersion:pix?28:0,v2page,book:book?.info,collectorVersion:33,title:title.slice(0,160),items:list.map(({type,name})=>({type,name}))},destination.origin,[port2]);
   }
   addEventListener('message',connect);
  },true);

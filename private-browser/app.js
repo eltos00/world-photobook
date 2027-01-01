@@ -989,6 +989,154 @@ function pdfAlbum24(panel,doc,record,signal){
   };
  };
 }
+// Only one page or photo is in flight. The sender retains all remote URLs.
+function bookChannel33(port,meta,signal){
+ if(!meta||typeof meta.id!=='string'||!/^[-\w]{1,160}$/.test(meta.id)||!Number.isSafeInteger(meta.last)||meta.last<1)return null;
+ let seq=0,pending;
+ function receive(data){
+  if(!pending||pending.id!==data.bookReply)return;
+  const item=pending;pending=null;clearTimeout(item.timer);
+  if(data.error)item.reject(Error(data.error));else item.resolve(data);
+ }
+ signal.addEventListener('abort',()=>{if(pending)receive({bookReply:pending.id,error:'stop'})},{once:true});
+ function request(page,index){
+  if(signal.aborted||pending)return Promise.reject(Error('stop'));
+  return new Promise((resolve,reject)=>{
+   const id=++seq;
+   const timer=setTimeout(()=>receive({bookReply:id,error:'timeout'}),38000);
+   pending={id,resolve,reject,timer};
+   port.postMessage({bookRequest:id,page,index,action:index===undefined?'page':'image'});
+  });
+ }
+ return {id:meta.id,last:meta.last,mobile:!!meta.mobile,estimate:Number.isSafeInteger(meta.estimate)?meta.estimate:0,total:Number.isSafeInteger(meta.total)&&meta.total>0?meta.total:0,request,receive};
+}
+function bookButton33(panel,book,name,origin,getFolder,close,signal){
+ const box=document.createElement('div');box.className='book33';
+ box.innerHTML='<button class="allBook33" type="button"></button><p>從第 1 頁開始，自動翻頁並依序儲存。下方勾選只適用於本頁。</p>';
+ panel.querySelector('.destination25').after(box);
+ const button=box.querySelector('button');
+ const pageLabel=book.mobile?(book.estimate?'約 '+book.estimate+' 頁':'自動翻頁'):book.last+' 頁';
+ button.textContent='收錄整本 · '+pageLabel+(book.total?'（'+book.total+' 張）':'');
+ button.onclick=()=>{
+  const destination=getFolder();
+  if(!destination)return;
+  let folder;try{folder=destination()}catch{toast('無法建立資料夾，請確認儲存空間。');return}
+  button.disabled=true;
+  const lock='pb-v2-'+book.id;
+  const start=async()=>{
+   if(signal.aborted)return;
+   const previous=savedSet().find(a=>a.v2book?.id===book.id&&a.folder===folder);
+   let a=previous||{key:crypto.randomUUID(),title:name,folder,source:origin,pages:[],time:Date.now(),
+    v2book:{id:book.id,ids:[],next:1,last:book.last,total:book.total,complete:false}};
+   const key=albumPrefix+a.key,b=a.v2book;
+   b.last=Math.max(b.last,book.last);b.total=book.total||b.total;
+   const known=new Set(b.ids);
+   panel.replaceChildren();
+   panel.innerHTML='<div class="scHeading"><h1>整本收錄</h1>'+homeButton26()+'</div><h2 class="name33"></h2>'+
+    '<div class="book33"><b class="summary33"></b><progress></progress><p role="status" aria-live="polite"></p></div>'+
+    '<div class="buttons33"><button class="stop33">暫停收錄</button><button class="resume33 primary" hidden>繼續收錄</button><button class="show33" hidden>查看已收錄</button></div>';
+   icons();panel.querySelector('.name33').textContent=name;window.scrollTo(0,0);
+   const summary=panel.querySelector('.summary33'),status=panel.querySelector('[role=status]'),bar=panel.querySelector('progress');
+   const pause=panel.querySelector('.stop33'),resume=panel.querySelector('.resume33'),view=panel.querySelector('.show33');
+   let stopped=false;
+   pause.onclick=()=>{stopped=true;pause.disabled=true;status.textContent='完成目前的讀取後暫停…'};
+   view.onclick=()=>go(albumHome+'/'+a.key);
+   function paint(){
+    const max=book.mobile&&!b.complete?'':' / '+b.last;
+    summary.textContent='第 '+Math.min(b.next,b.last)+max+' 頁 · 已存 '+a.pages.filter(Boolean).length+(b.total?' / '+b.total:'')+' 張';
+    bar.max=b.total||b.last;bar.value=b.total?a.pages.filter(Boolean).length:Math.min(b.last,b.next-1);
+   }
+   function running(){
+    if(stopped||signal.aborted||!panel.isConnected)throw Error('stop');
+   }
+   let snapshot=previous?localStorage.getItem(key):null;
+   function commit(){
+    if(localStorage.getItem(key)!==snapshot)throw Error('changed');
+    const data=JSON.stringify(a);localStorage.setItem(key,data);snapshot=data;
+   }
+   const messages={
+    login:'微圖坊要求登入或驗證。請回原站完成後，在同一本相簿重新按「收錄」，選相同資料夾再按「收錄整本」。',
+    empty:'此頁沒有可讀的正片。請在原站確認存取權限。',
+    limit:'原站暫時限制讀取，請稍後再試。',
+    changed:'收錄已在其他分頁變更，請重新開啟相簿。',
+    timeout:'原分頁沒有回應。請確認微圖坊仍開啟，再重新收錄。',
+    count:'已讀到末頁，儲存數量與原站標示不符。可重查缺漏。',
+    stop:'已暫停，進度保存在本機。',
+    image:'原站相片無法讀取，可重試這一張。',
+    page:'尚未取得完整頁面。請確認原站仍可瀏覽。',
+    storage:'裝置儲存空間不足，請先釋出空間。',
+    busy:'另一個分頁正在收錄這本相簿。'
+   };
+   async function run(){
+    paint();running();
+    if(b.complete&&b.next>b.last&&(!b.total||b.total===known.size))return;
+    const cache=await readyPictures();
+    b.complete=false;
+    // Re-discover mobile pagination when a fresh source tab only knows
+    // the first Next link. Existing IDs skip any previously saved photos.
+    if(b.next>b.last||b.next>book.last)b.next=1;
+    while(b.next<=b.last){
+     running();paint();
+     status.textContent='讀取第 '+b.next+' 頁…請保留微圖坊和此分頁。';
+     const page=await book.request(b.next);
+     running();
+     if(!Array.isArray(page.ids)||!page.ids.length||page.ids.length>1500||!page.ids.every(id=>typeof id==='string'&&/^[\w.-]{1,255}$/.test(id)))throw Error('page');
+     if(Number.isSafeInteger(page.last))b.last=Math.max(b.last,page.last);
+     if(!b.total&&Number.isSafeInteger(page.total)&&page.total>0)b.total=page.total;
+     for(const [index,id] of page.ids.entries()){
+      running();
+      if(known.has(id))continue;
+      status.textContent='正在儲存第 '+b.next+' 頁的第 '+(index+1)+' 張。請保留原分頁。';
+      const {blob}=await book.request(b.next,index);
+      if(signal.aborted||!panel.isConnected)throw Error('stop');
+      if(!imageType22(blob))throw Error('image');
+      const path=storedPath(a.key,a.pages.length);
+      if(localStorage.getItem(key)!==snapshot)throw Error('changed');
+      await cache.put(path,new Response(blob));
+      try{
+       const img=new Image();img.src=path;
+       try{await img.decode()}catch{throw Error('image')}
+       if(img.naturalWidth<16||img.naturalHeight<16)throw Error('image');
+       img.removeAttribute('src');
+       a.pages.push(true);b.ids.push(id);
+       try{commit()}catch(err){a.pages.pop();b.ids.pop();throw err}
+      }catch(err){await cache.delete(path).catch(()=>{});throw err}
+      known.add(id);paint();
+     }
+     b.next++;
+     if(snapshot)commit();
+    }
+    if(b.total&&known.size!==b.total){b.next=1;commit();throw Error('count')}
+    b.complete=true;commit();paint();
+   }
+   async function collect(){
+    stopped=false;pause.disabled=false;pause.hidden=false;view.hidden=resume.hidden=true;
+    try{
+     if(navigator.locks)await navigator.locks.request(lock,{ifAvailable:true},async held=>{
+      if(!held)throw Error('busy');
+      if(localStorage.getItem(key)!==snapshot)throw Error('changed');
+      await run();
+     });
+     else await run();
+     if(signal.aborted)return;
+     close(known.size);
+     status.textContent=a.pages.includes(null)?'已收錄過此相簿，已刪除的照片仍保留刪除狀態。':'整本收錄完成。';
+     view.textContent='開啟相簿';view.hidden=false;
+    }catch(err){
+     if(signal.aborted)return;
+     const why=err.name==='QuotaExceededError'?'storage':err.message;
+     const text=Object.hasOwn(messages,why)?messages[why]:'收錄中斷，請檢查連線及裝置空間。';
+     status.textContent=text;
+     resume.hidden=['login','changed','timeout','busy'].includes(why);
+     view.hidden=!snapshot;
+    }finally{pause.hidden=true}
+   }
+   resume.onclick=collect;
+   await collect();
+  };
+  start().catch(()=>{button.disabled=false;toast('無法建立收錄，請確認瀏覽器可儲存檔案。')});
+ };
+}
 function imageType22(b){
  return b instanceof Blob && b.size>0 && b.size<=48*1024*1024 && /^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(b.type);
 }
@@ -1024,11 +1172,15 @@ function receive22(){
   const page=v2&&Number.isSafeInteger(e.data.v2page)&&e.data.v2page>0?e.data.v2page:0;
   if(v2&&!e.data.collectorVersion){
    port.postMessage({done:true,saved:0});port.close();
-   panel.innerHTML='<h2>更新 V2PH 收錄</h2><p>舊版無法從微圖坊儲存相片。更新全站收錄後，重新整理原本的相簿頁，再按「收錄」。</p><a class="update32" href="./web-collector.user.js">更新全站收錄 1.3</a>'+homeButton26();
+   panel.innerHTML='<h2>更新 V2PH 收錄</h2><p>舊版無法從微圖坊儲存相片。更新全站收錄後，重新整理原本的相簿頁，再按「收錄」。</p><a class="update32" href="./web-collector.user.js">更新全站收錄 1.4</a>'+homeButton26();
    icons();return;
   }
   const pending=new Map();
-  port.onmessage=({data})=>pending.get(data?.n)?.(data);
+  const book=page&&e.data.collectorVersion>=33?bookChannel33(port,e.data.book,signal):null;
+  port.onmessage=({data})=>{
+   if(book&&Number.isSafeInteger(data?.bookReply))book.receive(data);
+   else pending.get(data?.n)?.(data);
+  };
   function read(entry){
    return new Promise(resolve=>{
     const n=entry.index;
@@ -1059,12 +1211,12 @@ function receive22(){
   function close(saved){if(!closed){closed=true;port.postMessage({done:true,saved});port.close()}}
   signal.addEventListener('abort',()=>close(0),{once:true});
   const album=String(title||new URL(origin).hostname).slice(0,160);
-  picker22(panel,{items:items.map((o,index)=>({type:o.type,name:o.name,index})),folderTitle:album,title:page?album+' · 第 '+page+' 頁':album,origin,read,close,v2page:page,oldPix:pixOrigin&&!e.data.pixVersion});
+  picker22(panel,{items:items.map((o,index)=>({type:o.type,name:o.name,index})),folderTitle:album,title:page?album+' · 第 '+page+' 頁':album,origin,read,close,book,v2page:page,oldPix:pixOrigin&&!e.data.pixVersion});
  }
  addEventListener('message',listen,{signal});
  sender.postMessage('pb-media-ready',origin);
 }
-function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},onCancel,standalone=false,oldPix=false,v2page=0}){
+function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},onCancel,standalone=false,oldPix=false,v2page=0,book=null}){
  panel.className='saved19 picker22';
  const groups=[items.filter(x=>x.type==='img'||x.type==='video'),items.filter(x=>x.type==='pdf')];
  const videos=groups[0].filter(x=>x.type==='video').length;
@@ -1162,7 +1314,13 @@ function picker22(panel,{items,title,origin,read,folderTitle=title,close=()=>{},
  if(v2page){
   panel.querySelector('.choice22').hidden=true;
   panel.querySelector('.source22 small').textContent='微圖坊 · 本頁 '+items.length+' 張相片';
-  note.textContent='只收錄本頁正片，請保留微圖坊分頁直到完成。其他頁可收進同一資料夾。';
+  note.textContent='收錄完成前請保留微圖坊原分頁。';
+  if(book)bookButton33(panel,book,folderTitle,origin,getFolder,close,signal);
+  else{
+   const update=document.createElement('a');update.className='update32';update.href='./web-collector.user.js';
+   update.textContent='更新全站收錄 1.4，啟用整本收錄';
+   panel.querySelector('.destination25').after(update);
+  }
  }
  if(oldPix)note.textContent='使用中的全站收錄腳本較舊。請更新至 1.1.0 或以上，再重新載入貼文。';
  cancel.onclick=()=>{close(0);if(onCancel)onCancel();else go(albumHome)};
@@ -1262,7 +1420,7 @@ function importLocal22(input,folderTitle){
  input.click();
 }
 function setupV2ph32(){
- popup('更新微圖坊收錄','<div class="setup21 setup22"><p>在已安裝腳本管理器的 Firefox 更新全站收錄。新版只列出微圖坊當頁的相簿照片。</p><a class="update32" href="./web-collector.user.js">更新全站收錄 1.3</a><p>更新完成後，重新整理微圖坊相簿，按右側「收錄」，再勾選相片。</p><button class="copy32">複製安裝網址</button><small>如果只看到程式碼，請在 Violentmonkey 選「從網址安裝」，貼上複製的網址。</small></div>');
+ popup('更新微圖坊收錄','<div class="setup21 setup22"><p>在已安裝腳本管理器的 Firefox 更新全站收錄。新版支援從第一頁自動收錄到末頁。</p><a class="update32" href="./web-collector.user.js">更新全站收錄 1.4</a><p>更新完成後，重新整理微圖坊相簿，按右側「收錄」，選好資料夾後按「收錄整本」。請保持兩個分頁開啟。</p><button class="copy32">複製安裝網址</button><small>如果只看到程式碼，請在 Violentmonkey 選「從網址安裝」，貼上複製的網址。</small></div>');
  const link=section.querySelector('.update32');
  link.onclick=e=>e.stopPropagation();
  section.querySelector('.copy32').onclick=async e=>{
@@ -1280,14 +1438,14 @@ function setupCollector(){
  '<a href="https://addons.mozilla.org/zh-TW/firefox/addon/violentmonkey/">Firefox · 安裝 Violentmonkey ↗</a>'+
  '<details><summary>其他支援擴充功能的瀏覽器</summary><a href="https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo">安裝 Tampermonkey ↗</a></details>'+
  '<h3>2　安裝右側「收錄」按鈕</h3><p>全站版會在一般網頁顯示按鈕。按下後才讀取圖片、影片、PDF 清單和頁面標題，檔案保存在這個瀏覽器。</p>'+
- '<label><input type="checkbox"> 我已在這個瀏覽器啟用腳本管理器</label><a class="get21" hidden href="./web-collector.user.js">安裝或更新全站收錄 1.3</a>'+
+ '<label><input type="checkbox"> 我已在這個瀏覽器啟用腳本管理器</label><a class="get21" hidden href="./web-collector.user.js">安裝或更新全站收錄 1.4</a>'+
  '<p>安裝後重新開啟原站，按「收錄」並勾選要儲存的檔案。內建 PDF 閱讀器、受保護頁面可能沒有按鈕，請下載後用「我的收錄 → 匯入檔案」。</p>'+
  '<details><summary>只想用冰楓版</summary><a href="./bingfong-collector.user.js">安裝冰楓收錄</a></details></div>');
  const box=section.querySelector('.setup22');
  box.querySelector('input').onchange=e=>box.querySelector('.get21').hidden=!e.target.checked;
  const copy=box.querySelector('.copy22');
  if(copy)copy.onclick=async()=>{
-  const url=new URL('./?setup=collect&recover=32',location.href).href;
+  const url=new URL('./?setup=collect&recover=33',location.href).href;
   try{await navigator.clipboard.writeText(url);copy.textContent='已複製，請貼到 Firefox 網址列'}catch{prompt('請複製這個網址',url)}
  };
  for(const a of box.querySelectorAll('a')){a.target='_blank';a.rel='noopener noreferrer';a.onclick=e=>e.stopPropagation()}
@@ -1843,7 +2001,7 @@ function edgeReader(panel,button){
    catch{if(panel.isConnected&&panel.classList.contains('edge11'))await panel.requestFullscreen().catch(()=>{})}
  };
 }
-import {topics} from "./pages-index.js?recover=32";
+import {topics} from "./pages-index.js?recover=33";
 const bfState=new WeakMap();
 function forumPage(value){
  const u=new URL(value);
@@ -2073,29 +2231,29 @@ import {
   originalSite,
   accountSettings,
   forgetOriginal,
-} from "./account-sites.js?recover=32";
-import { isWallImage } from "./taiwan-wall.js?recover=32";
-import { drawShelf } from "./album-shelf.js?recover=32";
-import { swim } from "./swim.js?recover=32";
-import { krContents } from "./kr-toc.js?recover=32";
-import { krKingdom, isKr } from "./kr.js?recover=32";
-import { chapterData, continuous } from "./kr-flow.js?recover=32";
-import { putDirectory, removeHost } from "./offline.js?recover=32";
-import { library } from "./library.js?recover=32";
-import { biliChapter, openBili, pageFormat } from "./bili.js?recover=32";
-import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=32";
-import { savedManga } from "./saved-manga.js?recover=32";
-import { catalog } from "./catalog.js?recover=32";
-import { fashion } from "./fashion.js?recover=32";
-import { localFilter } from "./engines.js?recover=32";
-import { autocomplete, searchSettings } from "./suggest.js?recover=32";
+} from "./account-sites.js?recover=33";
+import { isWallImage } from "./taiwan-wall.js?recover=33";
+import { drawShelf } from "./album-shelf.js?recover=33";
+import { swim } from "./swim.js?recover=33";
+import { krContents } from "./kr-toc.js?recover=33";
+import { krKingdom, isKr } from "./kr.js?recover=33";
+import { chapterData, continuous } from "./kr-flow.js?recover=33";
+import { putDirectory, removeHost } from "./offline.js?recover=33";
+import { library } from "./library.js?recover=33";
+import { biliChapter, openBili, pageFormat } from "./bili.js?recover=33";
+import { shelf, sameBookChapter, repairShelfAddress } from "./manhuagui.js?recover=33";
+import { savedManga } from "./saved-manga.js?recover=33";
+import { catalog } from "./catalog.js?recover=33";
+import { fashion } from "./fashion.js?recover=33";
+import { localFilter } from "./engines.js?recover=33";
+import { autocomplete, searchSettings } from "./suggest.js?recover=33";
 import {
   blockerName,
   hasChapterSession,
   forgetChapterSession,
-} from "./paint.js?recover=32";
-import { mountStrip } from "./strip.js?recover=32";
-import { install, showShortcut } from "./install.js?recover=32";
+} from "./paint.js?recover=33";
+import { mountStrip } from "./strip.js?recover=33";
+import { install, showShortcut } from "./install.js?recover=33";
 let strip = null,
   progressTimer;
 const kingdom = "https://manga.bilibili.com/m/mc27857/429641";
@@ -2111,10 +2269,10 @@ function otherReader(value) {
 }
 const sample =
   "https://www.peppercarrot.com/en/webcomic/ep01_Potion-of-Flight.html";
-import { load, resolve, parse, render, selector, extract } from "./core.js?recover=32";
-import { sites } from "./sites.js?recover=32";
-import { db, save, remember, restore, clearHost } from "./db.js?recover=32";
-import { waves } from "./waves.js?recover=32";
+import { load, resolve, parse, render, selector, extract } from "./core.js?recover=33";
+import { sites } from "./sites.js?recover=33";
+import { db, save, remember, restore, clearHost } from "./db.js?recover=33";
+import { waves } from "./waves.js?recover=33";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   footer = $("footer"),

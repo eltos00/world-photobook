@@ -1,17 +1,17 @@
-import {playable,attach} from "./offline.js?recover=32";
-import {catalog} from "./pages-index.js?recover=32";
-import {importLibrary} from "./offline.js?recover=32";
-import { engines, localFilter } from "./engines.js?recover=32";
-import { db, save } from "./db.js?recover=32";
-import { krDirectory, krLoad, isKr } from "./kr.js?recover=32";
-import { extract, media, resolve, load } from "./core.js?recover=32";
+import {playable,attach} from "./offline.js?recover=33";
+import {catalog} from "./pages-index.js?recover=33";
+import {importLibrary} from "./offline.js?recover=33";
+import { engines, localFilter } from "./engines.js?recover=33";
+import { db, save } from "./db.js?recover=33";
+import { krDirectory, krLoad, isKr } from "./kr.js?recover=33";
+import { extract, media, resolve, load } from "./core.js?recover=33";
 import {
   inventory,
   removeVolume,
   imageAt,
   putDirectory,
   directoryAt,
-} from "./offline.js?recover=32";
+} from "./offline.js?recover=33";
 const searchURL = "https://krmanhua.com/zh-tw/business/comic/search/";
 const popular = "https://krmanhua.com/zh-tw/comic_list/?w=new";
 const tabs = {
